@@ -18,6 +18,7 @@ const NAV = [
   { path: '/backtest',   label: 'Backtest' },
   { path: '/broker',     label: 'Broker' },
   { path: '/research',   label: 'Research' },
+  { path: '/rsi-cross',  label: 'RSI Cross' },
   { path: '/execution',  label: 'Execution' },
   { path: '/data',       label: 'Data' },
   { path: '/settings',   label: 'Settings' },
@@ -91,7 +92,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isActive = (path: string) =>
     location.pathname === path ||
-    (path === '/stocks' && (location.pathname === '/charts' || location.pathname.startsWith('/stocks/')))
+    (path === '/stocks' && (location.pathname === '/charts' || location.pathname.startsWith('/stocks/'))) ||
+    (path === '/rsi-cross' && location.pathname.startsWith('/rsi-cross'))
 
   return (
     <div className="flex flex-col" style={{ height: '100dvh', overflow: 'hidden', backgroundColor: '#0A0D14' }}>

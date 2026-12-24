@@ -348,6 +348,142 @@ def _fetch_ohlcv(symbol: str, timeframe: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# RSI Cross continuous futures mode (shared chart, Phase 2)
+# ---------------------------------------------------------------------------
+
+RSI_FUTURES_TIMEFRAMES = ("1D", "1W", "1M", "3M")
+
+
+def _resample_futures_bars(bars: list, timeframe: str) -> list:
+    """Resample daily RSI Cross futures Bar records into weekly/monthly/quarterly."""
+    if timeframe == "1D":
+        return list(bars)
+    from engines.rsi_cross.indicators import Bar, resample_weekly
+
+    if timeframe == "1W":
+        return resample_weekly(bars)
+    groups: list[list[Bar]] = []
+    last_key: tuple[int, int] | None = None
+    for bar in bars:
+        if timeframe == "1M":
+            key = (bar.date.year, bar.date.month)
+        elif timeframe == "3M":
+            key = (bar.date.year, (bar.date.month - 1) // 3)
+        else:
+            key = (bar.date.year, bar.date.month)
+        if key != last_key:
+            groups.append([bar])
+            last_key = key
+        else:
+            groups[-1].append(bar)
+    out: list[Bar] = []
+    for group in groups:
+        out.append(
+            Bar(
+                date=group[-1].date,
+                open=group[0].open,
+                high=max(b.high for b in group),
+                low=min(b.low for b in group),
+                close=group[-1].close,
+                volume=sum(b.volume for b in group),
+                oi=group[-1].oi,
+                roll=any(b.roll for b in group),
+                contract_expiry=group[-1].contract_expiry,
+            )
+        )
+    return out
+
+
+def _fetch_rsi_futures_bars(symbol: str) -> tuple[str, list]:
+    """Resolve symbol/slug in the RSI Cross DuckDB and return (symbol, daily Bars)."""
+    from engines.rsi_cross.futures_builder import bars_from_continuous
+    from engines.rsi_cross.store import read_futures_bars, read_universe
+
+    db_path = Path(cfg.RSI_CROSS_DB)
+    if not db_path.exists():
+        raise HTTPException(status_code=503, detail="RSI Cross store is not built yet")
+    query = symbol.strip().upper()
+    try:
+        frame = read_futures_bars(db_path, query)
+        resolved = query
+        if frame is None or frame.empty:
+            universe = read_universe(db_path)
+            match = universe[
+                (universe["symbol"].astype(str).str.upper() == query)
+                | (universe["slug"].astype(str).str.upper() == query)
+            ]
+            if match.empty:
+                raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+            resolved = str(match.iloc[0]["symbol"]).upper()
+            frame = read_futures_bars(db_path, resolved)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - degrade to 503 safely
+        logger.warning("[charts] RSI futures read failed for %s: %s", symbol, exc)
+        raise HTTPException(status_code=503, detail="RSI Cross store is unavailable") from exc
+    if frame is None or frame.empty:
+        raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+    daily = bars_from_continuous(frame)
+    if not daily:
+        raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+    return resolved, daily
+
+
+def _get_rsi_futures_ohlcv(
+    symbol: str,
+    timeframe: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+) -> dict:
+    """OHLCV + RSI(14)/SMA(14-of-RSI) + cross flags for the shared chart."""
+    if timeframe not in RSI_FUTURES_TIMEFRAMES:
+        raise HTTPException(
+            status_code=400,
+            detail="Intraday futures candles are not available for mode=rsi_futures; "
+                   f"use one of {list(RSI_FUTURES_TIMEFRAMES)}",
+        )
+    resolved, daily = _fetch_rsi_futures_bars(symbol)
+    from engines.rsi_cross.indicators import compute_indicators
+
+    bars_tf = _resample_futures_bars(daily, timeframe)
+    indicators = compute_indicators(bars_tf)
+    bars: list[dict] = []
+    for bar, ind in zip(bars_tf, indicators):
+        bars.append(
+            {
+                "time": bar.date.isoformat(),
+                "open": round(bar.open, 2),
+                "high": round(bar.high, 2),
+                "low": round(bar.low, 2),
+                "close": round(bar.close, 2),
+                "volume": round(bar.volume or 0.0, 2),
+                "rsi": round(ind.rsi, 2) if ind.rsi is not None else None,
+                "rsi_ma": round(ind.rsi_ma, 2) if ind.rsi_ma is not None else None,
+                "cross_up": bool(ind.cross_up),
+                "cross_dn": bool(ind.cross_dn),
+                "oi": round(bar.oi, 2) if bar.oi else None,
+                "roll": bool(bar.roll),
+                "contract_expiry": bar.contract_expiry,
+            }
+        )
+    if from_date:
+        bars = [b for b in bars if str(b["time"]) >= from_date]
+    if to_date:
+        bars = [b for b in bars if str(b["time"]) <= to_date]
+    return {
+        "symbol": resolved,
+        "timeframe": timeframe,
+        "mode": "rsi_futures",
+        "bars": bars,
+        "count": len(bars),
+        "from": bars[0]["time"] if bars else None,
+        "to": bars[-1]["time"] if bars else None,
+        "indicator": {"rsi": 14, "ma": 14},
+        "supported_timeframes": list(RSI_FUTURES_TIMEFRAMES),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
@@ -357,12 +493,17 @@ def get_ohlcv(
     timeframe: str            = Query("1D", description="5M | 15M | 1H | 1D | 1W | 1M | 3M"),
     from_date: Optional[str]  = Query(None, description="Start date YYYY-MM-DD (daily+ only)"),
     to_date:   Optional[str]  = Query(None, description="End date YYYY-MM-DD (daily+ only)"),
+    mode:      str            = Query("cash", description="cash (default) | rsi_futures"),
 ):
     """
     OHLCV candlestick bars for a symbol.
 
     Daily+ timeframes use the full bhavcopy parquet cache (1995+) with a live
     nselib top-up for today's bar. Intraday uses yfinance.
+
+    ``mode=rsi_futures`` returns RSI Cross continuous stock-futures bars from
+    the RSI Cross DuckDB (1D/1W/1M/3M) with RSI(14)/SMA(14) + cross flags for the
+    shared chart. Cash mode is unchanged.
 
     from_date / to_date filter daily+ bars by date range (inclusive, YYYY-MM-DD).
     Intraday bars are not filtered (always returns available window).
@@ -373,6 +514,11 @@ def get_ohlcv(
             status_code=400,
             detail=f"timeframe must be one of {sorted(VALID_TIMEFRAMES)}",
         )
+    mode_key = (mode or "cash").strip().lower()
+    if mode_key not in ("cash", "rsi_futures"):
+        raise HTTPException(status_code=400, detail="mode must be cash or rsi_futures")
+    if mode_key == "rsi_futures":
+        return _get_rsi_futures_ohlcv(symbol, tf, from_date=from_date, to_date=to_date)
 
     bars = _fetch_ohlcv(symbol, tf)
 

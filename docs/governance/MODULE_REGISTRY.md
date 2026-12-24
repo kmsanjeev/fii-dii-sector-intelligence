@@ -1824,13 +1824,16 @@ Platform - Research
 
 ## Status
 
-PHASE 1 COMPLETE - 2026-12-25 (Phase 0 foundation 2026-12-24)
+PHASE 2 COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
 
 ---
 
 ## Completion
 
-55% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage + 47 tests; React UI/saved screens Phase 2; platform revamps/auth hardening Phase 3)
+85% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
++ native React workspace + shared lightweight-charts chart with RSI pane +
+saved screens + 51 backend / 36 frontend tests; Phase 3 platform revamps/auth
+hardening + broker MCP spike + corporate-actions refresh pending)
 
 ---
 
@@ -1881,12 +1884,37 @@ archived until parity; no old data is imported.
 
 ---
 
+## Phase 2 Delivered (2026-12-25)
+
+- Extracted the StocksPage in-page lightweight-charts chart into
+  `frontend/src/components/platform/SharedPriceChart.tsx`; StocksPage and RSI
+  Cross share it (7 timeframes, Reset, Snapshot, OHLCV footer, markers).
+  RSI mode adds RSI(14)/SMA(14) pane + recent cross arrows, hides intraday
+  buttons and has no KLineChart Pro/fullchart link.
+- `/api/charts/ohlcv?mode=rsi_futures` reads the RSI Cross DuckDB continuous
+  futures for 1D/1W/1M/3M and returns bars with RSI/SMA/cross flags; cash mode
+  unchanged.
+- Native dark React workspace at `/rsi-cross` (Market Desk dashboard),
+  `/rsi-cross/screener` (Live cash / Futures EOD, filters, sort, pagination,
+  Cash LTP, CSV export, saved screens), `/rsi-cross/symbol/:slug` (metrics,
+  shared chart + RSI pane, recent crosses/bars). AppShell nav entry **RSI Cross**.
+- Saved screens: SQLite `data/rsi_cross/saved_screens.sqlite3` (per-user,
+  admin/trader) + GET/POST/DELETE `/api/rsi-cross/screens`.
+- Data-quality warning banner + suspect badges surfaced in dashboard, screener
+  and symbol pages (no auto-adjust, no exclusion).
+- Verified: backend `tests/rsi_cross` 51 passed; frontend tsc clean + 9 files /
+  36 Vitest tests pass; Playwright E2E dashboard/screener/symbol/shared-chart
+  regression with zero horizontal overflow at 1514x723 and 1366x768.
+- Remaining: platform corporate-actions refresh for suspect symbols; Phase 3
+  DataControl/Settings/Portfolio revamp + auth hardening; broker MCP/REST spike.
+
+---
+
 ## Planned Phases
 
 Phase 1: DONE (see above).
 
-Phase 2: React workspace `/rsi-cross` in parent dark theme, cash + futures
-screener, saved screens, `/fullchart/:symbol` RSI modes/overlay.
+Phase 2: DONE (see above).
 
 Phase 3: DataControl / Settings / Portfolio revamp, raw-fetch -> axios
 hardening (401 handling, AuthGate), then enable auth in production.

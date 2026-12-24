@@ -19,15 +19,15 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-FOUNDATION COMPLETE - Phase 0 (2026-12-24)
+PHASES 0-2 COMPLETE - Phase 2 (2026-12-25)
 
 | Phase | Scope | Status |
 |-------|-------|--------|
 | Phase 0 | Roles admin/trader, `mcp` dependency, config/data namespace, `.gitignore`, ADR-025, registry | DONE (2026-12-24) |
 | Phase 1 | `engines/rsi_cross/`: futures builder, cash loader, indicators, DuckDB store, NSE MCP provider, FastAPI router, refresh stage, tests | DONE (2026-12-25) |
-| Phase 2 | Dark React workspace `/rsi-cross`, saved screens, `/fullchart/:symbol` RSI modes/overlay | NEXT |
+| Phase 2 | Dark React workspace `/rsi-cross`, shared chart + RSI pane, saved screens, CSV export UI, suspect-drop banner | DONE (2026-12-25) |
 | Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PLANNED |
-| Phase 3 | DataControl / Settings / Portfolio revamp + auth hardening (raw fetch -> axios, 401, AuthGate) | PLANNED |
+| Phase 3 | DataControl / Settings / Portfolio revamp + auth hardening (raw fetch -> axios, 401, AuthGate) | NEXT |
 
 ---
 
@@ -111,14 +111,77 @@ NSE MCP live/snapshot/cache, FastAPI router + auth gate). Frontend tsc clean,
 
 ---
 
+# Phase 2 Delivered (2026-12-25)
+
+**Shared chart (not KLineChart Pro):**
+- Extracted the platform's in-page lightweight-charts chart from
+  `frontend/src/pages/StocksPage.tsx` into
+  `frontend/src/components/platform/SharedPriceChart.tsx` (7 timeframes
+  5M/15M/1H/1D/1W/1M/3M, Reset, Snapshot, crosshair OHLCV footer, CA markers,
+  Full Chart link). `StocksPage` now renders the shared component unchanged in
+  behaviour; RSI Cross uses the same component.
+- `mode="rsi_futures"` hides intraday buttons and adds an RSI(14) +
+  SMA(14-of-RSI) lower pane (lightweight-charts pane 1, 30/50/70 guides) and
+  the most recent 10 cross arrows; footer shows RSI/MA values; no `/fullchart`
+  link in RSI workspace mode.
+- `GET /api/charts/ohlcv?mode=rsi_futures` reads `data/rsi_cross/rsi_cross.duckdb`
+  continuous futures, resamples 1D/1W/1M/3M, computes RSI/SMA/cross flags and
+  returns bars with `rsi`, `rsi_ma`, `cross_up`, `cross_dn`; cash mode unchanged.
+  Intraday futures request returns 400; missing DB returns 503.
+
+**React workspace (parent dark theme, inside AppShell):**
+- `frontend/src/api/rsiCross.ts` — typed axios client for all `/api/rsi-cross/*`
+  endpoints + CSV download helper.
+- `frontend/src/pages/rsi-cross/shared.tsx` — tokens, header/tabs/status chips,
+  warning banner, formatters, market-hours helper (`09:00–15:45 IST`), saved
+  screen summary helpers.
+- `/rsi-cross` (`DashboardPage.tsx`) — Market Desk landing: context strip with
+  NSE cash status / IST loaded time / Nifty regime / lookup; 5-cell ribbon;
+  Signals tabs + enriched top-5 table; market breadth; async live cash pulse
+  (auto-refresh 20s only during equity hours); saved screens; data-quality
+  warning banner.
+- `/rsi-cross/screener` (`ScreenerPage.tsx`) — Live cash / Futures EOD toggle,
+  1D/1W, search, sector, signal/trend, RSI range, sortable columns, pagination,
+  futures Cash LTP via live quotes, volume arrows with % tooltips, OI/ΔOI%
+  (roll supported), 52W range, suspect-row badges, CSV export, saved-screen
+  select/apply/delete/save; live cash auto-refresh gated to market hours and
+  backend fallback notice.
+- `/rsi-cross/symbol/:slug` (`SymbolPage.tsx`) — futures metrics header
+  (RSI/MA/gap/change, signal/age, OI/ΔOI%, volume, 52W, Nifty regime), shared
+  chart in RSI futures mode, recent crosses table, recent EOD bars table,
+  symbol-specific corporate-action warning.
+- AppShell nav entry **RSI Cross**; routes `/rsi-cross`, `/rsi-cross/screener`,
+  `/rsi-cross/symbol/:slug`.
+
+**Saved screens backend:** `engines/rsi_cross/saved_screens.py` (SQLite at
+`data/rsi_cross/saved_screens.sqlite3`, per-user owner isolation, name 2–80
+chars, single-line query <= 1000 chars, duplicate name 409). Endpoints:
+`GET /api/rsi-cross/screens`, `POST /api/rsi-cross/screens`,
+`DELETE /api/rsi-cross/screens/{id}` (all require auth).
+
+**Verification:** backend `tests/rsi_cross` **51 passed**; frontend tsc clean,
+**9 files / 36 tests passed**; Playwright E2E verified dashboard (218 live cash
+pulse, tabs/ribbon/lookup), screener (cash 218, futures 218, filters/sort/weekly,
+saved create/apply/delete, CSV download), symbol page (shared chart canvas, RSI
+pane, 1W 79 bars, recent crosses/bars), StocksPage chart regression, zero
+horizontal overflow at 1514×723 and 1366×768; one pre-existing StocksPage React
+key warning observed (not from RSI Cross).
+
+**Known follow-ups:** refresh platform corporate-actions data for the 14 suspect
+symbols (then rebuild RSI DB); Phase 3 DataControl/Settings/Portfolio revamp and
+auth hardening; broker MCP/REST evaluation for intraday + portfolio.
+
+---
+
 # Architecture (ADR-025)
 
 - Native placement in platform layers: `engines/rsi_cross/`,
   `backend/routers/rsi_cross.py`, `frontend/src/pages/rsi-cross/`,
   `frontend/src/api/rsiCross.ts`, `tests/rsi_cross/`.
-- Parent dark theme and AppShell; charts reuse `/fullchart/:symbol`
-  (KLineChart Pro) with an RSI(14) + SMA(14) overlay instead of a second chart
-  implementation.
+- Parent dark theme and AppShell; charts reuse the in-page shared
+  lightweight-charts component (`SharedPriceChart`, extracted from StocksPage)
+  with an RSI(14) + SMA(14-of-RSI) lower pane in RSI mode — KLineChart Pro /
+  `/fullchart` is not used by the RSI Cross workspace.
 - Research-only semantics: no broker orders, no secrets in logs/responses.
 - Live refresh is gated to equity market hours (09:00-15:45 IST); stale cache
   is served with a warning outside market hours or on provider failure.
@@ -191,10 +254,13 @@ engines/rsi_cross/
   store.py             # DuckDB derived store + validation guardrails
   builder.py           # full/incremental build orchestration + CLI
   service.py           # screener, dashboard, cash live, detail orchestration
-backend/routers/rsi_cross.py   # /api/rsi-cross/* (require_auth) [DONE Phase 1]
-frontend/src/pages/rsi-cross/  # dark workspace + symbol views [Phase 2]
-frontend/src/api/rsiCross.ts   # axios api client [Phase 2]
-tests/rsi_cross/               # 47 unit + guardrail tests [DONE Phase 1]
+  saved_screens.py     # per-user SQLite saved screens [DONE Phase 2]
+backend/routers/rsi_cross.py   # /api/rsi-cross/* (require_auth) + /screens [DONE]
+backend/routers/charts.py      # /api/charts/ohlcv?mode=rsi_futures [DONE]
+frontend/src/components/platform/SharedPriceChart.tsx  # shared chart + RSI pane [DONE]
+frontend/src/api/rsiCross.ts   # axios api client [DONE]
+frontend/src/pages/rsi-cross/  # Dashboard, Screener, Symbol, shared [DONE]
+tests/rsi_cross/               # 51 unit + guardrail + API tests [DONE]
 ```
 
 ---
@@ -209,7 +275,7 @@ tests/rsi_cross/               # 47 unit + guardrail tests [DONE Phase 1]
 - [x] `data/rsi_cross/` added to `.gitignore`
 - [x] ADR-025 + module registry entry + changelog
 - [x] Phase 1: futures builder, indicators, DuckDB store, Nifty cache, NSE MCP adapter, FastAPI router, refresh stage, 47 tests
-- [ ] Phase 2: React workspace + chart modes + saved screens
+- [x] Phase 2: React workspace (Dashboard/Screener/Symbol), shared chart + RSI pane, saved screens, CSV UI, suspect warning banner; 51 backend + 36 frontend tests
 - [ ] Phase 3: DataControl/Settings/Portfolio revamp + auth hardening
 
 ---

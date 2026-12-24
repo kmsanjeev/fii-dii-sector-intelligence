@@ -20,6 +20,9 @@ import { AdminPage } from './pages/AdminPage'
 import { ThemesPage } from './pages/ThemesPage'
 import { ReportPage } from './pages/ReportPage'
 import { FullChartPage } from './pages/FullChartPage'
+import { RsiCrossDashboardPage } from './pages/rsi-cross/DashboardPage'
+import { RsiCrossScreenerPage } from './pages/rsi-cross/ScreenerPage'
+import { RsiCrossSymbolPage } from './pages/rsi-cross/SymbolPage'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -60,6 +63,9 @@ export default function App() {
                 <Route path="/backtest" element={<BacktestPage />} />
                 <Route path="/broker" element={<BrokerPage />} />
                 <Route path="/research" element={<ResearchPage />} />
+                <Route path="/rsi-cross" element={<RsiCrossDashboardPage />} />
+                <Route path="/rsi-cross/screener" element={<RsiCrossScreenerPage />} />
+                <Route path="/rsi-cross/symbol/:slug" element={<RsiCrossSymbolPage />} />
                 <Route path="/execution" element={<ExecutionPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/admin" element={<AdminPage />} />

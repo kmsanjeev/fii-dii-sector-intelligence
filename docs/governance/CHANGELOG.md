@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## 2026-12-25 - RSI-CROSS-INTEGRATION-PHASE-2
+
+- Extracted the StocksPage in-page lightweight-charts chart into shared
+  `frontend/src/components/platform/SharedPriceChart.tsx` and reused it in RSI
+  Cross (no KLineChart Pro / `/fullchart` in the RSI workspace). Added optional
+  RSI(14) + SMA(14-of-RSI) lower pane and recent cross arrows in RSI mode;
+  StocksPage kept its 7-timeframe toolbar, Reset, Snapshot, markers and footer.
+- Extended `GET /api/charts/ohlcv?mode=rsi_futures` to serve continuous futures
+  bars (1D/1W/1M/3M) from the RSI Cross DuckDB with RSI/SMA/cross fields for
+  the shared chart; default cash path unchanged.
+- Added native dark React workspace inside AppShell:
+  `/rsi-cross` Market Desk dashboard (context strip, 5-cell ribbon, signal tabs,
+  breadth, market-hours-gated live cash pulse, saved screens, lookup),
+  `/rsi-cross/screener` (Live cash / Futures EOD, filters, sort, pagination,
+  Cash LTP, volume arrows, OI/ΔOI%, CSV export, saved screens, suspect badges)
+  and `/rsi-cross/symbol/:slug` (metrics, shared chart + RSI pane, recent
+  crosses/bars); added **RSI Cross** to AppShell nav.
+- Added per-user saved screens (`engines/rsi_cross/saved_screens.py`, SQLite at
+  `data/rsi_cross/saved_screens.sqlite3`) with GET/POST/DELETE
+  `/api/rsi-cross/screens` and owner isolation.
+- Added suspect-drop warning banner + row/symbol badges (no auto-adjustment;
+  platform corporate-actions refresh remains a follow-up).
+- Verification: backend `tests/rsi_cross` 51 passed; frontend tsc clean and
+  9 files / 36 Vitest tests passed; Playwright E2E flow verified dashboard,
+  screener, saved screens, CSV download, symbol chart/RSI pane, StocksPage
+  chart regression and zero horizontal overflow at 1514x723 / 1366x768.
+
 ## 2026-12-25 - RSI-CROSS-INTEGRATION-PHASE-1
 
 - Added native `engines/rsi_cross/` package: copied/adapted RSI(14) + SMA(14)

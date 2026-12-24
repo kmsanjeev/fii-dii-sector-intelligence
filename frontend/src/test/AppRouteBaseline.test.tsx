@@ -25,6 +25,9 @@ vi.mock('../pages/AdminPage', () => ({ AdminPage: () => <div>Admin Page</div> })
 vi.mock('../pages/ThemesPage', () => ({ ThemesPage: () => <div>Themes Page</div> }))
 vi.mock('../pages/ReportPage', () => ({ ReportPage: () => <div>Report Page</div> }))
 vi.mock('../pages/FullChartPage', () => ({ FullChartPage: () => <div>Full Chart Page</div> }))
+vi.mock('../pages/rsi-cross/DashboardPage', () => ({ RsiCrossDashboardPage: () => <div>RSI Cross Dashboard Page</div> }))
+vi.mock('../pages/rsi-cross/ScreenerPage', () => ({ RsiCrossScreenerPage: () => <div>RSI Cross Screener Page</div> }))
+vi.mock('../pages/rsi-cross/SymbolPage', () => ({ RsiCrossSymbolPage: () => <div>RSI Cross Symbol Page</div> }))
 
 function renderRoute(path: string) {
   window.history.pushState({}, '', path)
@@ -69,5 +72,26 @@ describe('App router baseline', () => {
 
     expect(screen.getByTestId('app-shell')).toBeInTheDocument()
     expect(screen.getByText('Dashboard Page')).toBeInTheDocument()
+  })
+
+  it('routes /rsi-cross through the shell', () => {
+    renderRoute('/rsi-cross')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('RSI Cross Dashboard Page')).toBeInTheDocument()
+  })
+
+  it('routes /rsi-cross/screener through the shell', () => {
+    renderRoute('/rsi-cross/screener')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('RSI Cross Screener Page')).toBeInTheDocument()
+  })
+
+  it('routes /rsi-cross/symbol/RELIANCE through the shell', () => {
+    renderRoute('/rsi-cross/symbol/RELIANCE')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('RSI Cross Symbol Page')).toBeInTheDocument()
   })
 })

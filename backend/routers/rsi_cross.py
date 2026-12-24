@@ -22,9 +22,13 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from backend.auth.middleware import require_auth
+from backend.auth.store import User
+from engines.common import config as cfg
 from engines.rsi_cross.nse_mcp import NseMcpError
+from engines.rsi_cross.saved_screens import SavedScreenExists, SavedScreensStore
 from engines.rsi_cross.service import RsiCrossService, get_rsi_cross_service
 
 LOG = logging.getLogger("backend.routers.rsi_cross")
@@ -46,6 +50,17 @@ _LIVE_API_KEYS = (
 def get_service() -> RsiCrossService:
     """FastAPI dependency (overridable in tests)."""
     return get_rsi_cross_service()
+
+
+def get_saved_screens_store() -> SavedScreensStore:
+    """FastAPI dependency for saved screens (overridable in tests)."""
+    return SavedScreensStore(cfg.RSI_CROSS_SAVED_SCREENS_DB)
+
+
+class SavedScreenCreate(BaseModel):
+    name: str
+    query_string: str = ""
+    timeframe: str = "1D"
 
 
 def _no_store(payload: dict[str, Any], status_code: int = 200) -> JSONResponse:
@@ -213,3 +228,43 @@ def lookup_symbol(
     service: RsiCrossService = Depends(get_service),
 ) -> dict[str, Any]:
     return service.lookup(symbol)
+
+
+# ── Saved screens (per authenticated user) ────────────────────────────────────
+
+@router.get("/screens")
+def list_saved_screens(
+    current_user: User = Depends(require_auth),
+    store: SavedScreensStore = Depends(get_saved_screens_store),
+) -> dict[str, Any]:
+    return {"screens": store.list(current_user.id)}
+
+
+@router.post("/screens")
+def create_saved_screen(
+    req: SavedScreenCreate,
+    current_user: User = Depends(require_auth),
+    store: SavedScreensStore = Depends(get_saved_screens_store),
+) -> dict[str, Any]:
+    try:
+        return store.create(
+            current_user.id,
+            name=req.name,
+            query_string=req.query_string,
+            timeframe=req.timeframe,
+        )
+    except SavedScreenExists as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/screens/{screen_id}")
+def delete_saved_screen(
+    screen_id: int,
+    current_user: User = Depends(require_auth),
+    store: SavedScreensStore = Depends(get_saved_screens_store),
+) -> dict[str, Any]:
+    if not store.delete(current_user.id, screen_id):
+        raise HTTPException(status_code=404, detail="Saved screen not found")
+    return {"ok": True, "id": screen_id}
