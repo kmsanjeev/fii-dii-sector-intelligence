@@ -1824,13 +1824,13 @@ Platform - Research
 
 ## Status
 
-FOUNDATION COMPLETE - Phase 0 (2026-12-24)
+PHASE 1 COMPLETE - 2026-12-25 (Phase 0 foundation 2026-12-24)
 
 ---
 
 ## Completion
 
-10% (Phase 0 foundation; engine and UI pending Phases 1-2)
+55% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage + 47 tests; React UI/saved screens Phase 2; platform revamps/auth hardening Phase 3)
 
 ---
 
@@ -1850,31 +1850,43 @@ archived until parity; no old data is imported.
 
 ---
 
-## Phase 0 Delivered (2026-12-24)
+## Phase 1 Delivered (2026-12-25)
 
-- Roles narrowed to `admin` + `trader` (`VALID_ROLES` in backend/auth/store.py);
-  legacy `analyst` rows migrated to `trader` by `init_db()`; middleware rejects
-  unsupported roles; Admin UI/AppShell updated; auth tests extended.
-- `mcp>=1.27.2,<2.0.0` added to requirements for the NSE MCP provider.
-- New derived-data namespace `data/rsi_cross/` (gitignored) with config
-  constants: `RSI_CROSS_DIR`, `RSI_CROSS_CACHE_DIR`, `RSI_CROSS_DB`,
-  `RSI_CROSS_SAVED_SCREENS_DB`, `RSI_CROSS_NIFTY_HISTORY`,
-  `RSI_CROSS_NSE_MCP_CACHE_DIR`.
-- Decisions recorded in ADR-025: native placement, parent dark theme, DB-first
-  DuckDB pilot for derived data with guardrails, NSE MCP research provider,
-  broker MCP/REST evaluation for intraday + portfolio, auth hardening before
-  enabling production auth.
+- `engines/rsi_cross/` package: `indicators.py`, `futures_builder.py` (legacy
+  `FUTSTK` + UDiFF `STF`, nearest expiry > 3 days, ratio back-adjustment,
+  split/bonus adjustment from platform derived corporate actions, suspicious
+  drop detector), `cash_loader.py`, `nifty.py` (nselib + yfinance fallback,
+  SMA200 regime), `nse_mcp.py` (read-only live client), `store.py` (DuckDB
+  schema `rsi-cross-1.0`, reconciliation validation, atomic replace),
+  `builder.py` (full/incremental CLI), `service.py`.
+- `backend/routers/rsi_cross.py` registered in `backend/main.py` with
+  `Depends(require_auth)`: `/api/rsi-cross/{status,dashboard,screener,export.csv,
+  symbols/{slug},cash/rows,cash/pulse,live-quotes,live/{slug},lookup}`.
+- Refresh stage `1G_rsi_cross` wired into `engines/orchestration/daily_refresh.py`
+  after `1F_stock_history` (incremental when DB exists); DataControl labels and
+  `/api/data/status` (`rsi_cross`) updated.
+- Real-data full build (2026-12-24): 1,256 F&O files -> 721,505 contracts ->
+  249,615 continuous bars (307 historical symbols), 218 active F&O stock
+  futures, 436 snapshots (1D/1W), 107,687 cash bars, 1,262 Nifty days; runtime
+  493.85s full / incremental re-read 6 overlap files; Nifty Above SMA200;
+  11 daily cross-ups / 13 cross-downs. Real NSE MCP live quote verified.
+- Data-quality guardrail: builder flags one-day futures drops <= -25% after
+  corporate-action adjustment (`suspect_drops` + warning in meta/status; 14
+  events on current data) because platform corporate-actions derived data ends
+  2026-08-31 and misses recent splits/bonus/demergers. No raw data edited; refresh
+  corporate actions (or verified overrides) and rebuild to correct affected
+  symbols.
+- Tests: 47 passed under `tests/rsi_cross/`; `py_compile` clean; frontend
+  tsc + 29 Vitest tests pass.
 
 ---
 
 ## Planned Phases
 
-Phase 1: `engines/rsi_cross/` - continuous futures builder from F&O bhavcopy
-(legacy + UDiFF), cash loader from `stock_history` parquet, indicators, DuckDB
-store, NSE MCP adapter, refresh stage + tests.
+Phase 1: DONE (see above).
 
 Phase 2: React workspace `/rsi-cross` in parent dark theme, cash + futures
-screener, saved screens, CSV export, `/fullchart/:symbol` RSI modes/overlay.
+screener, saved screens, `/fullchart/:symbol` RSI modes/overlay.
 
 Phase 3: DataControl / Settings / Portfolio revamp, raw-fetch -> axios
 hardening (401 handling, AuthGate), then enable auth in production.
@@ -1900,15 +1912,17 @@ data/NSE/bhavcopy/equity/YYYY/
 
 data/rsi_cross/rsi_cross.duckdb
 
-data/rsi_cross/cache/ (nifty50_daily.parquet, nse_mcp/)
+data/rsi_cross/cache/nifty50_daily.parquet
 
-data/rsi_cross/saved_screens.sqlite3
+data/rsi_cross/cache/nse_mcp/
+
+data/rsi_cross/saved_screens.sqlite3 (Phase 2)
 
 ---
 
 ## Dependencies
 
-mcp>=1.27.2,<2.0.0, duckdb, pandas, pyarrow, fastapi (existing)
+mcp>=1.27.2,<2.0.0, duckdb>=1.0.0, pandas, pyarrow, nselib, yfinance, fastapi (existing)
 
 ---
 

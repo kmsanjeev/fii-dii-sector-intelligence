@@ -83,6 +83,7 @@ const PIPELINE_SECTIONS: { id: string; title: string; stages: string[] }[] = [
       '1D_equity_master',
       '1E_price_adjust',
       '1F_stock_history',
+      '1G_rsi_cross',
     ],
   },
   {
@@ -124,6 +125,7 @@ const STAGE_LABELS: Record<string, string> = {
   '1D_equity_master':            'Equity Master Refresh',
   '1E_price_adjust':             'Price Adjustment (adjusted OHLCV)',
   '1F_stock_history':            'Stock History Cache (incremental)',
+  '1G_rsi_cross':                'RSI Cross DuckDB Build (incremental)',
   '17_symbol_change':            'Symbol Change History',
   '5A_participant_acquisition':  'Participant Acquisition (NSE API)',
   '5B_participant_flow':         'Participant Flow Scores',
@@ -156,6 +158,7 @@ const STAGE_STATUS_KEY: Record<string, string> = {
   '1D_equity_master':            'equity_master',
   '1E_price_adjust':             'adjusted_equity',
   '1F_stock_history':            'stock_history_cache',
+  '1G_rsi_cross':                'rsi_cross',
   '5A_participant_acquisition':  'participant_flows',
   '6A_sector_capital_flow':      'sector_flow_scores',
   '7A_block_bulk_deals':         'block_bulk_deals',

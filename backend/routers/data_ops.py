@@ -484,6 +484,39 @@ def get_data_status():
         "last_modified": cache_mtime,   # file system time, not data date
     }
 
+    # RSI Cross derived DuckDB (native research module, gitignored)
+    rsi_db = cfg.RSI_CROSS_DB
+    if rsi_db.exists():
+        try:
+            from engines.rsi_cross.store import read_meta
+            rc_meta = read_meta(rsi_db)
+            status["rsi_cross"] = {
+                "label": "RSI Cross DuckDB",
+                "status": "OK" if rc_meta.get("source_fno_latest") else "PARTIAL",
+                "records": (
+                    f"{int(float(rc_meta.get('futures_symbols_active') or 0))} symbols | "
+                    f"{int(float(rc_meta.get('futures_bar_rows') or 0)):,} bars"
+                ),
+                "coverage": f"{rc_meta.get('source_fno_first', '-')} .. {rc_meta.get('source_fno_latest', '-')}",
+                "last_modified": pd.Timestamp(rsi_db.stat().st_mtime, unit="s").strftime("%Y-%m-%d %H:%M"),
+            }
+        except Exception:  # noqa: BLE001 - status must never break
+            status["rsi_cross"] = {
+                "label": "RSI Cross DuckDB",
+                "status": "EMPTY",
+                "records": "unreadable",
+                "coverage": "-",
+                "last_modified": None,
+            }
+    else:
+        status["rsi_cross"] = {
+            "label": "RSI Cross DuckDB",
+            "status": "EMPTY",
+            "records": "not built",
+            "coverage": "-",
+            "last_modified": None,
+        }
+
     # ── Intelligence outputs ──────────────────────────────────────────────────
     intel_files = {
         "participant_intelligence":       "participant_intelligence.csv",

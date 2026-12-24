@@ -23,11 +23,91 @@ FOUNDATION COMPLETE - Phase 0 (2026-12-24)
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| Phase 0 | Roles admin/trader, `mcp` dependency, config/data namespace, `.gitignore`, ADR-025, registry | DONE |
-| Phase 1 | `engines/rsi_cross/`: futures builder, cash loader, indicators, DuckDB store, NSE MCP provider, refresh stage, tests | NEXT |
-| Phase 2 | Dark React workspace `/rsi-cross`, saved screens, CSV, `/fullchart/:symbol` RSI modes/overlay | PLANNED |
+| Phase 0 | Roles admin/trader, `mcp` dependency, config/data namespace, `.gitignore`, ADR-025, registry | DONE (2026-12-24) |
+| Phase 1 | `engines/rsi_cross/`: futures builder, cash loader, indicators, DuckDB store, NSE MCP provider, FastAPI router, refresh stage, tests | DONE (2026-12-25) |
+| Phase 2 | Dark React workspace `/rsi-cross`, saved screens, `/fullchart/:symbol` RSI modes/overlay | NEXT |
 | Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PLANNED |
 | Phase 3 | DataControl / Settings / Portfolio revamp + auth hardening (raw fetch -> axios, 401, AuthGate) | PLANNED |
+
+---
+
+# Phase 1 Delivered (2026-12-25)
+
+**Engine (`engines/rsi_cross/`)**
+- `indicators.py` - copied/adapted RSI(14) SMA-seeded Wilder RSI, SMA(14) of RSI,
+  cross detection/age, weekly resample, shared screener row builder (roll-safe
+  OI change, 52W position), chart payload/SVG helpers.
+- `futures_builder.py` - NSE F&O bhavcopy parser for both legacy (`FUTSTK`) and
+  UDiFF (`STF`) schemas; stock-futures only; nearest expiry > `roll_days` (3)
+  with expiry-day fallback; ratio back-adjustment at rolls; split/bonus
+  adjustment from platform derived corporate actions; suspicious drop detector.
+- `cash_loader.py` - platform `stock_history` parquet reader (handles `M&M`
+  symbol paths), classification loader (sector/theme/industry).
+- `nifty.py` - Nifty 50 spot history cache (`data/rsi_cross/cache/nifty50_daily.parquet`)
+  via NSE historical index API (`nselib`, Brotli workaround), yfinance fallback,
+  local-cache fallback, SMA(200) regime (`Above SMA200` / `Below SMA200`).
+- `nse_mcp.py` - copied NSE MCP read-only client (live quote, bulk quotes, cash
+  screener, live snapshot) wired to `cfg.RSI_CROSS_NSE_MCP_CACHE_DIR`; added
+  `raw_quotes()` for platform-history cash screening.
+- `store.py` - DuckDB schema `rsi-cross-1.0` (7 tables: meta, futures_contracts,
+  futures_bars, futures_snapshots, universe, cash_bars, nifty_daily),
+  pre-write reconciliation validation, temp-file atomic replace, read helpers.
+- `builder.py` - orchestrates full / incremental builds; writes `data/rsi_cross/rsi_cross.duckdb`;
+  exposes `build_rsi_cross_db()` and CLI.
+- `service.py` - DuckDB-backed futures screener/dashboard/detail/CSV, live cash
+  screener from platform cash bars + NSE MCP raw quotes (EOD fallback on quote
+  outage), lookup, status/info; lazy reload when the DB file changes.
+
+**API (`backend/routers/rsi_cross.py`, registered in `backend/main.py`, all
+routes `Depends(require_auth)`):**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/rsi-cross/status` | build/store status, counts, Nifty regime, warnings, suspect drops |
+| GET | `/api/rsi-cross/dashboard` | daily/weekly aggregates, tabs, buckets, signal rows |
+| GET | `/api/rsi-cross/screener` | futures EOD / live cash screener (filters, sort, pagination) |
+| GET | `/api/rsi-cross/export.csv` | CSV export (old columns + Sector, Theme) |
+| GET | `/api/rsi-cross/symbols/{slug}` | futures continuous detail + chart payload/SVG |
+| GET | `/api/rsi-cross/cash/rows` | live cash rows (formatted cells, `Cache-Control: no-store`) |
+| GET | `/api/rsi-cross/cash/pulse` | compact live cash summary for dashboard |
+| GET | `/api/rsi-cross/live-quotes` | bulk live NSE cash quotes |
+| GET | `/api/rsi-cross/live/{slug}` | live NSE cash snapshot for one symbol |
+| GET | `/api/rsi-cross/lookup` | symbol lookup -> slug/record |
+
+**Refresh stage:** `1G_rsi_cross` added to `engines/orchestration/daily_refresh.py`
+after `1F_stock_history` (module `engines.rsi_cross.builder`, timeout 900s,
+incremental when the DB exists); DataControl sections/labels and
+`/api/data/status` (`rsi_cross`) report the derived DuckDB.
+
+**Real-data build (2026-12-24 data):**
+- Full 5-year build: 1,256 F&O files -> 721,505 contract rows -> **249,615
+  continuous bars** (307 historical symbols), **218 active F&O stock futures**
+  -> **436 snapshots** (1D + 1W), **107,687 cash bars** (5-year window trimmed
+  to 500 bars/symbol), **1,262 Nifty days**, all latest **2026-12-24**; runtime
+  493.85s (`--years 5 --full`), output ~61 MB.
+- Incremental rebuild: re-read 6 overlap files, same counts, meta `mode=incremental`.
+- Nifty regime: **Above SMA200** (close 25,280.40, SMA200 24,019.26).
+- Daily snapshot: **11 cross-ups / 13 cross-downs**; futures-vs-cash daily
+  return correlation over 216 active symbols: median 0.975, min 0.883.
+- Real NSE MCP live quote call verified (RELIANCE 1,228.80 / TCS 2,474.90,
+  market closed status, timestamp 24 Dec 2026 16:00 IST).
+- Build command: `py -3.11 -m engines.rsi_cross.builder --years 5 --full`
+  (incremental default when DB exists; `--skip-nifty-fetch` uses cache only).
+
+**Data-quality warning (not auto-adjusted):** platform
+`nse_corporate_actions_derived.csv` ends at 2026-08-31 and misses some recent
+actions (e.g., BOSCHLTD 2026-12-23 split, TECHM 2026-11-30 bonus, VEDL
+2026-04-30 demerger, POLICYBZR 2026-09-24). Builder now detects single-day
+continuous-futures drops <= -25% and stores `suspect_drops` + a warning in
+meta/status (14 historical/drop events on 2026-12-24 data). Refresh the
+platform corporate-actions acquisition or add verified actions before trusting
+RSI signals for those symbols; the builder will re-apply them on the next run.
+
+**Tests:** 47 tests under `tests/rsi_cross/` (indicators/chart, legacy+UDiFF
+parser, ratio roll back-adjust + CA, suspicious drop detector, DuckDB store
+validation/idempotency/incremental, service filters/cash fallback/detail/dashboard,
+NSE MCP live/snapshot/cache, FastAPI router + auth gate). Frontend tsc clean,
+29 Vitest tests pass (DataControl stage label update).
 
 ---
 
@@ -104,15 +184,17 @@ Config constants live in `engines/common/config.py`: `RSI_CROSS_DIR`,
 ```text
 engines/rsi_cross/
   futures_builder.py   # F&O bhavcopy (legacy + UDiFF) -> continuous futures + OI/roll
-  cash_loader.py       # stock_history parquet reader
-  indicators.py        # RSI(14), SMA(14) of RSI, crosses, gap, RSI Chg, cross age
+  cash_loader.py       # stock_history parquet + classification loader
+  indicators.py        # RSI(14), SMA(14) of RSI, crosses, gap, RSI Chg, cross age, charts
+  nifty.py             # Nifty 50 history fetch/cache + SMA(200) regime
   nse_mcp.py           # NSE MCP live quotes / daily history / cash pulse
-  service.py           # screener, dashboard, pulse orchestration
-  store.py             # DuckDB derived store + saved screens
-backend/routers/rsi_cross.py   # /api/rsi-cross/* (require_auth)
-frontend/src/pages/rsi-cross/  # dark workspace + symbol views
-frontend/src/api/rsiCross.ts   # axios api client
-tests/rsi_cross/               # unit + reconciliation tests
+  store.py             # DuckDB derived store + validation guardrails
+  builder.py           # full/incremental build orchestration + CLI
+  service.py           # screener, dashboard, cash live, detail orchestration
+backend/routers/rsi_cross.py   # /api/rsi-cross/* (require_auth) [DONE Phase 1]
+frontend/src/pages/rsi-cross/  # dark workspace + symbol views [Phase 2]
+frontend/src/api/rsiCross.ts   # axios api client [Phase 2]
+tests/rsi_cross/               # 47 unit + guardrail tests [DONE Phase 1]
 ```
 
 ---
@@ -126,8 +208,8 @@ tests/rsi_cross/               # unit + reconciliation tests
 - [x] RSI Cross config constants + directories in `engines/common/config.py`
 - [x] `data/rsi_cross/` added to `.gitignore`
 - [x] ADR-025 + module registry entry + changelog
-- [ ] Phase 1: futures builder, indicators, DuckDB store, NSE MCP adapter
-- [ ] Phase 2: React workspace + chart modes
+- [x] Phase 1: futures builder, indicators, DuckDB store, Nifty cache, NSE MCP adapter, FastAPI router, refresh stage, 47 tests
+- [ ] Phase 2: React workspace + chart modes + saved screens
 - [ ] Phase 3: DataControl/Settings/Portfolio revamp + auth hardening
 
 ---

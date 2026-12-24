@@ -45,8 +45,10 @@ STAGES = [
     # Price Adjustment MUST run after bhavcopy download and before stock_history_builder.
     # Converts raw bhavcopy → split/bonus-adjusted OHLCV in data/NSE/adjusted_equity/
     ("1E_price_adjust",     "engines.analytics.price_adjustment_engine",                      "Price Adjustment (adjusted OHLCV)",     300),
-    # Stock History Cache reads from adjusted_equity — must come after 1E
+    # Stock History Cache reads from adjusted_equity - must come after 1E
     ("1F_stock_history",    "engines.acquisition.stock_history_builder",                      "Stock History Cache (incremental)",     600),
+    # Native RSI Cross derived DuckDB (continuous futures + snapshots + cash bars + Nifty)
+    ("1G_rsi_cross",        "engines.rsi_cross.builder",                                      "RSI Cross DuckDB Build (incremental)", 900),
 
     # ── SECTION 2: INTELLIGENCE GATHERING ────────────────────────────────────
     # Foundational reference data
@@ -114,7 +116,8 @@ STAGES = [
 # Stage-to-section mapping for UI grouping
 STAGE_SECTIONS = {
     "Daily Acquisition":      ["1A_bhavcopy_equity", "1B_bhavcopy_fno", "1C_corp_actions",
-                                "1D_equity_master", "1E_price_adjust", "1F_stock_history"],
+                                "1D_equity_master", "1E_price_adjust", "1F_stock_history",
+                                "1G_rsi_cross"],
     "Intelligence Gathering": ["17_symbol_change", "5A_participant_acquisition",
                                 "5B_participant_flow", "5C_participant_intelligence",
                                 "6A_sector_capital_flow", "6B_sector_flow_scores",

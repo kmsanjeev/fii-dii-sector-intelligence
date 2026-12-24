@@ -43,6 +43,7 @@ from backend.routers import (
     portfolio,
     research,
     risk,
+    rsi_cross,
     sectors,
     social_pulse,
     stocks,
@@ -117,6 +118,7 @@ app.include_router(portfolio.router)
 app.include_router(backtest.router)
 app.include_router(broker.router)
 app.include_router(research.router)
+app.include_router(rsi_cross.router)
 app.include_router(empirical.router)
 app.include_router(execution.router)
 app.include_router(governed_themes.router)

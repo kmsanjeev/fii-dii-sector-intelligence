@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## 2026-12-25 - RSI-CROSS-INTEGRATION-PHASE-1
+
+- Added native `engines/rsi_cross/` package: copied/adapted RSI(14) + SMA(14)
+  indicators/charts, legacy + UDiFF F&O bhavcopy continuous-futures builder
+  (nearest expiry > 3 days, ratio roll back-adjustment, split/bonus adjustment),
+  platform cash-history/classification loaders, Nifty 50 cache + SMA(200)
+  regime (`nselib` with Brotli workaround, `yfinance` fallback), NSE MCP
+  read-only live client, DuckDB store (`rsi-cross-1.0`) with reconciliation
+  validation + atomic writes, full/incremental builder CLI and service layer.
+- Added `backend/routers/rsi_cross.py` (`/api/rsi-cross/*`, `require_auth`)
+  and registered it in `backend/main.py`: status, dashboard, futures/live-cash
+  screener, CSV export, symbol detail, cash rows/pulse, live quotes/snapshot,
+  lookup. Verified against real backend on 127.0.0.1:8001.
+- Wired refresh stage `1G_rsi_cross` after `1F_stock_history` in
+  `engines/orchestration/daily_refresh.py`; DataControl stage label and
+  `/api/data/status` (`rsi_cross`) now report the derived DuckDB.
+- Real 5-year build (2026-12-24 data): 1,256 F&O files -> 721,505 contracts ->
+  249,615 continuous bars (307 symbols), 218 active F&O stock futures, 436
+  snapshots, 107,687 cash bars, 1,262 Nifty days; Nifty Above SMA200; 11 daily
+  cross-ups / 13 cross-downs; 61 MB DuckDB under gitignored `data/rsi_cross/`.
+- Added suspicious corporate-action gap detection (`suspect_drops`, warning in
+  status) because platform derived corporate actions end 2026-08-31 and miss
+  recent actions (BOSCHLTD/TECHM/VEDL/POLICYBZR etc.); raw data untouched.
+- Added 47 tests under `tests/rsi_cross/`; frontend tsc clean + 29 Vitest tests
+  pass. Installed `duckdb` 2.0.1 locally (already listed in requirements.txt).
+
 ## 2026-12-24 - RSI-CROSS-INTEGRATION-PHASE-0
 
 - Narrowed auth roles to `admin` + `trader` (`VALID_ROLES` in
