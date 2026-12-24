@@ -78,10 +78,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const roleBg: Record<string, string> = {
-    admin: '#3B2000', trader: '#1E3A5F', analyst: '#14532D',
+    admin: '#3B2000', trader: '#1E3A5F',
   }
   const roleFg: Record<string, string> = {
-    admin: '#FBBF24', trader: '#60A5FA', analyst: '#4ADE80',
+    admin: '#FBBF24', trader: '#60A5FA',
   }
 
   const canGoBack = typeof window !== 'undefined' && (window.history.state?.idx ?? 0) > 0

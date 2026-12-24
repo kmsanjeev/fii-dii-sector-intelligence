@@ -69,6 +69,9 @@ apscheduler>=3.10.4
 # Existing NSE Dependency
 nselib
 yfinance
+# NSE MCP research data provider (live cash quotes / daily history)
+# Pinned below 2.x until the provider client is ported and tested against it.
+mcp>=1.27.2,<2.0.0
 # Official DhanHQ client for the separately governed Intraday market-data seam
 dhanhq==2.2.0
 pyotp>=2.9.0

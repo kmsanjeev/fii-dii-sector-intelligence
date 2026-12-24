@@ -19,7 +19,7 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
   const [creating, setCreating]   = useState(false)
   const [newEmail, setNewEmail]   = useState('')
   const [newPw, setNewPw]         = useState('')
-  const [newRole, setNewRole]     = useState('analyst')
+  const [newRole, setNewRole]     = useState('trader')
   const [msg, setMsg]             = useState('')
 
   const load = useCallback(async () => {
@@ -45,7 +45,7 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
       })
       const d = await r.json()
       if (!r.ok) { setMsg(d.detail || 'Error'); return }
-      setNewEmail(''); setNewPw(''); setNewRole('analyst')
+      setNewEmail(''); setNewPw(''); setNewRole('trader')
       setMsg(`User ${d.email} created.`)
       await load()
     } finally { setCreating(false) }
@@ -85,7 +85,6 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
           <input placeholder="Password (min 12, upper/lower/digit)" type="password" value={newPw} onChange={e => setNewPw(e.target.value)}
             style={{ ...inputStyle, width: 180 }} />
           <select value={newRole} onChange={e => setNewRole(e.target.value)} style={{ ...inputStyle }}>
-            <option value="analyst">analyst</option>
             <option value="trader">trader</option>
             <option value="admin">admin</option>
           </select>
@@ -118,7 +117,6 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
                   <select value={u.role} onChange={e => changeRole(u, e.target.value)}
                     disabled={currentUser?.id === u.id}
                     style={{ background: 'transparent', border: 'none', color: '#E2E8F0', fontSize: 12, cursor: 'pointer' }}>
-                    <option value="analyst">analyst</option>
                     <option value="trader">trader</option>
                     <option value="admin">admin</option>
                   </select>

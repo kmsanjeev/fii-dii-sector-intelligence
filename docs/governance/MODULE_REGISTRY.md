@@ -1807,3 +1807,111 @@ kundli_life_guide.py, kundli_interpreter.py)
 ## Architecture Reference
 
 docs/modules/ASTRO.md, docs/decisions/ADR-022-AstroFinance-Vedic-Intelligence-Layer.md
+
+---
+
+# Module 20
+
+RSI Cross (native research module)
+
+---
+
+## Category
+
+Platform - Research
+
+---
+
+## Status
+
+FOUNDATION COMPLETE - Phase 0 (2026-12-24)
+
+---
+
+## Completion
+
+10% (Phase 0 foundation; engine and UI pending Phases 1-2)
+
+---
+
+## Priority
+
+High
+
+---
+
+## Purpose
+
+Native rebuild of the standalone RSI Cross Screener inside the platform:
+TradingView-style RSI(14) + SMA(14) of RSI crosses for NSE cash equities and
+stock futures (EOD + market-hours-gated live cash snapshot). Read-only research
+semantics; no broker orders. Old Flask app at `D:\Projects\rsi-cross` remains
+archived until parity; no old data is imported.
+
+---
+
+## Phase 0 Delivered (2026-12-24)
+
+- Roles narrowed to `admin` + `trader` (`VALID_ROLES` in backend/auth/store.py);
+  legacy `analyst` rows migrated to `trader` by `init_db()`; middleware rejects
+  unsupported roles; Admin UI/AppShell updated; auth tests extended.
+- `mcp>=1.27.2,<2.0.0` added to requirements for the NSE MCP provider.
+- New derived-data namespace `data/rsi_cross/` (gitignored) with config
+  constants: `RSI_CROSS_DIR`, `RSI_CROSS_CACHE_DIR`, `RSI_CROSS_DB`,
+  `RSI_CROSS_SAVED_SCREENS_DB`, `RSI_CROSS_NIFTY_HISTORY`,
+  `RSI_CROSS_NSE_MCP_CACHE_DIR`.
+- Decisions recorded in ADR-025: native placement, parent dark theme, DB-first
+  DuckDB pilot for derived data with guardrails, NSE MCP research provider,
+  broker MCP/REST evaluation for intraday + portfolio, auth hardening before
+  enabling production auth.
+
+---
+
+## Planned Phases
+
+Phase 1: `engines/rsi_cross/` - continuous futures builder from F&O bhavcopy
+(legacy + UDiFF), cash loader from `stock_history` parquet, indicators, DuckDB
+store, NSE MCP adapter, refresh stage + tests.
+
+Phase 2: React workspace `/rsi-cross` in parent dark theme, cash + futures
+screener, saved screens, CSV export, `/fullchart/:symbol` RSI modes/overlay.
+
+Phase 3: DataControl / Settings / Portfolio revamp, raw-fetch -> axios
+hardening (401 handling, AuthGate), then enable auth in production.
+
+Parallel spike: evaluate broker MCP/REST candidates (Dhan, HDFC Sky, Zerodha,
+others) for intraday candles + read-only portfolio sync before selection.
+
+---
+
+## Inputs (read-only)
+
+data/NSE/bhavcopy/fno/YYYY/fo_YYYYMMDD.csv
+
+data/NSE/nsecache/stock_history/<SYMBOL>.parquet
+
+data/NSE/adjusted_equity/YYYY/
+
+data/NSE/bhavcopy/equity/YYYY/
+
+---
+
+## Outputs (derived, gitignored)
+
+data/rsi_cross/rsi_cross.duckdb
+
+data/rsi_cross/cache/ (nifty50_daily.parquet, nse_mcp/)
+
+data/rsi_cross/saved_screens.sqlite3
+
+---
+
+## Dependencies
+
+mcp>=1.27.2,<2.0.0, duckdb, pandas, pyarrow, fastapi (existing)
+
+---
+
+## Architecture Reference
+
+docs/modules/RSI_CROSS.md, docs/decisions/ADR-025-RSI-Cross-Native-Integration.md

@@ -87,7 +87,7 @@ def test_research_platform_admin_decision_endpoint_requires_admin_role(tmp_dir, 
     monkeypatch.setattr(
         auth_middleware,
         "_resolve_user",
-        lambda request: auth_middleware.User(id="analyst", email="analyst@example.com", role="analyst", active=True, created_at=""),
+        lambda request: auth_middleware.User(id="trader", email="trader@example.com", role="trader", active=True, created_at=""),
     )
 
     app = FastAPI()
@@ -97,9 +97,9 @@ def test_research_platform_admin_decision_endpoint_requires_admin_role(tmp_dir, 
 
     response = client.post(
         f"/api/research/candidates/{candidate_id}/decision",
-        json={"action": "APPROVE", "reason": "Should fail for analyst."},
+        json={"action": "APPROVE", "reason": "Should fail for non-admin trader."},
     )
 
     assert response.status_code == 403
     detail = response.json()["detail"].lower()
-    assert "read-only" in detail or "admin" in detail
+    assert "admin" in detail

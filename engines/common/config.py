@@ -101,6 +101,17 @@ STOCK_HISTORY_CACHE = CACHE_DIR / "stock_history"
 REPORT_CACHE = CACHE_DIR / "reports"
 
 # ==========================================================
+# RSI CROSS (native research module)
+# ==========================================================
+
+RSI_CROSS_DIR = DATA_DIR / "rsi_cross"
+RSI_CROSS_CACHE_DIR = RSI_CROSS_DIR / "cache"
+RSI_CROSS_DB = RSI_CROSS_DIR / "rsi_cross.duckdb"
+RSI_CROSS_SAVED_SCREENS_DB = RSI_CROSS_DIR / "saved_screens.sqlite3"
+RSI_CROSS_NIFTY_HISTORY = RSI_CROSS_CACHE_DIR / "nifty50_daily.parquet"
+RSI_CROSS_NSE_MCP_CACHE_DIR = RSI_CROSS_CACHE_DIR / "nse_mcp"
+
+# ==========================================================
 # VEDA RESEARCH / ATTACHMENTS
 # ==========================================================
 
@@ -294,6 +305,9 @@ DIRECTORIES = [
     NSE_DIR,
     BSE_DIR,
     CACHE_DIR,
+    RSI_CROSS_DIR,
+    RSI_CROSS_CACHE_DIR,
+    RSI_CROSS_NSE_MCP_CACHE_DIR,
     REFERENCE_DIR,
     INTELLIGENCE_DIR,
     LOG_DIR,

@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## 2026-12-24 - RSI-CROSS-INTEGRATION-PHASE-0
+
+- Narrowed auth roles to `admin` + `trader` (`VALID_ROLES` in
+  `backend/auth/store.py`); removed `analyst` read-only branch; `init_db()`
+  maps legacy `analyst` users to `trader`; middleware rejects unsupported
+  roles. Admin UI role selectors and AppShell badges updated; auth tests
+  extended (create/update validation, migration, trader write access).
+- Added `mcp>=1.27.2,<2.0.0` to `requirements.txt` for the NSE MCP research
+  provider (no live provider code wired yet).
+- Added RSI Cross config constants and derived-data namespace
+  `data/rsi_cross/` (gitignored): `RSI_CROSS_DIR`, `RSI_CROSS_CACHE_DIR`,
+  `RSI_CROSS_DB` (DuckDB), `RSI_CROSS_SAVED_SCREENS_DB`,
+  `RSI_CROSS_NIFTY_HISTORY`, `RSI_CROSS_NSE_MCP_CACHE_DIR`.
+- Recorded integration decisions in ADR-025, added `docs/modules/RSI_CROSS.md`
+  and Module 20 in `MODULE_REGISTRY.md`. Auth remains disabled by default;
+  production auth enablement stays blocked on Phase 3 hardening.
+
 ## 2026-08-22 - VEDA-MARKET-DATA-PROVIDER-FABRIC-001
 
 - Added broker-agnostic provider manifests, sanitized connection metadata and

@@ -41,6 +41,12 @@ TOKEN_EXPIRY_DAYS = 7
 API_KEY_PREFIX    = "cfip_"
 PASSWORD_MIN_LENGTH = 12
 
+# Phase 0 (RSI Cross integration): supported roles are admin + trader only.
+# Legacy "analyst" accounts are mapped to trader by init_db().
+VALID_ROLES = ("admin", "trader")
+DEFAULT_ROLE = "trader"
+LEGACY_ROLE_MAP = {"analyst": "trader"}
+
 _DEFAULT_CFG = {"enabled": False, "token_expiry_days": TOKEN_EXPIRY_DAYS}
 
 
@@ -171,7 +177,7 @@ def init_db() -> None:
                 email         TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
                 salt          TEXT NOT NULL,
-                role          TEXT NOT NULL DEFAULT 'analyst',
+                role          TEXT NOT NULL DEFAULT 'trader',
                 active        INTEGER NOT NULL DEFAULT 1,
                 created_at    TEXT NOT NULL
             );
@@ -192,6 +198,16 @@ def init_db() -> None:
                 active       INTEGER NOT NULL DEFAULT 1
             );
         """)
+        # Narrow legacy role model to admin + trader (idempotent local migration).
+        migrated = 0
+        for legacy_role, mapped_role in LEGACY_ROLE_MAP.items():
+            cur = con.execute(
+                "UPDATE users SET role = ? WHERE role = ?",
+                (mapped_role, legacy_role),
+            )
+            migrated += cur.rowcount or 0
+        if migrated:
+            logger.info("[Auth] Migrated %s legacy user(s) to current roles", migrated)
     logger.info("[Auth] DB ready at %s", DB_PATH)
 
 
@@ -201,7 +217,7 @@ def init_db() -> None:
 class User:
     id:         str
     email:      str
-    role:       str    # admin | analyst | trader
+    role:       str    # admin | trader
     active:     bool
     created_at: str
 
@@ -243,7 +259,9 @@ def user_count() -> int:
         return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
-def create_user(email: str, password: str, role: str = "analyst") -> User:
+def create_user(email: str, password: str, role: str = DEFAULT_ROLE) -> User:
+    if role not in VALID_ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}")
     validate_password_strength(password)
     uid  = str(uuid.uuid4())
     now  = datetime.now(timezone.utc).isoformat()
@@ -276,6 +294,8 @@ def list_users() -> list[User]:
 
 
 def update_user(uid: str, role: Optional[str] = None, active: Optional[bool] = None) -> Optional[User]:
+    if role is not None and role not in VALID_ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}")
     with _conn() as con:
         if role is not None:
             con.execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))

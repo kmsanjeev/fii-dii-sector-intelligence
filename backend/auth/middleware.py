@@ -19,6 +19,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from backend.auth.store import (
+    VALID_ROLES,
     User,
     is_auth_enabled,
     is_loopback_only_mode,
@@ -89,11 +90,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         request.state.user = user
 
-        # analyst role: read-only
-        if user.role == "analyst" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Phase 0: only admin + trader roles are supported.
+        if user.role not in VALID_ROLES:
             return JSONResponse(
                 status_code=403,
-                content={"detail": "Analyst role is read-only"},
+                content={"detail": f"Unsupported role: {user.role}"},
             )
 
         return await call_next(request)
