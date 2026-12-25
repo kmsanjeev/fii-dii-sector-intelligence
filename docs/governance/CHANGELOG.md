@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## 2026-12-25 - LEGACY-CORPORATE-ACTIONS-PARSER-BACKFILL
+
+- Expanded `parse_adjustment_factor` in
+  `engines/acquisition/nse_corporate_actions_acquisition_engine.py` to parse
+  pre-2016 NSE split wording (`Fv Split Rs.10/- To Rs.2/`,
+  `Face Value Split From Rs.10/- To Re.1/-`, `Fv Split Rs.10 To Rs.5`,
+  `Agm/Fv Split Rs10 To Rs2`, `Fv Split-Rs10/-To Rs.2/-`,
+  `Face Value Split From 10/- To Face Value 2/-`, `Split-Rs.10tors.2/...`,
+  optional PER/PER SHARE/EACH, missing spaces/dots) while keeping current
+  wording. Non-equity/unit schemes (NCRPS/preference/debentures, US-64 units,
+  DVR bonus) remain unadjusted.
+- Regenerated `nse_corporate_actions_derived`: 243 NA -> SPLIT, 18 BONUS ->
+  BONUS_SPLIT, 4 DIVIDEND -> SPLIT (EMAMILTD, KCP, TATASTLBSL, UNICHEMLAB),
+  0 regressions; adjustable actions 1,161 -> 1,408 (SPLIT 690, BONUS 687,
+  BONUS_SPLIT 31; non-equity adjustable 0). All 209 legacy events checkable in
+  raw bhavcopy matched expected ex-date/previous-day price ratios (0 >40%
+  deviation); 52 are renamed/delisted old tickers.
+- Rebuilt `price_adjustment_engine --full` (7,953 files, 0 errors),
+  `stock_history_builder --full` (5,548 symbols, 2026-12-24) and RSI Cross
+  incremental (counts and 12 suspects unchanged; legacy ex-dates <= 2015-03-23
+  are outside the 5-year window). Verified smooth DPSCLTD 2011-12-14 11.4067 ->
+  12-15 12.5000 (+9.58%, previously -89%), TITAN +6.65%, ONGC -5.55%,
+  SBIN +2.08%, KCP/EMAMILTD/UNICHEMLAB/M&M/HINDZINC/DEEPAKNTR/CORPBANK.
+- Parser tests extended to 66 in `tests/test_corporate_actions_refresh.py`
+  (+39 legacy split and bonus+split cases).
+
 ## 2026-12-25 - CORPORATE-ACTIONS-DATA-QUALITY-REFRESH
 
 - Fixed silent corporate-actions staleness: added shared

@@ -1824,18 +1824,18 @@ Platform - Research
 
 ## Status
 
-PHASE 2 + CA DATA-QUALITY REFRESH COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
+PHASE 2 + CA DATA-QUALITY REFRESH/BACKFILL COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
 
 ---
 
 ## Completion
 
-86% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
+88% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
 + native React workspace + shared lightweight-charts chart with RSI pane +
-saved screens + CA acquisition/parser refresh rebuilding all platform price
-history + 51 RSI backend / 23 CA regression / 36 frontend tests; Phase 3
-platform revamps/auth hardening + broker MCP spike + legacy pre-2016 CA parser
-backfill pending)
+saved screens + CA acquisition/parser refresh + legacy pre-2016 split/combo
+backfill rebuilding all platform price history + 51 RSI backend / 66 CA
+regression / 36 frontend tests; Phase 3 platform revamps/auth hardening +
+broker MCP spike pending)
 
 ---
 
@@ -1909,7 +1909,7 @@ archived until parity; no old data is imported.
   regression with zero horizontal overflow at 1514x723 and 1366x768.
 - Remaining: 12 suspect-drop symbols (demergers/schemes or no CA row; flagged);
   Phase 3 DataControl/Settings/Portfolio revamp + auth hardening; broker
-  MCP/REST spike; legacy pre-2016 CA parser backfill.
+  MCP/REST spike.
 
 ---
 
@@ -1942,10 +1942,18 @@ archived until parity; no old data is imported.
 - Tests: 23 new regression tests in `tests/test_corporate_actions_refresh.py`;
   live `/api/rsi-cross/status` auto-reloads the rebuilt DB and reports 12
   suspect drops.
-- Legacy follow-up: 244 pre-2016 split subjects (old wording) remain unparsed
-  and 18 bonus+split rows (2010-2014) are BONUS-only; all ex-dates <=
-  2015-03-23, so the 5-year RSI window is unaffected but pre-2016 full-history
-  prices/charts for affected symbols need a dedicated backfill + rebuild.
+- Legacy pre-2016 parser backfill (2026-12-25): expanded split regex for old
+  NSE wordings (Fv Split Rs.10/- To Rs.2/, optional PER/PER SHARE/EACH, spaced/
+  dotted Rs forms, missing spaces); non-equity/unit schemes remain unadjusted.
+  Derived transitions: 243 NA -> SPLIT, 18 BONUS -> BONUS_SPLIT, 4 DIVIDEND ->
+  SPLIT (EMAMILTD, KCP, TATASTLBSL, UNICHEMLAB), 0 regressions; adjustable
+  actions 1,161 -> 1,408. All 209 events checkable in raw bhavcopy matched
+  expected price ratios (0 >40% deviation). Rebuilt price adjustment (7,953
+  files, 0 errors), stock history (5,548 symbols, 2026-12-24) and RSI Cross
+  (counts and 12 suspects unchanged; legacy ex-dates <= 2015-03-23 are outside
+  the 5-year window). Verified smooth DPSCLTD (+9.58% on 2011-12-15 vs -89%),
+  TITAN (+6.65%), ONGC, SBIN, KCP, EMAMILTD, UNICHEMLAB, M&M, HINDZINC.
+  Parser tests now 66 in `tests/test_corporate_actions_refresh.py`.
 
 ---
 

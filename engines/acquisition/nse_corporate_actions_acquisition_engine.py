@@ -569,11 +569,21 @@ def parse_adjustment_factor(
 
         try:
 
+            # Handles both the current NSE wording
+            #   "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
+            # and legacy pre-2016 wordings such as
+            #   "Fv Split Rs.10/- To Rs.2/", "Fv Split Rs.10 To Rs.5",
+            #   "Fv Split-Rs10/- To Re.1/-", "Agm/Fv Split Rs10 To Rs2",
+            #   "Face Value Split From 10/- To Face Value 2/-",
+            #   "Split-Rs.10tors.2/..." (missing space before "to").
+            # Only runs when the subject mentions SPLIT/FACE VALUE; the split
+            # segment always contains "<old face value> ... to <new face value>".
             split_match = re.search(
 
-                r"FROM\s+RS?\s*(\d+)"
-                r".*?"
-                r"TO\s+R(?:S|E)?\s*(\d+)",
+                r"(\d+(?:\.\d+)?)\s*(?:/-)?\s*"
+                r"(?:(?:PER(?:\s+SHARE)?|EACH)\s*)?TO\s*"
+                r"(?:FACE\s+VALUE\s*)?(?:RS\.?|RE\.?|R\.?)?\s*"
+                r"(\d+(?:\.\d+)?)",
 
                 text,
 

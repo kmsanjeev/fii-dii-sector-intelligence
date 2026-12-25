@@ -19,14 +19,14 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-PHASES 0-2 + CA DATA-QUALITY REFRESH COMPLETE - 2026-12-25
+PHASES 0-2 + CA DATA-QUALITY REFRESH/BACKFILL COMPLETE - 2026-12-25
 
 | Phase | Scope | Status |
 |-------|-------|--------|
 | Phase 0 | Roles admin/trader, `mcp` dependency, config/data namespace, `.gitignore`, ADR-025, registry | DONE (2026-12-24) |
 | Phase 1 | `engines/rsi_cross/`: futures builder, cash loader, indicators, DuckDB store, NSE MCP provider, FastAPI router, refresh stage, tests | DONE (2026-12-25) |
 | Phase 2 | Dark React workspace `/rsi-cross`, shared chart + RSI pane, saved screens, CSV export UI, suspect-drop banner | DONE (2026-12-25) |
-| Data-quality | CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 CA refresh, full price-adjust + stock-history + RSI rebuilds | DONE (2026-12-25) |
+| Data-quality | CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 CA refresh, legacy pre-2016 split/combo parser backfill, full rebuilds | DONE (2026-12-25) |
 | Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PLANNED |
 | Phase 3 | DataControl / Settings / Portfolio revamp + auth hardening (raw fetch -> axios, 401, AuthGate) | NEXT |
 
@@ -232,13 +232,38 @@ caught the exception, returned an empty frame, and the CLI exited 0, so
 - Live API `/api/rsi-cross/status` auto-reloads the new DuckDB and reports 12
   suspect drops; BOSCHLTD symbol/screener responses serve the corrected values.
 
-**Legacy follow-up (not blocking):** the parser still does not recognise 244
-older split subjects (2002-2015 wording such as `Fv Split Rs.10/- To Rs.2/`
-or `Face Value Split From Rs.10/- To Rs.2/-`) and 18 combined bonus+split rows
-(2010-2014) are parsed as BONUS-only (e.g. TITAN 2011, DPSCLTD 2011). All
-ex-dates are <= 2015-03-23, so the 5-year RSI window and futures signals are
-unaffected; pre-2016 full-history adjusted prices/charts for affected symbols
-remain under-adjusted until a dedicated parser-backfill fix + full rebuild.
+**Legacy pre-2016 parser backfill (2026-12-25, DONE):**
+- Expanded `parse_adjustment_factor` split regex to recognise old NSE wordings
+  (`Fv Split Rs.10/- To Rs.2/`, `Face Value Split From Rs.10/- To Re.1/-`,
+  `Fv Split Rs.10 To Rs.5`, `Agm/Fv Split Rs10 To Rs2`,
+  `Fv Split-Rs10/-To Rs.2/-`, `Fv Split-Rs10/- To Re.1/-`,
+  `Face Value Split From 10/- To Face Value 2/-`, `Split-Rs.10tors.2/...`,
+  optional `PER SHARE` / `PER` / `EACH`, missing spaces and `Rs10` forms), while
+  keeping current wording. Non-equity/unit schemes stay unadjusted
+  (`Split Us 64 Into 2 Parts`, `Bonus 1 Dvr : 10 Eq Share`, NCRPS/preference/
+  debentures).
+- Derived transitions vs previous file: **243** `NA -> SPLIT`, **18**
+  `BONUS -> BONUS_SPLIT`, **4** `DIVIDEND -> SPLIT` (EMAMILTD, KCP, TATASTLBSL,
+  UNICHEMLAB — real splits previously hidden by dividend wording), **0**
+  regressions. Adjustable actions **1,161 -> 1,408** (`SPLIT` 690, `BONUS` 687,
+  `BONUS_SPLIT` 31, `DIVIDEND` 24,188, `NaN` 15,851; non-equity adjustable 0).
+  Only `Split Us 64 Into 2 Parts` remains as an unparsed split-like mutual-fund
+  scheme.
+- Validation: all **209** legacy events whose old ticker exists in raw bhavcopy
+  matched their expected raw ex-date/previous-day price ratio (zero >40%
+  deviation); 52 are renamed/delisted old tickers absent under today's symbol.
+  Hidden splits verified raw: EMAMILTD 2.04x, KCP 9.84x, UNICHEMLAB 2.40x.
+- Rebuilt: `price_adjustment_engine --full` **7,953 files, 0 errors**;
+  `stock_history_builder --full` **5,548 symbols** through 2026-12-24; RSI Cross
+  incremental build counts unchanged and **12 suspects unchanged** (legacy
+  ex-dates <= 2015-03-23, outside the 5-year RSI window).
+- Verified smooth pre-2016 series: DPSCLTD 2011-12-14 **11.4067** -> 12-15
+  **12.5000** (+9.58%, previously -89%); TITAN 2011-06-22 **214.62** -> 06-23
+  **228.90** (+6.65%); ONGC -5.55%, SBIN +2.08%, M&M +2.43%, KCP +1.61%,
+  EMAMILTD -1.91%, UNICHEMLAB +4.16%, HINDZINC -2.62%, DEEPAKNTR +6.38%,
+  CORPBANK -4.34%.
+- `tests/test_corporate_actions_refresh.py` now **66 tests** (+39 legacy
+  split/bonus+split cases).
 
 ---
 
@@ -333,7 +358,7 @@ frontend/src/components/platform/SharedPriceChart.tsx  # shared chart + RSI pane
 frontend/src/api/rsiCross.ts   # axios api client [DONE]
 frontend/src/pages/rsi-cross/  # Dashboard, Screener, Symbol, shared [DONE]
 tests/rsi_cross/               # 51 unit + guardrail + API tests [DONE]
-tests/test_corporate_actions_refresh.py  # 23 CA acquisition/parser regressions [DONE]
+tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions [DONE]
 ```
 
 ---
@@ -350,7 +375,7 @@ tests/test_corporate_actions_refresh.py  # 23 CA acquisition/parser regressions 
 - [x] Phase 1: futures builder, indicators, DuckDB store, Nifty cache, NSE MCP adapter, FastAPI router, refresh stage, 47 tests
 - [x] Phase 2: React workspace (Dashboard/Screener/Symbol), shared chart + RSI pane, saved screens, CSV UI, suspect warning banner; 51 backend + 36 frontend tests
 - [x] Data-quality refresh: CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 refresh, full rebuilds; suspects 14 -> 12
-- [ ] Legacy pre-2016 CA parser backfill (244 old split formats + 18 bonus-only combos) + full rebuild
+- [x] Legacy pre-2016 CA parser backfill: 243 splits + 18 bonus+split + 4 hidden dividend+split rows corrected; adjustable 1,161 -> 1,408; full rebuilds done
 - [ ] Phase 3: DataControl/Settings/Portfolio revamp + auth hardening
 
 ---
