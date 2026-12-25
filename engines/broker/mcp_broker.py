@@ -392,6 +392,24 @@ def get_active_connection() -> Optional[dict]:
     return conn
 
 
+def get_connected_connections() -> dict[str, dict]:
+    """Decrypted connections for every connected provider (canonical provider order).
+
+    Multi-broker sync pulls each connected broker independently; ``active_provider``
+    is only the most recently connected broker for display/back-compat.
+    """
+    store = _load_store()
+    connections = store.get("connections") or {}
+    out: dict[str, dict] = {}
+    for provider in SUPPORTED_PROVIDERS:
+        conn = connections.get(provider) or {}
+        if conn.get("connected") and not conn.get("requires_reauth"):
+            item = dict(conn)
+            item["provider"] = provider
+            out[provider] = item
+    return out
+
+
 def _require_connection(provider: str, *, allow_reauth: bool = False) -> dict:
     store = _load_store()
     conn = (store.get("connections") or {}).get(provider)
@@ -1173,6 +1191,9 @@ _SYMBOL_KEYS = (
     "stock_symbol", "displayname", "companyname", "name",
 )
 _QTY_KEYS = (
+    # HDFC exposes quantity (free) AND net_holding_quantity (free + pledged/MTF
+    # collateral); the total holding must include pledged/MTF shares.
+    "net_holding_quantity", "net_holding_qty",
     "qty", "quantity", "totalqty", "total_qty", "holdingqty", "holding_qty",
     "netqty", "net_qty", "availableqty", "available_qty", "balanceqty", "balance_qty",
 )
@@ -1626,6 +1647,210 @@ def parse_dhan_trades_text(text: str, from_date: str = "", to_date: str = "") ->
     return trades
 
 
+# ── Open positions (F&O / intraday / MTF) ────────────────────────────────────
+
+_DHAN_NO_POSITIONS_RE = re.compile(r"\bno\s+open\s+positions?\b|\bno\s+positions?\b", re.I)
+
+
+def _dhan_is_no_positions_text(text: str) -> bool:
+    return bool(_DHAN_NO_POSITIONS_RE.search(str(text or "")))
+
+
+def _normalize_positions_from_rows(rows: list) -> list[Position]:
+    out: list[Position] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(_pick(row, _SYMBOL_KEYS) or "").strip().upper()
+        if not symbol:
+            continue
+        qty_raw = _to_float(
+            _pick(row, ("net_quantity", "netqty", "net_qty", "quantity", "qty")), 0.0
+        ) or 0.0
+        qty_int = int(round(qty_raw))
+        if qty_int == 0:
+            continue
+        avg = _to_float(
+            _pick(row, (
+                "average_price", "avg_price", "avgprice", "avg_cost", "avgcost",
+                "average_buy_price", "buy_avg",
+            )), 0.0,
+        ) or 0.0
+        if avg <= 0:
+            avg = _to_float(_pick(row, ("average_sell_price", "sell_avg")), 0.0) or 0.0
+        ltp = _to_float(
+            _pick(row, ("ltp", "last_price", "lastprice", "last_traded_price")), 0.0
+        ) or 0.0
+        mult = _to_float(_pick(row, ("multiplier", "lot_size", "lotsize")), 1.0) or 1.0
+        if mult <= 0:
+            mult = 1.0
+        pnl = _to_float(
+            _pick(row, ("unrealized_pnl", "unrealised_pnl", "unrealizedprofit", "unrealised", "pnl")),
+            None,
+        )
+        if pnl is None:
+            ref = ltp if ltp > 0 else avg
+            pnl = (ref - avg) * qty_raw * mult
+        exchange = _normalize_exchange(_pick(row, _EXCHANGE_KEYS), "NSE")
+        product = str(_pick(row, ("product", "product_type", "producttype")) or "").strip().upper()
+        segment = str(_pick(row, ("segment", "exchange_segment", "exchangesegment")) or "").strip()
+        out.append(Position(
+            symbol=symbol,
+            exchange=exchange,
+            qty=qty_int,
+            avg_cost=round(float(avg), 4),
+            ltp=round(float(ltp), 2),
+            pnl=round(float(pnl), 2),
+            product=product,
+            segment=segment,
+        ))
+    return out
+
+
+def _hdfc_holdings_rows(connection: dict) -> list[Holding]:
+    """HDFC fetchHoldings with retry: the MCP session occasionally returns
+    ``{"status":"","data":{"holdings":null}}``; that must not wipe holdings."""
+    last_error = ""
+    for attempt in range(3):
+        try:
+            _, text = _hdfc_call(connection, "fetchHoldings", {})
+        except MCPAuthError:
+            raise
+        except MCPBrokerError as exc:
+            last_error = str(exc)
+            time.sleep(0.6 * (attempt + 1))
+            continue
+        payload = parse_json_payload(text)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        rows = data.get("holdings") if isinstance(data, dict) else data
+        status_ok = not isinstance(payload, dict) or payload.get("status") == "success"
+        if isinstance(rows, list) and (rows or status_ok):
+            return normalize_holdings(rows)
+        last_error = _sanitize_error(
+            payload.get("message") if isinstance(payload, dict) and payload.get("message") else text
+        ) or "empty holdings payload"
+        time.sleep(0.6 * (attempt + 1))
+    raise MCPBrokerError(
+        f"HDFC Sky holdings response was empty ({last_error}); try sync again.",
+        code="MCP_EMPTY_RESPONSE",
+        status_code=502,
+    )
+
+
+def _hdfc_positions(connection: dict) -> list[Position]:
+    """HDFC netwise (historical) + live positions, deduped by symbol/product/segment."""
+    merged: list[Position] = []
+    seen: set[tuple] = set()
+    for ptype in ("historical", "live"):
+        try:
+            _, text = _hdfc_call(connection, "fetchPositions", {"type": ptype})
+        except MCPAuthError:
+            raise
+        except MCPBrokerError:
+            continue
+        payload = parse_json_payload(text)
+        data = payload.get("data") if isinstance(payload, dict) else payload
+        rows = data if isinstance(data, list) else (data.get("positions") if isinstance(data, dict) else [])
+        if not isinstance(rows, list):
+            continue
+        for pos in _normalize_positions_from_rows(rows):
+            key = (pos.symbol, pos.exchange, pos.product, pos.segment)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(pos)
+    return merged
+
+
+def _kite_positions(connection: dict) -> list[Position]:
+    rows = _kite_paginated_rows(connection, "portfolio", {"mode": "positions"})
+    net_rows = [r for r in rows if str(r.get("view") or "net").strip().lower() == "net"]
+    out: list[Position] = []
+    seen: set[tuple] = set()
+    for pos in _normalize_positions_from_rows(net_rows):
+        key = (pos.symbol, pos.exchange, pos.product)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(pos)
+    return out
+
+
+def parse_dhan_positions_text(text: str) -> list[Position]:
+    """Best-effort parser for Dhan ``portfolio_agent_tool(action="positions")``.
+
+    The live no-positions message is verified ("No open positions."); non-empty
+    text layout follows the same block style as holdings and is parsed
+    tolerantly. Unparseable non-empty output is surfaced by the adapter.
+    """
+    raw = str(text or "").strip()
+    if not raw or _dhan_is_no_positions_text(raw):
+        return []
+    payload = parse_json_payload(raw)
+    if isinstance(payload, (list, dict)):
+        rows = _records_from_payload(payload, ("positions", "data", "results", "result", "rows", "items"))
+        if rows:
+            return _normalize_positions_from_rows(rows)
+    positions: list[Position] = []
+    header_re = re.compile(r"^(?P<symbol>[A-Z0-9&\-\. ]{1,48}?)\s*(?:\((?P<tag>[A-Z_/ ]+)\))?$")
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", raw.replace("\r\n", "\n")) if b.strip()]
+    for block in blocks:
+        lines = [ln.strip() for ln in block.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        head = header_re.match(lines[0])
+        if not head:
+            continue
+        symbol = head.group("symbol").strip().upper()
+        if "POSITION" in symbol or symbol in {"TOTAL", "NET"}:
+            continue
+        tag = str(head.group("tag") or "").strip().upper()
+        seg = "\n".join(lines[1:])
+        qm = re.search(r"(?:Net\s*Qty|Net\s*Quantity|Qty|Quantity)\s*[:\-]?\s*(-?[\d,]+(?:\.\d+)?)", seg, re.I)
+        if not qm:
+            continue
+        try:
+            qty = int(round(_num_str(qm.group(1))))
+        except ValueError:
+            continue
+        if qty == 0:
+            continue
+        am = re.search(
+            r"(?:Avg(?:\.|erage)?\s*(?:Price|Cost)|Net\s*Avg|Buy\s*Avg|Sell\s*Avg)"
+            r"\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s*(-?[\d,]+(?:\.\d+)?)",
+            seg, re.I,
+        )
+        lm = re.search(r"(?:LTP|Last\s*Price|Market\s*Price)\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)", seg, re.I)
+        pm = re.search(
+            r"(?:P&?L|Unrealized\s*P&?L|Unrealised\s*P&?L|Profit\s*/\s*Loss)"
+            r"\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s*(-?[\d,]+(?:\.\d+)?)",
+            seg, re.I,
+        )
+        avg = _num_str(am.group(1)) if am else 0.0
+        ltp = _num_str(lm.group(1)) if lm else 0.0
+        if avg <= 0 and ltp <= 0:
+            continue
+        if avg <= 0:
+            avg = ltp
+        pnl = _num_str(pm.group(1)) if pm else (ltp - avg) * qty
+        prm = (
+            re.search(r"Product\s*[:\-]?\s*([A-Z]+)", seg, re.I)
+            or re.search(r"\b(CNC|MIS|NRML|MTF|MARGIN|INTRADAY)\b", seg, re.I)
+            or re.search(r"\b(CNC|MIS|NRML|MTF|MARGIN|INTRADAY)\b", tag, re.I)
+        )
+        product = prm.group(1).upper() if prm else (tag or "NRML")
+        exchange = "NSE"
+        tag_head = tag.split("_")[0] if tag else ""
+        if tag_head in {"NSE", "BSE", "NFO", "BFO", "MCX", "CDS"}:
+            exchange = _normalize_exchange(tag_head)
+        positions.append(Position(
+            symbol=symbol, exchange=exchange, qty=qty,
+            avg_cost=round(avg, 4), ltp=round(ltp, 2), pnl=round(float(pnl), 2),
+            product=product, segment=tag,
+        ))
+    return positions
+
+
 def _kite_paginated_rows(connection: dict, tool: str, base_args: dict) -> list[dict]:
     """Collect read-only Kite MCP rows across pages (``data`` + ``pagination``)."""
     rows: list[dict] = []
@@ -1690,8 +1915,7 @@ class McpBrokerAdapter(BrokerAdapter):
     def get_holdings(self) -> list[Holding]:
         conn = self._conn()
         if self.provider == "hdfc-sky":
-            _, text = _hdfc_call(conn, "fetchHoldings", {})
-            return normalize_holdings(parse_json_payload(text))
+            return _hdfc_holdings_rows(conn)
         if self.provider == "zerodha-kite":
             rows = _kite_paginated_rows(conn, "portfolio", {"mode": "holdings", "type": "full"})
             return normalize_holdings(rows)
@@ -1713,8 +1937,22 @@ class McpBrokerAdapter(BrokerAdapter):
         )
 
     def get_positions(self) -> list[Position]:
-        # Portfolio sync persists holdings only; positions remain broker-side.
-        return []
+        conn = self._conn()
+        if self.provider == "hdfc-sky":
+            return _hdfc_positions(conn)
+        if self.provider == "zerodha-kite":
+            return _kite_positions(conn)
+        _, text = _dhan_action_call(conn, "portfolio_agent_tool", "positions")
+        if _dhan_is_no_positions_text(text):
+            return []
+        positions = parse_dhan_positions_text(text)
+        if not positions and text.strip():
+            raise MCPBrokerError(
+                "Dhan MCP positions response could not be parsed; check positions manually.",
+                code="MCP_UNPARSEABLE_POSITIONS",
+                status_code=502,
+            )
+        return positions
 
     def get_trade_history(self, from_date: str, to_date: str) -> list[Trade]:
         conn = self._conn()

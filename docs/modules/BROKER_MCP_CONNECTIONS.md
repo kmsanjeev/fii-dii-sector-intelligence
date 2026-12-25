@@ -45,35 +45,58 @@ No orders, no alert creation, no trading tools.
 5. Card shows **CONNECTED**; sessions expire server-side — reconnect when
    **REAUTH REQUIRED** appears.
 
-### Sync
-- Settings → Broker page → **Sync Holdings** / **Sync + Import Trades**, and Portfolio's
-  **Sync Holdings + Trades** strip use the active MCP connection automatically
-  (`POST /api/broker/sync`, `/api/broker/sync-trades`). Legacy encrypted REST credentials
-  (`/api/broker/auth`) still work as a fallback when no MCP connection is active.
+### Sync (multi-broker books — ADR-028)
+- Sync pulls **every connected broker** independently (`get_connected_connections`), not just
+  the last-connected/active broker; `active_provider` is display-only. Broker page
+  (**Sync All Brokers** / **Sync + Import Trades**) and Portfolio's **Sync Holdings + Trades**
+  strip call `POST /api/broker/sync` / `/api/broker/sync-trades`, which return `status`
+  (`DONE` / `PARTIAL` / `FAILED`), `brokers`, totals (`holdings_count`, `positions_count`,
+  `trades_imported`) and per-provider `providers` rows. Legacy encrypted REST credentials
+  (`/api/broker/auth`) remain a fallback only when no MCP broker is connected.
+- Storage (gitignored under `data/portfolio/`):
+  - `broker_holdings_<provider>.csv` — one broker's holdings snapshot (with `broker` column).
+  - `broker_positions_<provider>.csv` — one broker's open positions (F&O / intraday / MTF).
+  - `broker_holdings.csv` / `broker_positions.csv` — combined snapshots rebuilt from all
+    currently connected brokers' latest files after each sync; disconnected brokers drop out
+    of the combined books while their cached file stays on disk.
 - Per-provider read calls used by sync:
-  - Dhan: action/payload tools — `portfolio_agent_tool` `{"action":"holdings","payload":"{}"}`
-    and `tradebook_agent_tool` `{"action":"list","payload":"{}"}`. Responses are formatted
-    text (parsed into holdings/trades); holdings text omits LTP/P&L, so LTP is enriched from
-    the local NSE EOD parquet cache (symbols missing locally fall back to invested value with
-    0 P&L). `No trades executed today.` → 0 trades imported. Unparseable holdings/tradebook
-    text fails visibly (`MCP_UNPARSEABLE_PORTFOLIO` / `MCP_UNPARSEABLE_TRADES`).
-  - Zerodha Kite: `portfolio(mode=holdings, type=full)` paginated (limit 500) and
-    `orders(mode=list)` paginated (today's orders; rejected/cancelled/open filtered out).
-  - HDFC Sky: `fetchHoldings`, `fetchOrders(type=completed)`.
-- After saving holdings, sync triggers `portfolio_engine.rebuild()`. The Portfolio page
-  merges the transaction ledger with the broker snapshot: transaction-ledger symbols stay
-  authoritative, and broker-synced holdings fill the remaining symbols, so a freshly synced
-  broker portfolio appears in Portfolio totals and positions even when `transactions.csv` is
-  empty. The broker snapshot LTP is used for those symbols (falling back to the local cache).
-- CSV import remains available on Broker/Portfolio pages.
-- `GET /api/broker/holdings` and `GET /api/portfolio` emit strict JSON (NaN → null) so
-  intelligence gaps (missing ML/confidence/rotation values) never break the pages.
+  - Dhan: action/payload tools — `portfolio_agent_tool` `{"action":"holdings"}`,
+    `{"action":"positions"}`, `tradebook_agent_tool` `{"action":"list"}`. Responses are
+    formatted text; holdings text omits LTP/P&L, so LTP is enriched from the local NSE EOD
+    parquet cache (symbols missing locally fall back to invested value with 0 P&L).
+    `No trades executed today.` → 0 trades; `No open positions.` → 0 positions. Unparseable
+    holdings/tradebook text fails visibly (`MCP_UNPARSEABLE_PORTFOLIO` /
+    `MCP_UNPARSEABLE_TRADES`); a positions parse failure is reported as `positions_error`
+    without failing the holdings sync.
+  - Zerodha Kite: paginated `portfolio(mode=holdings, type=full)`,
+    `portfolio(mode=positions)` (`view=net` rows only) and `orders(mode=list)` (today's
+    orders; rejected/cancelled/open filtered out).
+  - HDFC Sky: `fetchHoldings` (retried up to 3× on the transient null-holdings response;
+    holding quantity = `net_holding_quantity`, i.e. free + pledged/MTF shares),
+    `fetchPositions(type=historical|live)` deduped, `fetchOrders(type=completed)`.
+- Portfolio engine: `rebuild()` combines the transaction ledger (authoritative for symbols it
+  mentions) with the combined broker snapshot aggregated by symbol (summed qty, weighted avg
+  cost) for the overall summary; `broker_portfolio(provider)` builds each separate broker book
+  with the intelligence overlay; `ledger_portfolio()` builds the manual Ledger book.
+  `GET /api/portfolio` returns `analytics` (all books combined), `positions` (compat merged),
+  `brokers` (per connected broker: positions, open_positions, analytics) and `ledger`.
+- UI: Broker page is a 2-line command bar (status strip + tab/toolbar row) with one tab per
+  connected broker, per-book summary line, dense holdings table, F&O/MTF positions table when
+  present and collapsible one-line CSV import. Portfolio page uses a compact KPI rail for the
+  combined summary, one tab per connected broker plus a `Ledger` tab (manual transactions/CSV
+  moved there), per-book dense tables, and a collapsed «Show risk & analytics» section.
+- CSV import remains available on Broker/Portfolio pages (in Portfolio it writes a `csv` book
+  and is merged into the combined snapshot).
+- `GET /api/broker/holdings`, `GET /api/broker/positions` and `GET /api/portfolio` emit strict
+  JSON (NaN → null).
 
 ## Endpoints (all under `/api/broker`, auth-protected except the OAuth callbacks)
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/broker/status` | Existing status + `connection_mode` (`mcp`/`rest`), `mcp_active_provider`, `mcp_connections` (secret-free) |
+| GET | `/api/broker/status` | Status + `connection_mode` (`mcp`/`rest`), `mcp_active_provider`, `mcp_connections`, `positions_count`, and `brokers` (per-broker connected/reauth/active, holdings/positions counts, last sync) — secret-free |
+| GET | `/api/broker/holdings?broker=<id\|all>` | Holdings + intelligence overlay for one broker book (or combined when omitted/`all`) |
+| GET | `/api/broker/positions?broker=<id\|all>` | Open positions (F&O / intraday / MTF) for one broker or combined |
 | GET | `/api/broker/mcp/status` | Secret-free MCP status for Dhan, HDFC Sky and Zerodha Kite |
 | POST | `/api/broker/mcp/{provider}/connect?force=true` | Start connect flow (`provider` = `dhan`, `hdfc-sky` or `zerodha-kite`); returns `auth_url` + `mode` (`oauth` / `login_link`) |
 | POST | `/api/broker/mcp/hdfc-sky/verify` | Check pending HDFC Sky browser login via same-session `fetchHoldings` |
@@ -141,6 +164,18 @@ the legacy REST adapter; the MCP path uses browser OAuth instead.
   ₹35.25L, P&L +₹1.94L / +5.82%, avg bull score 48.7). Broker and Portfolio pages render the
   tables in the browser with no app errors.
 - **Zerodha Kite**: live OAuth connect URL verified; post-login sync awaits owner OAuth.
+- **Multi-broker sync (ADR-028, both Dhan + HDFC Sky connected):**
+  `POST /api/broker/sync-trades` → `DONE`, `broker: "multi"`, `brokers: ["dhan","hdfc-sky"]`,
+  `holdings_count: 240` (Dhan 184 + HDFC Sky 56), `positions_count: 0`, `trades_imported: 0`
+  (~15.9 s); per-broker files written and combined rebuilt. HDFC Sky now returns 56 securities
+  including 26 pledged/MTF rows (ACC 28, ITC 214, EQUITASBNK 684, …) vs 40 earlier.
+  `/api/broker/holdings?broker=dhan` → 184 rows (178 with local LTP); `?broker=hdfc-sky` → 56
+  rows (all with LTP); `/api/broker/positions?broker=…` → 0 rows for both (accounts currently
+  report no open F&O/intraday positions). `GET /api/portfolio` → 200 with `brokers` tabs
+  (Dhan 184, HDFC Sky 56, both with open_positions=[]), `ledger`, and combined summary:
+  220 unique symbols after symbol aggregation, invested ₹57.97L, current value ₹54.37L,
+  P&L -₹3.60L (-6.21%). Browser `/broker` and `/portfolio` show both broker tabs with
+  separate books, compact strips/KPI rail, pledged/MTF note and zero console errors.
 
 ## Limitations / follow-ups
 

@@ -1,6 +1,9 @@
 # ADR-027 — Read-Only Broker MCP Connections (Dhan MCP + HDFC Sky MCP + Zerodha Kite MCP)
 
-Status: Accepted
+Status: Accepted — **superseded in part by ADR-028 (2026-12-25)**: sync now pulls every
+connected broker into separate per-broker books (with open positions) instead of only the
+active/last-connected broker; the read-only MCP connection, auth and guardrail decisions
+remain in force.
 Date: 2026-12-25
 Related: ADR-026 (BROKER-MCP/REST evaluation — superseded in part by this ADR per owner request), ADR-025,
 `docs/modules/BROKER_MCP_CONNECTIONS.md`

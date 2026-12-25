@@ -58,6 +58,124 @@ def test_overlay_intelligence_handles_confidence_score_12m_and_missing_files(mon
     assert pd.isna(row["ml_bull_run_score"])
 
 
+def test_normalize_holdings_includes_hdfc_net_holding_quantity():
+    from engines.broker import mcp_broker
+
+    rows = [
+        {"symbol": "ACC", "exchange": "NSE", "quantity": 0, "net_holding_quantity": 28,
+         "pledge_quantity": 28, "buy_avg": 1832.02, "ltp": 1048.8},
+        {"symbol": "EQUITASBNK", "exchange": "NSE", "quantity": 72, "net_holding_quantity": 684,
+         "pledge_quantity": 612, "buy_avg": 79.18, "ltp": 49.91},
+        {"symbol": "SOLD", "exchange": "NSE", "quantity": 0, "net_holding_quantity": 0,
+         "buy_avg": 100.0, "ltp": 90.0},
+    ]
+    holdings = mcp_broker.normalize_holdings(rows)
+    assert [(h.symbol, h.qty) for h in holdings] == [("ACC", 28), ("EQUITASBNK", 684)]
+    acc = holdings[0]
+    assert acc.avg_cost == 1832.02 and acc.ltp == 1048.8
+    assert acc.current_value == round(28 * 1048.8, 2)
+    assert acc.pnl == round(28 * (1048.8 - 1832.02), 2)
+
+
+def test_hdfc_holdings_retry_on_null_payload(monkeypatch):
+    from engines.broker import mcp_broker
+
+    calls: list[tuple] = []
+    replies = [
+        {"content": [{"type": "text", "text": json.dumps({"status": "", "message": "", "data": {"holdings": None}})}]},
+        {"content": [{"type": "text", "text": json.dumps({"status": "success", "message": "", "data": {"holdings": [
+            {"symbol": "ACC", "exchange": "NSE", "quantity": 0, "net_holding_quantity": 28,
+             "pledge_quantity": 28, "buy_avg": 1832.02, "ltp": 1048.8},
+            {"symbol": "SOLD", "exchange": "NSE", "quantity": 0, "net_holding_quantity": 0,
+             "buy_avg": 100.0, "ltp": 90.0},
+        ]}})}]},
+    ]
+
+    def fake_call(conn, tool, args=None):
+        calls.append((tool, args or {}))
+        result = replies.pop(0)
+        return result, mcp_broker.result_text(result)
+
+    monkeypatch.setattr(mcp_broker, "_hdfc_call", fake_call)
+    monkeypatch.setattr(mcp_broker.time, "sleep", lambda *_a, **_k: None)
+    holdings = mcp_broker._hdfc_holdings_rows({"provider": "hdfc-sky", "session_id": "s"})
+    assert len(calls) == 2 and calls[0][0] == "fetchHoldings"
+    assert [(h.symbol, h.qty) for h in holdings] == [("ACC", 28)]
+    assert holdings[0].pnl == round(28 * (1048.8 - 1832.02), 2)
+
+
+def test_hdfc_positions_normalization_handles_fno_and_short(monkeypatch):
+    from engines.broker import mcp_broker
+
+    def fake_call(conn, tool, args=None):
+        assert tool == "fetchPositions"
+        if args.get("type") == "historical":
+            payload = {"status": "success", "message": "", "data": [
+                {"symbol": "NIFTY26DECFUT", "exchange": "NFO", "product": "NRML", "segment": "Derivatives",
+                 "net_quantity": 50, "average_price": 24000.0, "ltp": 24100.0, "multiplier": 50},
+                {"symbol": "YESBANK", "exchange": "NSE", "product": "MIS", "segment": "Capital",
+                 "net_quantity": -10, "average_price": 0, "average_buy_price": 0,
+                 "average_sell_price": 20.5, "ltp": 19.5, "multiplier": 1},
+                {"symbol": "ZERO", "exchange": "NSE", "net_quantity": 0, "ltp": 10},
+            ]}
+        else:
+            payload = {"status": "success", "message": "", "data": []}
+        result = {"content": [{"type": "text", "text": json.dumps(payload)}]}
+        return result, mcp_broker.result_text(result)
+
+    monkeypatch.setattr(mcp_broker, "_hdfc_call", fake_call)
+    positions = mcp_broker._hdfc_positions({"provider": "hdfc-sky", "session_id": "s"})
+    assert [
+        (p.symbol, p.exchange, p.product, p.segment, p.qty, p.avg_cost, p.ltp, p.pnl)
+        for p in positions
+    ] == [
+        ("NIFTY26DECFUT", "NFO", "NRML", "Derivatives", 50, 24000.0, 24100.0, 250000.0),
+        ("YESBANK", "NSE", "MIS", "Capital", -10, 20.5, 19.5, 10.0),
+    ]
+
+
+def test_dhan_and_kite_positions_parsing():
+    from engines.broker import mcp_broker
+
+    assert mcp_broker.parse_dhan_positions_text("📈 No open positions.") == []
+    assert mcp_broker._dhan_is_no_positions_text("📈 No open positions.") is True
+    text = (
+        "📈 Open Positions (2)\n\n"
+        "NIFTY 26DEC FUT (NSE_FNO)\n"
+        "  Net Qty: 50\n"
+        "  Avg Price: ₹24,000.00\n"
+        "  LTP: ₹24,100.00\n"
+        "  P&L: ₹250000.00\n"
+        "  Product: NRML\n\n"
+        "RELIANCE (NSE_EQ)\n"
+        "  Net Qty: -10\n"
+        "  Avg Price: ₹1,400.00\n"
+        "  LTP: ₹1,380.00\n"
+        "  P&L: ₹200.00\n"
+        "  Product: MIS\n"
+    )
+    positions = mcp_broker.parse_dhan_positions_text(text)
+    assert [
+        (p.symbol, p.qty, p.avg_cost, p.ltp, p.pnl, p.product, p.segment)
+        for p in positions
+    ] == [
+        ("NIFTY 26DEC FUT", 50, 24000.0, 24100.0, 250000.0, "NRML", "NSE_FNO"),
+        ("RELIANCE", -10, 1400.0, 1380.0, 200.0, "MIS", "NSE_EQ"),
+    ]
+
+    kite_rows = [
+        {"tradingsymbol": "INFY", "exchange": "NSE", "product": "MIS", "quantity": 5,
+         "average_price": 1400, "last_price": 1420, "pnl": 100, "multiplier": 1, "view": "day"},
+        {"tradingsymbol": "INFY", "exchange": "NSE", "product": "MIS", "quantity": 3,
+         "average_price": 1400, "last_price": 1420, "pnl": 60, "multiplier": 1, "view": "net"},
+    ]
+    net_rows = [r for r in kite_rows if r["view"] == "net"]
+    normalized = mcp_broker._normalize_positions_from_rows(net_rows)
+    assert [(p.symbol, p.qty, p.avg_cost, p.ltp, p.pnl, p.product) for p in normalized] == [
+        ("INFY", 3, 1400.0, 1420.0, 60.0, "MIS"),
+    ]
+
+
 def test_broker_holdings_endpoint_returns_json_after_overlay(monkeypatch, tmp_dir):
     from backend.routers import broker as broker_router
 
@@ -193,6 +311,12 @@ def test_portfolio_endpoint_serialises_nan_positions_as_null(monkeypatch):
         "corp_confidence": None, "rotation_signal": None, "key_signal": "CONSIDER STOP LOSS",
     }])
     monkeypatch.setattr(portfolio_router, "load_intelligence", lambda: intel)
+    monkeypatch.setattr(portfolio_router, "_connected_broker_portfolios", lambda: [])
+    monkeypatch.setattr(portfolio_router, "ledger_portfolio", lambda: {
+        "provider": "ledger", "display_name": "Ledger", "active": False,
+        "holdings_count": 0, "positions_count": 0,
+        "analytics": {}, "positions": [], "open_positions": [],
+    })
 
     app = FastAPI()
     app.include_router(portfolio_router.router)

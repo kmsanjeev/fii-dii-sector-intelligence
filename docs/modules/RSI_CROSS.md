@@ -337,6 +337,42 @@ no-broker-MCP / HDFC-rejected points for read-only MCP); operations guide in
   non-empty tradebook text format is parsed best-effort until a trading day with fills is
   observed.
 
+**Multi-broker books, MTF/F&O positions & UI redesign (2026-12-25, ADR-028)**
+- Owner connected both Dhan + HDFC Sky; sync previously pulled only the last-connected broker
+  and overwrote the single `broker_holdings.csv`. Fixed: `sync_engine.run()` syncs every
+  connected broker independently → `broker_holdings_<provider>.csv` /
+  `broker_positions_<provider>.csv` plus combined snapshots rebuilt from all connected brokers;
+  result status `DONE`/`PARTIAL`/`FAILED` with `providers` rows; `active_provider` is
+  display-only.
+- HDFC holdings now use `net_holding_quantity` (free + pledged/MTF shares): 56 securities
+  instead of 40 (e.g. ACC 28, ITC 214, EQUITASBNK 684), with 3× retry on HDFC's intermittent
+  null-holdings response. Zero-net rows (27) remain excluded.
+- Open positions support added for all providers (`portfolio_agent_tool positions`,
+  HDFC `fetchPositions(historical|live)`, Kite `portfolio(mode=positions, view=net)`), stored
+  and exposed via `/api/broker/positions?broker=…` and `/api/portfolio` `brokers[].open_positions`;
+  positions failures are non-fatal (`positions_error`). Both accounts currently report 0 open
+  positions, so non-empty F&O parsing is unit-tested but not live-observed.
+- `/api/portfolio` now returns `brokers` (separate Dhan / HDFC Sky books with analytics,
+  positions, open_positions) + `ledger` + combined `analytics`; `/api/broker/status` adds
+  `brokers` and `positions_count`; `/api/broker/holdings?broker=` filters one book.
+- Redesign (design skills `redesign-existing-projects` + `frontend-design`): Broker page =
+  compact broker status strip + tab/toolbar row (Sync All Brokers, Sync + Import Trades, CSV
+  toggle) + dense per-book table + F&O/MTF positions table. Portfolio page = compact 5-card
+  KPI summary across all books + broker tabs (Dhan, HDFC Sky) + Ledger tab (manual
+  transactions/CSV/history) + separate per-book tables + collapsed «Show risk & analytics».
+  Shared compact styles in `index.css`, formatting helpers in `frontend/src/format.ts`.
+- Live verified: `POST /api/broker/sync-trades` → DONE, multi, 240 holdings (Dhan 184 + HDFC
+  56), 0 positions, 0 trades (~15.9 s); `/api/broker/holdings?broker=dhan` 184 and
+  `?broker=hdfc-sky` 56; `/api/portfolio` → 2 broker tabs + ledger, combined 220 unique
+  symbols, invested ₹57.97L, value ₹54.37L, P&L -₹3.60L (-6.21%); browser `/broker` and
+  `/portfolio` render tabs and separate books with zero app console errors.
+- Tests: `test_broker_mcp.py` 19 passed, `test_broker_holdings_portfolio.py` 9 passed →
+  combined backend 73 passed; frontend 24 tests re-checked (new `BrokerPage.test.tsx`,
+  expanded `PortfolioPage.test.tsx`), tsc + oxlint clean.
+- Note: during live debugging Dhan's stored refresh token was consumed; the current Dhan
+  access token works until expiry and Dhan will then show REAUTH REQUIRED — reconnect Dhan
+  MCP from Settings (one OAuth click).
+
 ---
 
 # Data-Quality Refresh Delivered (2026-12-25)

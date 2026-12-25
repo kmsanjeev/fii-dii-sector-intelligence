@@ -31,7 +31,7 @@ if str(_ROOT) not in sys.path:
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger
-from engines.broker.base import BrokerAdapter, Holding, Trade
+from engines.broker.base import BrokerAdapter, Holding, Position, Trade
 from engines.providers.fabric import Capability, ProviderFabric, default_provider_fabric
 from engines.providers.dhan_auth import DhanAuthManager
 
@@ -40,7 +40,8 @@ logger = get_logger(__name__)
 # ── Paths ──────────────────────────────────────────────────────────────────────
 
 PORTFOLIO_DIR    = cfg.DATA_DIR / "portfolio"
-BROKER_HOLDINGS  = PORTFOLIO_DIR / "broker_holdings.csv"
+BROKER_HOLDINGS  = PORTFOLIO_DIR / "broker_holdings.csv"   # combined snapshot (all connected brokers)
+BROKER_POSITIONS = PORTFOLIO_DIR / "broker_positions.csv"  # combined open positions (F&O / intraday / MTF)
 TRANSACTIONS_CSV = PORTFOLIO_DIR / "transactions.csv"
 BROKER_AUTH      = PORTFOLIO_DIR / "broker_auth.json"     # gitignored via data/**/*.json
 BROKER_KEY       = cfg.DATA_DIR / "auth" / "broker_credentials.key"
@@ -50,8 +51,21 @@ HOLDINGS_COLS = [
     "symbol", "exchange", "isin", "qty", "avg_cost",
     "ltp", "current_value", "pnl", "pnl_pct", "last_synced",
 ]
+SNAPSHOT_COLS = ["broker"] + HOLDINGS_COLS
+POSITION_COLS = [
+    "broker", "symbol", "exchange", "product", "segment",
+    "qty", "avg_cost", "ltp", "pnl", "last_synced",
+]
 
 TRANSACTION_COLS = ["date", "symbol", "action", "qty", "price", "notes"]
+
+
+def broker_holdings_path(provider: str) -> Path:
+    return PORTFOLIO_DIR / f"broker_holdings_{provider}.csv"
+
+
+def broker_positions_path(provider: str) -> Path:
+    return PORTFOLIO_DIR / f"broker_positions_{provider}.csv"
 
 
 def get_provider_fabric() -> ProviderFabric:
@@ -243,10 +257,19 @@ def get_adapter(creds: Optional[dict] = None) -> Optional[BrokerAdapter]:
 
 # ── Sync logic ─────────────────────────────────────────────────────────────────
 
-def _save_holdings(holdings: list[Holding]) -> None:
+def _atomic_csv(df: pd.DataFrame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.csv")
+    df.to_csv(tmp, index=False)
+    shutil.move(str(tmp), str(path))
+
+
+def _save_holdings(holdings: list[Holding], broker: str = "csv") -> None:
+    """Persist one broker's holdings snapshot to ``broker_holdings_<broker>.csv``."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rows = [
         {
+            "broker":        broker,
             "symbol":        h.symbol,
             "exchange":      h.exchange,
             "isin":          h.isin,
@@ -260,12 +283,84 @@ def _save_holdings(holdings: list[Holding]) -> None:
         }
         for h in holdings
     ]
-    df  = pd.DataFrame(rows, columns=HOLDINGS_COLS)
-    tmp = BROKER_HOLDINGS.with_suffix(".tmp.csv")
-    PORTFOLIO_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(tmp, index=False)
-    shutil.move(str(tmp), str(BROKER_HOLDINGS))
-    logger.info("[Broker] Saved %d holdings to %s", len(holdings), BROKER_HOLDINGS)
+    df = pd.DataFrame(rows, columns=SNAPSHOT_COLS)
+    _atomic_csv(df, broker_holdings_path(broker))
+    logger.info("[Broker] Saved %d holdings for %s", len(holdings), broker)
+
+
+def _save_positions(positions: list[Position], broker: str = "") -> None:
+    """Persist one broker's open positions (F&O / intraday / MTF)."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = [
+        {
+            "broker":      broker,
+            "symbol":      p.symbol,
+            "exchange":    p.exchange,
+            "product":     getattr(p, "product", "") or "",
+            "segment":     getattr(p, "segment", "") or "",
+            "qty":         p.qty,
+            "avg_cost":    p.avg_cost,
+            "ltp":         p.ltp,
+            "pnl":         p.pnl,
+            "last_synced": now,
+        }
+        for p in positions
+    ]
+    df = pd.DataFrame(rows, columns=POSITION_COLS)
+    _atomic_csv(df, broker_positions_path(broker))
+    logger.info("[Broker] Saved %d open positions for %s", len(positions), broker)
+
+
+def _rebuild_combined_snapshot(providers: Optional[list[str]] = None, extra: tuple[str, ...] = ()) -> None:
+    """Rebuild combined holdings/positions CSVs from per-broker snapshots.
+
+    Defaults to every currently connected MCP provider, so disconnected brokers
+    drop out of the combined portfolio while their cached files stay on disk.
+    """
+    if providers is None:
+        providers = []
+        try:
+            from engines.broker import mcp_broker
+
+            providers = list(mcp_broker.get_connected_connections().keys())
+        except Exception:  # noqa: BLE001
+            providers = []
+    order = list(dict.fromkeys([*providers, *extra]))
+    hold_frames: list[pd.DataFrame] = []
+    pos_frames: list[pd.DataFrame] = []
+    for provider in order:
+        hp = broker_holdings_path(provider)
+        if hp.exists():
+            try:
+                frame = pd.read_csv(hp)
+                if not frame.empty:
+                    hold_frames.append(frame)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[Broker] Skipping unreadable holdings snapshot %s: %s", hp.name, type(exc).__name__)
+        pp = broker_positions_path(provider)
+        if pp.exists():
+            try:
+                frame = pd.read_csv(pp)
+                if not frame.empty:
+                    pos_frames.append(frame)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[Broker] Skipping unreadable positions snapshot %s: %s", pp.name, type(exc).__name__)
+    if hold_frames:
+        combined_h = pd.concat(hold_frames, ignore_index=True)
+    else:
+        combined_h = pd.DataFrame(columns=SNAPSHOT_COLS)
+    for col in SNAPSHOT_COLS:
+        if col not in combined_h.columns:
+            combined_h[col] = None
+    _atomic_csv(combined_h[SNAPSHOT_COLS], BROKER_HOLDINGS)
+    if pos_frames:
+        combined_p = pd.concat(pos_frames, ignore_index=True)
+    else:
+        combined_p = pd.DataFrame(columns=POSITION_COLS)
+    for col in POSITION_COLS:
+        if col not in combined_p.columns:
+            combined_p[col] = None
+    _atomic_csv(combined_p[POSITION_COLS], BROKER_POSITIONS)
 
 
 def _merge_trades(trades: list[Trade], broker: str = "dhan") -> int:
@@ -320,82 +415,230 @@ def _log_sync(broker: str, holdings_count: int, trades_imported: int,
         f.write(f'"{now}","{broker}",{holdings_count},{trades_imported},"{status}","{err}"\n')
 
 
-def run(import_trades: bool = False,
-        from_date: str = "",
-        to_date: str = "") -> dict:
-    """
-    Full sync: holdings + optional trade history import.
+def _default_trade_window(from_date: str, to_date: str) -> tuple[str, str]:
+    end = to_date or datetime.now().strftime("%Y-%m-%d")
+    start = from_date or (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+    return start, end
 
-    Prefers the active read-only broker MCP connection (Dhan MCP / Zerodha Kite
-    MCP / HDFC Sky MCP) when one is connected; otherwise falls back to the legacy encrypted REST
-    credential flow (``broker_auth.json``).
 
-    Returns:
-        dict with keys: broker, holdings_count, trades_imported, status, error
-    """
-    mcp_broker = None
-    mcp_connection = None
+def _rebuild_portfolio_after_sync() -> None:
     try:
-        from engines.broker import mcp_broker as _mcp_broker
-        mcp_broker = _mcp_broker
-        mcp_connection = mcp_broker.get_active_connection()
-    except Exception as exc:  # noqa: BLE001 - never break legacy REST path
-        logger.warning("[Broker] MCP connection lookup failed: %s", type(exc).__name__)
+        from engines.portfolio.portfolio_engine import rebuild
+        rebuild()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[Broker] Portfolio rebuild after sync failed: %s", exc)
 
-    creds = None
-    if mcp_connection:
-        broker = str(mcp_connection.get("provider") or "dhan")
-        connection_mode = "mcp"
-    else:
-        creds = load_credentials()
-        if not creds:
-            return {"status": "NO_CREDENTIALS", "error": "No broker credentials saved.", "holdings_count": 0}
-        broker = creds.get("broker", "dhan")
-        connection_mode = "rest"
 
+def _sync_mcp_provider(mcp_broker, provider: str, connection: dict,
+                       import_trades: bool, from_date: str, to_date: str) -> dict:
+    display_name = mcp_broker.PROVIDER_LABELS.get(provider, provider)
     try:
-        adapter = mcp_broker.McpBrokerAdapter(mcp_connection) if mcp_connection else get_adapter(creds)
-        if adapter is None:
-            return {"status": "ERROR", "error": "Could not build adapter", "holdings_count": 0}
-
+        adapter = mcp_broker.McpBrokerAdapter(connection)
         holdings = adapter.get_holdings()
-        _save_holdings(holdings)
+        _save_holdings(holdings, broker=provider)
+
+        positions_count = 0
+        positions_error = ""
+        try:
+            positions = adapter.get_positions()
+            _save_positions(positions, broker=provider)
+            positions_count = len(positions)
+        except Exception as exc:  # noqa: BLE001 - positions are additive; holdings sync still succeeds
+            positions_error = str(exc)
+            logger.warning("[Broker] Positions sync failed for %s: %s", provider, exc)
+            _save_positions([], broker=provider)
 
         trades_imported = 0
         if import_trades:
-            end   = to_date   or datetime.now().strftime("%Y-%m-%d")
-            start = from_date or (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+            start, end = _default_trade_window(from_date, to_date)
             trades = adapter.get_trade_history(start, end)
-            trades_imported = _merge_trades(trades, broker=broker)
+            trades_imported = _merge_trades(trades, broker=provider)
 
-        # Trigger portfolio rebuild so intelligence overlay is fresh
-        try:
-            from engines.portfolio.portfolio_engine import rebuild
-            rebuild()
-        except Exception as exc:
-            logger.warning("[Broker] Portfolio rebuild after sync failed: %s", exc)
-
-        _log_sync(broker, len(holdings), trades_imported, "DONE")
+        _log_sync(provider, len(holdings), trades_imported, "DONE")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return {
-            "status":          "DONE",
-            "broker":          broker,
-            "connection_mode": connection_mode,
-            "holdings_count":  len(holdings),
+            "provider": provider,
+            "display_name": display_name,
+            "status": "DONE",
+            "holdings_count": len(holdings),
+            "positions_count": positions_count,
+            "positions_error": positions_error,
             "trades_imported": trades_imported,
-            "error":           "",
+            "error": "",
+            "last_synced": now,
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[Broker] Sync failed for %s: %s", provider, exc)
+        _log_sync(provider, 0, 0, "FAILED", str(exc))
+        return {
+            "provider": provider,
+            "display_name": display_name,
+            "status": "FAILED",
+            "holdings_count": 0,
+            "positions_count": 0,
+            "positions_error": "",
+            "trades_imported": 0,
+            "error": str(exc),
+            "last_synced": None,
         }
 
+
+def run(import_trades: bool = False,
+        from_date: str = "",
+        to_date: str = "",
+        providers: Optional[list[str]] = None) -> dict:
+    """
+    Full sync: holdings + open positions (+ optional trade history) for EVERY
+    connected MCP broker (Dhan / Zerodha Kite / HDFC Sky). Only when no MCP
+    broker is connected does it fall back to the legacy encrypted REST flow.
+
+    Returns status DONE (all succeeded), PARTIAL (some failed), FAILED, or
+    NO_CREDENTIALS, with top-level totals and per-provider ``providers`` rows.
+    """
+    mcp_broker = None
+    connected: dict[str, dict] = {}
+    try:
+        from engines.broker import mcp_broker as _mcp_broker
+        mcp_broker = _mcp_broker
+        connected = mcp_broker.get_connected_connections()
+    except Exception as exc:  # noqa: BLE001 - never break legacy REST path
+        logger.warning("[Broker] MCP connection lookup failed: %s", type(exc).__name__)
+
+    targets = [p for p in connected if p in (providers or connected.keys())]
+    if connected and targets:
+        result_rows = [
+            _sync_mcp_provider(mcp_broker, provider, connected[provider], import_trades, from_date, to_date)
+            for provider in targets
+        ]
+        _rebuild_combined_snapshot(list(connected.keys()))
+        _rebuild_portfolio_after_sync()
+        ok = [row for row in result_rows if row["status"] == "DONE"]
+        failed = [row for row in result_rows if row["status"] != "DONE"]
+        if not ok:
+            status = "FAILED"
+            error = failed[0]["error"] if failed else "Sync failed"
+        elif failed:
+            status = "PARTIAL"
+            error = "; ".join(f"{row['provider']}: {row['error']}" for row in failed)
+        else:
+            status = "DONE"
+            error = ""
+        return {
+            "status": status,
+            "broker": targets[0] if len(targets) == 1 else "multi",
+            "brokers": targets,
+            "connection_mode": "mcp",
+            "holdings_count": sum(row["holdings_count"] for row in result_rows),
+            "positions_count": sum(row["positions_count"] for row in result_rows),
+            "trades_imported": sum(row["trades_imported"] for row in result_rows),
+            "error": error,
+            "providers": result_rows,
+        }
+
+    # Legacy encrypted REST credential fallback (only when no MCP broker is connected)
+    creds = load_credentials()
+    if not creds:
+        return {
+            "status": "NO_CREDENTIALS",
+            "error": "No broker connected. Connect a broker MCP in Settings.",
+            "holdings_count": 0,
+        }
+    broker = str(creds.get("broker", "dhan")).lower()
+    try:
+        adapter = get_adapter(creds)
+        if adapter is None:
+            return {"status": "ERROR", "error": "Could not build adapter", "holdings_count": 0}
+        holdings = adapter.get_holdings()
+        _save_holdings(holdings, broker=broker)
+        positions_count = 0
+        positions_error = ""
+        try:
+            positions = adapter.get_positions()
+            _save_positions(positions, broker=broker)
+            positions_count = len(positions)
+        except Exception as exc:  # noqa: BLE001
+            positions_error = str(exc)
+            _save_positions([], broker=broker)
+        trades_imported = 0
+        if import_trades:
+            start, end = _default_trade_window(from_date, to_date)
+            trades = adapter.get_trade_history(start, end)
+            trades_imported = _merge_trades(trades, broker=broker)
+        _rebuild_combined_snapshot([broker])
+        _rebuild_portfolio_after_sync()
+        _log_sync(broker, len(holdings), trades_imported, "DONE")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        row = {
+            "provider": broker,
+            "display_name": broker,
+            "status": "DONE",
+            "holdings_count": len(holdings),
+            "positions_count": positions_count,
+            "positions_error": positions_error,
+            "trades_imported": trades_imported,
+            "error": "",
+            "last_synced": now,
+        }
+        return {
+            "status": "DONE",
+            "broker": broker,
+            "brokers": [broker],
+            "connection_mode": "rest",
+            "holdings_count": len(holdings),
+            "positions_count": positions_count,
+            "trades_imported": trades_imported,
+            "error": "",
+            "providers": [row],
+        }
     except Exception as exc:
         logger.error("[Broker] Sync failed: %s", exc)
         _log_sync(broker, 0, 0, "FAILED", str(exc))
         return {"status": "FAILED", "error": str(exc), "holdings_count": 0}
 
 
-def load_broker_holdings() -> pd.DataFrame:
-    """Load last synced holdings from disk."""
-    if not BROKER_HOLDINGS.exists():
-        return pd.DataFrame(columns=HOLDINGS_COLS)
-    return pd.read_csv(BROKER_HOLDINGS)
+def load_broker_holdings(broker: Optional[str] = None) -> pd.DataFrame:
+    """Load synced holdings: combined snapshot (default) or one broker's snapshot."""
+    path = broker_holdings_path(broker) if broker else BROKER_HOLDINGS
+    if not path.exists():
+        return pd.DataFrame(columns=SNAPSHOT_COLS)
+    try:
+        df = pd.read_csv(path)
+    except Exception:
+        return pd.DataFrame(columns=SNAPSHOT_COLS)
+    if "broker" not in df.columns and broker:
+        df["broker"] = broker
+    return df
+
+
+def load_broker_positions(broker: Optional[str] = None) -> pd.DataFrame:
+    """Load synced open positions (F&O / intraday / MTF): all brokers or one."""
+    path = broker_positions_path(broker) if broker else BROKER_POSITIONS
+    if not path.exists():
+        return pd.DataFrame(columns=POSITION_COLS)
+    try:
+        df = pd.read_csv(path)
+    except Exception:
+        return pd.DataFrame(columns=POSITION_COLS)
+    if "broker" not in df.columns and broker:
+        df["broker"] = broker
+    return df
+
+
+def _snapshot_stats(path: Path) -> tuple[int, Optional[str]]:
+    if not path.exists():
+        return 0, None
+    try:
+        df = pd.read_csv(path)
+    except Exception:
+        return 0, None
+    if df.empty:
+        return 0, None
+    synced = None
+    if "last_synced" in df.columns:
+        vals = df["last_synced"].dropna().astype(str)
+        if not vals.empty:
+            synced = vals.max()
+    return len(df), synced
 
 
 def _mcp_status_summary() -> dict:
@@ -409,31 +652,45 @@ def _mcp_status_summary() -> dict:
 
 
 def get_status() -> dict:
-    """Return current connection + sync status for the API."""
+    """Return multi-broker connection + sync status for the API."""
     creds = load_credentials()
     mcp_summary = _mcp_status_summary()
     mcp_providers = mcp_summary.get("providers") or {}
     active_provider = mcp_summary.get("active_provider")
+    connected_mcp_ids = [pid for pid, info in mcp_providers.items() if info.get("connected")]
+    mcp_connected = bool(connected_mcp_ids)
     active_mcp = mcp_providers.get(active_provider) if active_provider else None
-    mcp_connected = bool(active_mcp and active_mcp.get("connected"))
 
-    holdings_count = 0
-    last_synced    = None
+    brokers: list[dict] = []
+    for pid, info in mcp_providers.items():
+        hcount, broker_last_synced = _snapshot_stats(broker_holdings_path(pid))
+        pcount, _ = _snapshot_stats(broker_positions_path(pid))
+        brokers.append({
+            "provider": pid,
+            "display_name": info.get("display_name") or pid,
+            "connected": bool(info.get("connected")),
+            "requires_reauth": bool(info.get("requires_reauth")),
+            "active": pid == active_provider and bool(info.get("connected")),
+            "holdings_count": hcount,
+            "positions_count": pcount,
+            "last_synced": broker_last_synced,
+            "last_error": info.get("last_error"),
+        })
 
-    if BROKER_HOLDINGS.exists():
-        try:
-            df = pd.read_csv(BROKER_HOLDINGS, usecols=["symbol", "last_synced"])
-            holdings_count = len(df)
-            if not df.empty:
-                last_synced = str(df["last_synced"].iloc[0])
-        except Exception:
-            pass
+    holdings_count, combined_last_synced = _snapshot_stats(BROKER_HOLDINGS)
+    positions_count, _ = _snapshot_stats(BROKER_POSITIONS)
+    if not holdings_count:
+        holdings_count = sum(int(b.get("holdings_count") or 0) for b in brokers)
+    synced_candidates = [b["last_synced"] for b in brokers if b.get("last_synced")]
+    if combined_last_synced:
+        synced_candidates.append(combined_last_synced)
+    last_synced = max(synced_candidates) if synced_candidates else None
 
     if mcp_connected:
         connected = True
-        broker = active_provider
+        broker = active_provider or connected_mcp_ids[0]
         connection_mode = "mcp"
-        credentials_set_at = active_mcp.get("connected_at")
+        credentials_set_at = (active_mcp or mcp_providers.get(broker) or {}).get("connected_at")
         fabric_mode = "MCP_CONNECTED"
     elif creds is not None:
         connected = True
@@ -454,10 +711,12 @@ def get_status() -> dict:
         "client_id":      _mask_client_id(str(creds.get("client_id", ""))) if (creds and connection_mode == "rest") else None,
         "credentials_set_at": credentials_set_at,
         "holdings_count": holdings_count,
+        "positions_count": positions_count,
         "last_synced":    last_synced,
         "connection_mode": connection_mode,
         "mcp_active_provider": active_provider if mcp_connected else None,
         "mcp_connections": mcp_providers,
+        "brokers": brokers,
         "provider_fabric": {
             "mode": fabric_mode,
             "providers": [manifest.provider_id for manifest in get_provider_fabric().manifests()],

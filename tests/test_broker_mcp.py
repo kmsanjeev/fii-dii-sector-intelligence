@@ -24,6 +24,7 @@ def isolated_broker_storage(monkeypatch, tmp_dir):
     monkeypatch.setattr(sync_engine, "PORTFOLIO_DIR", portfolio_dir)
     monkeypatch.setattr(sync_engine, "BROKER_AUTH", portfolio_dir / "broker_auth.json")
     monkeypatch.setattr(sync_engine, "BROKER_HOLDINGS", portfolio_dir / "broker_holdings.csv")
+    monkeypatch.setattr(sync_engine, "BROKER_POSITIONS", portfolio_dir / "broker_positions.csv")
     monkeypatch.setattr(sync_engine, "TRANSACTIONS_CSV", portfolio_dir / "transactions.csv")
     monkeypatch.setattr(sync_engine, "SYNC_LOG", portfolio_dir / "broker_sync_log.csv")
     monkeypatch.setattr(sync_engine, "BROKER_KEY", auth_dir / "broker_credentials.key")
@@ -31,6 +32,7 @@ def isolated_broker_storage(monkeypatch, tmp_dir):
     monkeypatch.setattr(portfolio_engine, "PORTFOLIO_DIR", portfolio_dir)
     monkeypatch.setattr(portfolio_engine, "TRANSACTIONS_CSV", portfolio_dir / "transactions.csv")
     monkeypatch.setattr(portfolio_engine, "BROKER_HOLDINGS_CSV", portfolio_dir / "broker_holdings.csv")
+    monkeypatch.setattr(portfolio_engine, "BROKER_POSITIONS_CSV", portfolio_dir / "broker_positions.csv")
     monkeypatch.setattr(portfolio_engine, "POSITIONS_CSV", portfolio_dir / "positions.csv")
     monkeypatch.setattr(portfolio_engine, "INTEL_CSV", portfolio_dir / "portfolio_intelligence.csv")
     monkeypatch.delenv("VEDA_BROKER_CREDENTIAL_SECRET", raising=False)
@@ -168,6 +170,10 @@ def _install_fake_hdfc(monkeypatch) -> _HdfcFakeState:
                 return _text_result(json.dumps({"data": state.orders}))
             if name == "fetchMargin":
                 return _text_result(json.dumps({"data": {"available": 1000}}))
+            if name == "fetchPositions":
+                if not state.logged_in:
+                    return _text_result("Your session has expired. Please login again using the login tool", error=True)
+                return _text_result(json.dumps({"status": "success", "message": "", "data": []}))
             raise AssertionError(f"unexpected HDFC tool call {name}")
 
     monkeypatch.setattr(mcp_broker, "_hdfc_client", lambda session_id=None, initialized=False: FakeHdfcClient(session_id, initialized))
@@ -323,8 +329,12 @@ def test_dhan_oauth_pkce_connect_callback_refresh_and_sync(monkeypatch, isolated
             tool_calls.append((name, dict(arguments or {})))
             assert self.headers.get("Authorization", "").startswith("Bearer dhan-access-")
             if name == "portfolio_agent_tool":
-                assert (arguments or {}).get("action") == "holdings"
-                return _text_result(_dhan_holdings_text())
+                action = (arguments or {}).get("action")
+                if action == "holdings":
+                    return _text_result(_dhan_holdings_text())
+                if action == "positions":
+                    return _text_result("📈 No open positions.")
+                raise AssertionError(f"unexpected Dhan portfolio action {action}")
             if name == "tradebook_agent_tool":
                 assert (arguments or {}).get("action") == "list"
                 return _text_result(_dhan_trades_text())
@@ -391,8 +401,10 @@ def test_dhan_oauth_pkce_connect_callback_refresh_and_sync(monkeypatch, isolated
     assert result["status"] == "DONE", result
     assert result["broker"] == "dhan" and result["connection_mode"] == "mcp"
     assert result["holdings_count"] == 2 and result["trades_imported"] == 1
+    assert result["positions_count"] == 0
     assert tool_calls == [
         ("portfolio_agent_tool", {"action": "holdings", "payload": "{}"}),
+        ("portfolio_agent_tool", {"action": "positions", "payload": "{}"}),
         ("tradebook_agent_tool", {"action": "list", "payload": "{}"}),
     ]
     saved = pd.read_csv(sync_engine.BROKER_HOLDINGS)
@@ -561,6 +573,10 @@ def test_kite_oauth_pkce_connect_callback_sync_and_blocked_modes(monkeypatch, is
                 page = dict(pages[int(args.get("from") or 0)])
                 page["pagination"] = {**page["pagination"], "limit": args.get("limit", 100)}
                 return _text_result(json.dumps(page))
+            if name == "portfolio" and args.get("mode") == "positions":
+                return _text_result(json.dumps({
+                    "data": [], "pagination": {"from": 0, "limit": 500, "total": 0, "returned": 0, "has_more": False},
+                }))
             if name == "orders" and args.get("mode") == "list":
                 return _text_result(json.dumps({
                     "data": orders,
@@ -651,9 +667,10 @@ def test_kite_oauth_pkce_connect_callback_sync_and_blocked_modes(monkeypatch, is
     assert result["status"] == "DONE", result
     assert result["broker"] == "zerodha-kite" and result["connection_mode"] == "mcp"
     assert result["holdings_count"] == 3 and result["trades_imported"] == 2
-    assert [c[0] for c in tool_calls] == ["portfolio", "portfolio", "orders"]
+    assert [c[0] for c in tool_calls] == ["portfolio", "portfolio", "portfolio", "orders"]
+    assert [c[1]["mode"] for c in tool_calls] == ["holdings", "holdings", "positions", "list"]
     assert tool_calls[0][1]["from"] == 0 and tool_calls[1][1]["from"] == 2
-    assert all(c[1]["mode"] in ("holdings", "list") for c in tool_calls)
+    assert result["positions_count"] == 0
     saved = pd.read_csv(sync_engine.BROKER_HOLDINGS)
     assert set(saved["symbol"]) == {"HDFCBANK", "INFY", "TCS"}
     tcs = saved[saved["symbol"] == "TCS"].iloc[0]
@@ -774,6 +791,119 @@ def test_kite_mcp_connect_and_public_callback_routes(monkeypatch, isolated_broke
 
 
 # ── Dhan text parsing / SSE decoding / tool error handling ───────────────────
+
+def test_multi_broker_sync_pulls_all_connected_brokers(monkeypatch, isolated_broker_storage):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from engines.portfolio import portfolio_engine
+    from backend.routers import broker as broker_router, portfolio as portfolio_router
+
+    store = mcp_broker._load_store()
+    store["connections"]["dhan"] = {
+        "provider": "dhan", "mode": "mcp", "connected": True, "connected_at": "2026-12-25T10:00:00",
+        "oauth": {"client_id": "c1", "access_token": "a", "refresh_token": "r", "expires_at": time.time() + 3600},
+    }
+    store["connections"]["hdfc-sky"] = {
+        "provider": "hdfc-sky", "mode": "mcp", "connected": True, "connected_at": "2026-12-25T10:05:00",
+        "session_id": "s1",
+    }
+    store["active_provider"] = "hdfc-sky"
+    mcp_broker._save_store(store)
+
+    class FakeAdapter:
+        def __init__(self, connection):
+            self.provider = str(connection.get("provider"))
+
+        def get_holdings(self):
+            if self.provider == "dhan":
+                return [
+                    mcp_broker.Holding("RELIANCE", "NSE", "INE002A01018", 10, 2500.0, 2600.0, 26000.0, 1000.0, 4.0),
+                    mcp_broker.Holding("INFY", "NSE", "INE009A01021", 5, 1400.0, 1500.0, 7500.0, 500.0, 7.14),
+                ]
+            return [
+                mcp_broker.Holding("RELIANCE", "NSE", "INE002A01018", 4, 2000.0, 2600.0, 10400.0, 2400.0, 30.0),
+                mcp_broker.Holding("HDFCBANK", "NSE", "INE040A01034", 2, 1600.0, 1700.0, 3400.0, 200.0, 6.25),
+            ]
+
+        def get_positions(self):
+            if self.provider == "dhan":
+                return []
+            return [mcp_broker.Position("NIFTY26DECFUT", "NFO", 50, 24000.0, 24100.0, 250000.0, "NRML", "Derivatives")]
+
+        def get_trade_history(self, from_date, to_date):
+            if self.provider == "hdfc-sky":
+                return []
+            return [mcp_broker.Trade("2026-12-24", "INFY", "NSE", "BUY", 5, 1400.0, "D9")]
+
+    monkeypatch.setattr(mcp_broker, "McpBrokerAdapter", FakeAdapter)
+
+    result = sync_engine.run(import_trades=True, from_date="2026-12-01", to_date="2026-12-31")
+    assert result["status"] == "DONE" and result["connection_mode"] == "mcp"
+    assert result["broker"] == "multi" and result["brokers"] == ["dhan", "hdfc-sky"]
+    assert [row["provider"] for row in result["providers"]] == ["dhan", "hdfc-sky"]
+    assert result["holdings_count"] == 4 and result["positions_count"] == 1 and result["trades_imported"] == 1
+    dhan_row, hdfc_row = result["providers"]
+    assert dhan_row["holdings_count"] == 2 and hdfc_row["holdings_count"] == 2
+    assert hdfc_row["positions_count"] == 1 and dhan_row["positions_count"] == 0
+
+    dhan_file = pd.read_csv(sync_engine.broker_holdings_path("dhan"))
+    hdfc_file = pd.read_csv(sync_engine.broker_holdings_path("hdfc-sky"))
+    assert set(dhan_file["symbol"]) == {"RELIANCE", "INFY"} and set(dhan_file["broker"]) == {"dhan"}
+    assert set(hdfc_file["symbol"]) == {"RELIANCE", "HDFCBANK"} and set(hdfc_file["broker"]) == {"hdfc-sky"}
+    combined = pd.read_csv(sync_engine.BROKER_HOLDINGS)
+    assert len(combined) == 4 and set(combined["broker"]) == {"dhan", "hdfc-sky"}
+    pos = pd.read_csv(sync_engine.broker_positions_path("hdfc-sky"))
+    assert len(pos) == 1 and pos.iloc[0]["symbol"] == "NIFTY26DECFUT"
+    combined_pos = pd.read_csv(sync_engine.BROKER_POSITIONS)
+    assert len(combined_pos) == 1 and combined_pos.iloc[0]["segment"] == "Derivatives"
+
+    # Aggregated overall portfolio: RELIANCE qty sums across brokers (10+4), weighted avg cost.
+    intel = portfolio_engine.load_intelligence().set_index("symbol")
+    assert set(intel.index) == {"RELIANCE", "INFY", "HDFCBANK"}
+    assert float(intel.loc["RELIANCE", "qty"]) == 14.0
+    assert float(intel.loc["RELIANCE", "avg_cost"]) == round((10 * 2500 + 4 * 2000) / 14, 2)
+    assert float(intel.loc["RELIANCE", "current_value"]) == 36400.0
+
+    # Status exposes every connected broker with its own counts/last sync.
+    status = sync_engine.get_status()
+    assert status["connected"] is True and status["connection_mode"] == "mcp"
+    assert status["broker"] == "hdfc-sky"  # active = most recently connected (display only)
+    assert status["holdings_count"] == 4 and status["positions_count"] == 1
+    by_broker = {b["provider"]: b for b in status["brokers"]}
+    assert by_broker["dhan"]["holdings_count"] == 2 and by_broker["hdfc-sky"]["holdings_count"] == 2
+    assert by_broker["hdfc-sky"]["positions_count"] == 1 and by_broker["hdfc-sky"]["active"] is True
+    assert by_broker["dhan"]["connected"] is True and by_broker["dhan"]["active"] is False
+    assert by_broker["dhan"]["last_synced"] and by_broker["hdfc-sky"]["last_synced"]
+
+    # API: per-broker holdings/positions + portfolio tabs payload + aggregated summary.
+    app = FastAPI()
+    app.include_router(broker_router.router)
+    app.include_router(portfolio_router.router)
+    client = TestClient(app)
+
+    bh = client.get("/api/broker/holdings", params={"broker": "hdfc-sky"})
+    assert bh.status_code == 200 and bh.json()["total"] == 2
+    assert {h["symbol"] for h in bh.json()["holdings"]} == {"RELIANCE", "HDFCBANK"}
+    bd = client.get("/api/broker/holdings", params={"broker": "dhan"})
+    assert bd.status_code == 200 and {h["symbol"] for h in bd.json()["holdings"]} == {"RELIANCE", "INFY"}
+    bp = client.get("/api/broker/positions", params={"broker": "hdfc-sky"})
+    assert bp.status_code == 200 and bp.json()["total"] == 1
+    assert bp.json()["positions"][0]["symbol"] == "NIFTY26DECFUT"
+
+    pf = client.get("/api/portfolio")
+    assert pf.status_code == 200, pf.text
+    body = pf.json()
+    tabs = {b["provider"]: b for b in body["brokers"]}
+    assert set(tabs) == {"dhan", "hdfc-sky"}
+    assert {p["symbol"] for p in tabs["dhan"]["positions"]} == {"RELIANCE", "INFY"}
+    assert {p["symbol"] for p in tabs["hdfc-sky"]["positions"]} == {"RELIANCE", "HDFCBANK"}
+    assert tabs["hdfc-sky"]["open_positions"][0]["symbol"] == "NIFTY26DECFUT"
+    assert tabs["hdfc-sky"]["analytics"]["num_positions"] == 2
+    assert tabs["dhan"]["analytics"]["num_positions"] == 2
+    assert body["analytics"]["num_positions"] == 3  # RELIANCE (agg), HDFCBANK, ledger INFY
+    assert body["ledger"]["provider"] == "ledger" and body["ledger"]["holdings_count"] == 1
+    assert {p["symbol"] for p in body["ledger"]["positions"]} == {"INFY"}
+
 
 def test_parse_dhan_holdings_text_with_ltp_lookup_and_fallbacks():
     text = (

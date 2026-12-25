@@ -1845,11 +1845,19 @@ read-only connections, encrypted auth store, allowlists incl. Kite tool+mode
 guards, sync engine/fabric/UI integration) + broker live-sync fixes (Dhan
 action-based text parsing + UTF-8 SSE + local LTP enrichment, overlay
 confidence_score_12m 500 fix, Portfolio broker-snapshot merge + NaN-safe JSON,
-live Dhan 184-holding sync verified); 51 RSI backend / 66 CA regression /
-12 auth-governance / 9 production-auth / 18 broker-mcp / 5 broker-holdings-
-portfolio / 64 frontend tests; operator follow-ups: reconnect HDFC Sky for a
-fresh live sync, complete Zerodha Kite OAuth + sync check, Dhan Data API
-activation (REST/intraday), production deployment env/HTTPS auth enablement)
+live Dhan 184-holding sync verified) + multi-broker books/positions/redesign
+(ADR-028: sync all connected brokers into per-broker holdings + positions
+snapshots, HDFC net_holding_quantity incl. pledged/MTF shares, F&O/intraday
+position ingestion for all providers, aggregated all-books summary with broker
+tabs + Ledger tab, dense Broker/Portfolio redesign; live verified Dhan 184 +
+HDFC Sky 56 = 240 holdings, 220 unique combined symbols, ₹54.37L value); 51 RSI
+backend / 66 CA regression / 12 auth-governance / 9 production-auth / 19
+broker-mcp / 9 broker-holdings-portfolio / 69 frontend tests; operator
+follow-ups: reconnect Dhan MCP when current access token expires (refresh token
+consumed during debugging), complete Zerodha Kite OAuth + sync check (HDFC Sky
+live verified; both accounts report 0 open positions so non-empty F&O position
+parsing is unit-tested only), Dhan Data API activation (REST/intraday),
+production deployment env/HTTPS auth enablement)
 
 ---
 
@@ -2063,14 +2071,37 @@ positions for symbols not in the transactions ledger (snapshot LTP fallback);
 `/api/portfolio` 200 (184 positions, invested ₹33.31L, value ₹35.25L, P&L
 +₹1.94L/+5.82%), browser Broker/Portfolio tables render.
 
-External operator follow-ups: (1) reconnect HDFC Sky (disconnected in runtime
-store) for a fresh live sync; complete Zerodha Kite OAuth + post-login sync
-check (Dhan live holdings sync verified; Dhan non-empty tradebook text is
-best-effort until observed; 6 Dhan REIT/InvIT holdings absent from local cache
-valued at cost); (2) activate Dhan Data API plan and rerun RX1 validation;
-(3) set production deployment env/HTTPS (including
-`VEDA_PUBLIC_BASE_URL`/`VEDA_FRONTEND_URL`) per the auth runbook (local stays
-auth-disabled).
+Multi-broker books, positions & redesign (2026-12-25, ADR-028; supersedes
+ADR-027's single active-sync-broker rule in part): DONE — `sync_engine.run()`
+syncs every connected MCP broker into `broker_holdings_<provider>.csv` /
+`broker_positions_<provider>.csv` with combined snapshots rebuilt from connected
+brokers; HDFC holding qty uses `net_holding_quantity` (free + pledged/MTF; 56
+vs 40 securities) with retry on transient null payload; positions ingestion for
+Dhan `portfolio_agent_tool(positions)`, HDFC `fetchPositions(historical|live)`
+and Kite `portfolio(mode=positions, view=net)` exposed via
+`/api/broker/positions?broker=` and `/api/portfolio.brokers[].open_positions`;
+`/api/portfolio` adds per-broker `brokers` + `ledger`, combined summary
+aggregated by symbol; `/api/broker/status` adds `brokers`/`positions_count`;
+Broker page = 2-line status/toolbar + broker tabs + dense tables + positions
+table + collapsible CSV; Portfolio page = compact KPI rail + broker tabs +
+Ledger tab + collapsed risk/analytics. Live: `sync-trades` → DONE multi, 240
+holdings (Dhan 184 + HDFC Sky 56), 0 positions (both accounts report none),
+0 trades (~15.9 s); per-broker endpoints 200; `/api/portfolio` 220 unique
+symbols, invested ₹57.97L, value ₹54.37L, P&L -₹3.60L (-6.21%); browser
+`/broker` + `/portfolio` verified. Tests: 19 broker-mcp + 9
+broker-holdings-portfolio = combined backend 73 passed; frontend 24 tests
+re-checked (new BrokerPage.test.tsx); tsc + oxlint clean. Docs: ADR-028,
+ADR-027 partial-supersede note, BROKER_MCP_CONNECTIONS, RSI_CROSS.
+
+External operator follow-ups: (1) reconnect Dhan MCP when the current access
+token expires (refresh token was consumed during live debugging) and complete
+Zerodha Kite OAuth + post-login sync check; non-empty F&O position payloads
+unverified live (both accounts report no open positions; Dhan positions text
+parser best-effort; 6 Dhan REIT/InvIT holdings absent from local cache valued at
+cost; Dhan non-empty tradebook text best-effort); (2) activate Dhan Data API
+plan and rerun RX1 validation; (3) set production deployment env/HTTPS
+(including `VEDA_PUBLIC_BASE_URL`/`VEDA_FRONTEND_URL`) per the auth runbook
+(local stays auth-disabled).
 
 Existing fabric docs: `docs/current-state/veda-market-data-provider-fabric-001/`
 and `docs/current-state/veda-market-intraday-provider-access-validation-rx1/`.

@@ -26,9 +26,11 @@ from backend.services.governed_portfolio_intelligence import (
 )
 from engines.portfolio.portfolio_engine import (
     add_transaction,
+    broker_portfolio,
     compute_analytics,
     delete_symbol,
     import_transactions,
+    ledger_portfolio,
     load_intelligence,
     load_transactions,
 )
@@ -76,6 +78,26 @@ def _json_safe(value):
     return value
 
 
+def _connected_broker_portfolios() -> list[dict]:
+    """Per-broker portfolio payloads for every connected broker MCP."""
+    out: list[dict] = []
+    try:
+        from engines.broker import mcp_broker
+
+        summary = mcp_broker.get_status_summary()
+        for pid, info in (summary.get("providers") or {}).items():
+            if not info.get("connected"):
+                continue
+            out.append(broker_portfolio(
+                pid,
+                display_name=info.get("display_name") or pid,
+                active=bool(info.get("active")),
+            ))
+    except Exception:  # noqa: BLE001 - broker tabs are additive to the ledger view
+        return out
+    return out
+
+
 @router.get("")
 def get_portfolio():
     intel     = load_intelligence()
@@ -86,7 +108,12 @@ def get_portfolio():
         json.loads(intel.to_json(orient="records"))
         if not intel.empty else []
     )
-    return {"analytics": _json_safe(analytics), "positions": positions}
+    return {
+        "analytics": _json_safe(analytics),
+        "positions": positions,
+        "brokers": _connected_broker_portfolios(),
+        "ledger": ledger_portfolio(),
+    }
 
 
 @router.get("/governed")

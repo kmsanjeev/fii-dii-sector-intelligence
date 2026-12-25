@@ -27,11 +27,13 @@ from engines.broker.sync_engine import (
     get_status,
     run as sync_run,
     load_broker_holdings,
+    load_broker_positions,
     overlay_intelligence,
     PORTFOLIO_DIR,
     BROKER_AUTH,
     get_provider_fabric,
     resolve_provider,
+    _rebuild_combined_snapshot,
 )
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
@@ -100,10 +102,10 @@ def save_broker_auth(req: AuthRequest):
 
 @router.post("/sync")
 def sync_holdings():
-    """Pull current holdings from broker and refresh intelligence overlay."""
+    """Pull holdings + open positions for every connected broker MCP."""
     result = sync_run(import_trades=False)
     if result["status"] == "NO_CREDENTIALS":
-        raise HTTPException(status_code=400, detail="No broker credentials saved. POST /api/broker/auth first.")
+        raise HTTPException(status_code=400, detail="No broker connected. Connect a broker MCP in Settings.")
     if result["status"] == "FAILED":
         raise HTTPException(status_code=502, detail=result.get("error", "Sync failed"))
     return result
@@ -111,35 +113,57 @@ def sync_holdings():
 
 @router.post("/sync-trades")
 def sync_with_trades(req: SyncTradesRequest):
-    """Pull holdings AND import trade history into transactions.csv."""
+    """Pull holdings/positions + import trade history for every connected broker."""
     result = sync_run(
         import_trades = True,
         from_date     = req.from_date or "",
         to_date       = req.to_date   or "",
     )
     if result["status"] == "NO_CREDENTIALS":
-        raise HTTPException(status_code=400, detail="No broker credentials saved. POST /api/broker/auth first.")
+        raise HTTPException(status_code=400, detail="No broker connected. Connect a broker MCP in Settings.")
     if result["status"] == "FAILED":
         raise HTTPException(status_code=502, detail=result.get("error", "Sync failed"))
     return result
 
 
 @router.get("/holdings")
-def get_broker_holdings():
-    """Return broker holdings with intelligence overlay."""
-    df = load_broker_holdings()
+def get_broker_holdings(broker: Optional[str] = None):
+    """Return broker holdings with intelligence overlay.
+
+    ``broker`` = provider id (``dhan`` / ``hdfc-sky`` / ``zerodha-kite``) for one
+    broker's snapshot; omitted or ``all`` returns the combined snapshot.
+    """
+    provider = broker if broker and broker != "all" else None
+    df = load_broker_holdings(provider)
     if df.empty:
-        return {"holdings": [], "total": 0, "last_synced": None,
+        return {"holdings": [], "total": 0, "last_synced": None, "broker": broker or "all",
                 "message": "No holdings synced yet. Click Sync to pull from broker."}
     enriched = overlay_intelligence(df)
     # to_json/loads normalises NaN → null and numpy scalars → JSON-native types.
     records  = json.loads(enriched.to_json(orient="records"))
-    last_synced = str(df["last_synced"].iloc[0]) if "last_synced" in df.columns else None
+    last_synced = None
+    if "last_synced" in df.columns:
+        vals = df["last_synced"].dropna().astype(str)
+        if not vals.empty:
+            last_synced = vals.max()
     return {
         "holdings":    records,
         "total":       len(records),
         "last_synced": last_synced,
+        "broker":      broker or "all",
     }
+
+
+@router.get("/positions")
+def get_broker_positions(broker: Optional[str] = None):
+    """Return open positions (F&O / intraday / MTF) for one broker or all."""
+    provider = broker if broker and broker != "all" else None
+    df = load_broker_positions(provider)
+    if df.empty:
+        return {"positions": [], "total": 0, "broker": broker or "all",
+                "message": "No open positions synced."}
+    records = json.loads(df.to_json(orient="records"))
+    return {"positions": records, "total": len(records), "broker": broker or "all"}
 
 
 @router.post("/import-csv")
@@ -175,7 +199,8 @@ async def import_csv(
         adapter = CsvAdapter(holdings_csv=tmp_holdings, trades_csv=tmp_trades)
         holdings = adapter.get_holdings() if tmp_holdings else []
         if holdings:
-            _save_holdings(holdings)
+            _save_holdings(holdings, broker="csv")
+            _rebuild_combined_snapshot(extra=("csv",))
 
         trades_imported = 0
         if tmp_trades:

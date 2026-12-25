@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, getApiErrorDetail } from '../api/client'
+import { brokerLetter, brokerShort, formatInr, formatSignedInr } from '../format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -38,7 +39,36 @@ type Analytics = {
   label_distribution:   Record<string, number>
 }
 
-type Portfolio = { analytics: Analytics; positions: Position[] }
+type BrokerPositionRow = {
+  broker?:      string
+  symbol:       string
+  exchange:     string
+  product:      string
+  segment?:     string
+  qty:          number
+  avg_cost:     number
+  ltp:          number
+  pnl:          number
+  last_synced?: string | null
+}
+
+type BrokerPortfolio = {
+  provider:        string
+  display_name?:   string
+  active?:         boolean
+  holdings_count:  number
+  positions_count: number
+  analytics:       Analytics
+  positions:       Position[]
+  open_positions:  BrokerPositionRow[]
+}
+
+type Portfolio = {
+  analytics: Analytics
+  positions: Position[]
+  brokers?:  BrokerPortfolio[]
+  ledger?:   BrokerPortfolio
+}
 
 type RiskSnapshot = {
   run_date:            string
@@ -173,18 +203,44 @@ async function postImportCsv(file: File): Promise<ImportResult> {
   }
 }
 
+type BrokerStatusEntry = {
+  provider:         string
+  display_name?:    string
+  connected:        boolean
+  requires_reauth?: boolean
+  active?:          boolean
+  holdings_count:   number
+  positions_count?: number
+  last_synced?:     string | null
+}
+
 type BrokerConnectionStatus = {
-  connected: boolean
-  broker: string | null
-  client_id: string | null
+  connected:      boolean
+  broker:         string | null
+  client_id:      string | null
   holdings_count: number
-  last_synced: string | null
+  last_synced:    string | null
+  brokers?:       BrokerStatusEntry[]
+}
+
+type SyncProviderResult = {
+  provider:        string
+  display_name?:   string
+  status:          string
+  holdings_count:  number
+  trades_imported: number
+  positions_count?: number
+  error?:          string
 }
 
 type SyncTradesResult = {
-  status?: string
-  holdings_count?: number
+  status?:          string
+  broker?:          string
+  brokers?:         string[]
+  holdings_count?:  number
   trades_imported?: number
+  providers?:       SyncProviderResult[]
+  error?:           string
 }
 
 async function syncBrokerTrades(): Promise<SyncTradesResult> {
@@ -199,7 +255,7 @@ async function syncBrokerTrades(): Promise<SyncTradesResult> {
   }
 }
 
-// ── Broker sync strip ─────────────────────────────────────────────────────────
+// ── Broker sync strip (compact, syncs every connected broker) ─────────────────
 
 function BrokerSyncBar() {
   const qc = useQueryClient()
@@ -214,10 +270,15 @@ function BrokerSyncBar() {
   const syncMutation = useMutation({
     mutationFn: syncBrokerTrades,
     onSuccess: (result) => {
-      setMsg({
-        text: `Synced ${result.holdings_count ?? 0} holdings + ${result.trades_imported ?? 0} trades imported.`,
-        ok: true,
-      })
+      const rows = result.providers ?? []
+      const failed = rows.filter(r => r.status !== 'DONE')
+      const base = rows.length > 1
+        ? `Synced ${result.holdings_count ?? 0} holdings across ${rows.length} brokers (${rows.map(r => `${brokerShort(r.provider)} ${r.holdings_count}`).join(' · ')}) + ${result.trades_imported ?? 0} trades imported.`
+        : `Synced ${result.holdings_count ?? 0} holdings + ${result.trades_imported ?? 0} trades imported.`
+      const text = failed.length
+        ? `${base} Warnings: ${failed.map(f => `${brokerShort(f.provider)}: ${f.error ?? 'error'}`).join('; ')}`
+        : base
+      setMsg({ text, ok: failed.length === 0 })
       qc.invalidateQueries({ queryKey: ['portfolio'] })
       qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
       qc.invalidateQueries({ queryKey: ['broker-status'] })
@@ -226,60 +287,70 @@ function BrokerSyncBar() {
   })
 
   const connected = !!broker?.connected
+  const entries = (broker?.brokers ?? []).filter(b => b.connected)
+
   return (
-    <div style={{
+    <div className="cf-panel-box" style={{
       display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-      background: '#141720', border: '1px solid #1E2332', borderRadius: 6,
-      padding: '10px 14px', marginBottom: 16,
+      padding: '6px 10px', marginBottom: 10, fontSize: 10.5,
     }}>
-      <span style={{
-        width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-        background: connected ? '#22C55E' : '#475569',
-      }} />
-      <div style={{ flex: 1, minWidth: 240, fontSize: 11, color: '#94A3B8' }}>
+      <span className={`cf-dot ${connected ? 'on' : ''}`} />
+      <div style={{ color: '#94A3B8', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         {isLoading ? (
           'Checking broker connection...'
         ) : isError ? (
           'Broker connection status unavailable.'
         ) : connected ? (
           <>
-            Broker: <span style={{ color: '#E2E8F0', fontWeight: 700 }}>
-              {broker?.broker === 'hdfc-sky' ? 'HDFC SKY' : broker?.broker === 'zerodha-kite' ? 'ZERODHA KITE' : broker?.broker?.toUpperCase()}
-            </span>
-            {broker?.client_id ? ` · ${broker.client_id}` : ''}
-            {` · ${broker?.holdings_count ?? 0} synced holdings`}
-            {broker?.last_synced ? ` · last synced ${broker.last_synced}` : ''}
+            {entries.length > 1 ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {entries.map((b, idx) => (
+                  <span key={b.provider} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {idx > 0 && <span style={{ color: '#334155' }}>·</span>}
+                    <span style={{ color: '#E2E8F0', fontWeight: 700 }}>{brokerShort(b.provider).toUpperCase()}</span>
+                    <span className="cf-num" style={{ color: '#94A3B8' }}>{b.holdings_count}</span>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <>
+                Broker:{' '}
+                <span style={{ color: '#E2E8F0', fontWeight: 700 }}>
+                  {(entries[0]?.provider ?? broker?.broker ?? '').toUpperCase()}
+                </span>
+              </>
+            )}
+            <span style={{ color: '#64748B' }}>· {broker?.holdings_count ?? 0} synced holdings</span>
+            {entries.length > 1 && <span style={{ color: '#64748B' }}>across {entries.length} brokers</span>}
+            {broker?.last_synced && <span style={{ color: '#64748B' }}>· last synced {broker.last_synced}</span>}
           </>
         ) : (
-          'No broker connected — connect Dhan, Zerodha Kite or HDFC Sky MCP in Settings, or use CSV import below.'
+          'No broker connected'
         )}
       </div>
+
       {msg && (
-        <span style={{ fontSize: 10, color: msg.ok ? '#22C55E' : '#EF4444' }}>{msg.text}</span>
+        <span style={{ color: msg.ok ? '#22C55E' : '#EF4444', fontSize: 10 }}>{msg.text}</span>
       )}
-      {connected ? (
-        <>
-          <button
-            onClick={() => syncMutation.mutate()}
-            disabled={syncMutation.isPending}
-            style={{
-              padding: '4px 12px', borderRadius: 4, fontSize: 10, fontWeight: 700,
-              border: `1px solid ${syncMutation.isPending ? '#334155' : '#22C55E'}`,
-              background: 'transparent',
-              color: syncMutation.isPending ? '#334155' : '#22C55E',
-              cursor: syncMutation.isPending ? 'not-allowed' : 'pointer',
-            }}
-          >
-            {syncMutation.isPending ? 'Syncing...' : 'Sync Holdings + Trades'}
-          </button>
-          <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker page</a>
-        </>
-      ) : (
-        <>
-          <a href="/settings" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Connect broker</a>
-          <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker / CSV page</a>
-        </>
-      )}
+
+      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+        {connected ? (
+          <>
+            <button
+              className="cf-btn" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending}
+              style={{ border: '1px solid #22C55E', color: '#22C55E' }}
+            >
+              {syncMutation.isPending ? 'Syncing...' : 'Sync Holdings + Trades'}
+            </button>
+            <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker page</a>
+          </>
+        ) : (
+          <>
+            <a href="/settings" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Connect broker</a>
+            <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker / CSV page</a>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -311,13 +382,12 @@ function LabelBadge({ label }: { label: string | null }) {
 
 function PnlCell({ val, pct }: { val: number | null; pct: number | null }) {
   if (val == null) return <span style={{ color: '#334155' }}>--</span>
-  const c    = val >= 0 ? '#22C55E' : '#EF4444'
-  const sign = val >= 0 ? '+' : ''
+  const c = val >= 0 ? '#22C55E' : '#EF4444'
   return (
-    <span style={{ color: c }}>
-      {sign}{Math.abs(val).toFixed(0)}
-      <span style={{ fontSize: 9, marginLeft: 4, color: c + 'BB' }}>
-        ({sign}{(pct ?? 0).toFixed(1)}%)
+    <span className="cf-num" style={{ color: c, fontWeight: 700, whiteSpace: 'nowrap' }}>
+      {formatSignedInr(val)}
+      <span style={{ fontSize: 9, marginLeft: 5, color: c + 'BB' }}>
+        ({(pct ?? 0) >= 0 ? '+' : ''}{(pct ?? 0).toFixed(1)}%)
       </span>
     </span>
   )
@@ -338,6 +408,16 @@ function SummaryCard({ label, value, color = '#E2E8F0', sub }: {
   )
 }
 
+function Kpi({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <div className="cf-kpi">
+      <div className="cf-kpi-label">{label}</div>
+      <div className="cf-kpi-value cf-num" style={{ color: color ?? '#E2E8F0' }}>{value}</div>
+      {sub && <div className="cf-kpi-sub">{sub}</div>}
+    </div>
+  )
+}
+
 function signalColor(signal: string | null): string {
   if (!signal) return '#64748B'
   if (signal === 'STRONG BUY SIGNAL' || signal === 'MOMENTUM BUILDING') return '#22C55E'
@@ -348,7 +428,7 @@ function signalColor(signal: string | null): string {
   return '#94A3B8'
 }
 
-// ── Input style ───────────────────────────────────────────────────────────────
+// ── Input / table style constants (shared with lower risk panels) ────────────
 
 const inp: React.CSSProperties = {
   background: '#0A0D14', border: '1px solid #1E2332', borderRadius: 4,
@@ -365,6 +445,152 @@ const dangerBtn: React.CSSProperties = {
   background: '#EF444422', color: '#EF4444', cursor: 'pointer', fontSize: 10, marginRight: 4,
 }
 
+// ── Book tables ───────────────────────────────────────────────────────────────
+
+function PortfolioPositionsTable({
+  rows, showInvested = false, showRemove = false, delSym = null,
+  onAskDelete, onConfirmDelete, onCancelDelete, deleting = false,
+}: {
+  rows: Position[]
+  showInvested?: boolean
+  showRemove?: boolean
+  delSym?: string | null
+  onAskDelete?: (symbol: string) => void
+  onConfirmDelete?: (symbol: string) => void
+  onCancelDelete?: () => void
+  deleting?: boolean
+}) {
+  const sorted = rows.slice().sort((a, b) =>
+    (b.current_value ?? b.invested ?? 0) - (a.current_value ?? a.invested ?? 0))
+  return (
+    <div style={{ overflowX: 'auto', maxHeight: '56vh', overflowY: 'auto' }}>
+      <table className="cf-table" style={{ minWidth: showInvested ? 1060 : 960 }}>
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th style={{ textAlign: 'right' }}>Qty</th>
+            <th style={{ textAlign: 'right' }}>Avg Cost</th>
+            <th style={{ textAlign: 'right' }}>LTP</th>
+            {showInvested && <th style={{ textAlign: 'right' }}>Invested</th>}
+            <th style={{ textAlign: 'right' }}>Value</th>
+            <th style={{ textAlign: 'right' }}>P&amp;L</th>
+            <th style={{ textAlign: 'center' }}>Label</th>
+            <th style={{ textAlign: 'right' }}>Score</th>
+            <th style={{ textAlign: 'right' }}>ML</th>
+            <th>Sector</th>
+            <th>Signal</th>
+            {showRemove && <th />}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map(p => (
+            <tr key={p.symbol}>
+              <td>
+                <a className="cf-symbol" href={`/stocks/${p.symbol}`}>{p.symbol}</a>
+              </td>
+              <td className="cf-num" style={{ textAlign: 'right', color: '#CBD5E1' }}>{p.qty}</td>
+              <td className="cf-num" style={{ textAlign: 'right', color: '#94A3B8' }}>
+                {p.avg_cost != null ? p.avg_cost.toFixed(2) : '--'}
+              </td>
+              <td className="cf-num" style={{ textAlign: 'right', color: '#E2E8F0' }}>
+                {p.ltp != null ? p.ltp.toFixed(2) : <span style={{ color: '#334155' }}>N/A</span>}
+              </td>
+              {showInvested && (
+                <td className="cf-num" style={{ textAlign: 'right', color: '#64748B' }}>
+                  {p.invested != null ? formatInr(p.invested) : '--'}
+                </td>
+              )}
+              <td className="cf-num" style={{ textAlign: 'right', color: '#94A3B8' }}>
+                {p.current_value != null ? formatInr(p.current_value) : '--'}
+              </td>
+              <td style={{ textAlign: 'right' }}>
+                <PnlCell val={p.unrealized_pnl} pct={p.unrealized_pnl_pct} />
+              </td>
+              <td style={{ textAlign: 'center' }}>
+                <LabelBadge label={p.bull_run_label} />
+              </td>
+              <td className="cf-num" style={{ textAlign: 'right' }}>
+                {p.bull_run_score != null
+                  ? <span style={{
+                      color: p.bull_run_score >= 60 ? '#22C55E'
+                           : p.bull_run_score >= 35 ? '#F59E0B' : '#EF4444',
+                    }}>{p.bull_run_score.toFixed(0)}</span>
+                  : <span style={{ color: '#334155' }}>--</span>}
+              </td>
+              <td className="cf-num" style={{ textAlign: 'right', color: '#64748B' }}>
+                {p.ml_bull_run_score?.toFixed(0) ?? '--'}
+              </td>
+              <td style={{ color: '#64748B', fontSize: 9.5 }}>{p.sector ?? '--'}</td>
+              <td>
+                <span style={{ fontSize: 9, fontWeight: 700, color: signalColor(p.key_signal) }}>
+                  {p.key_signal ?? '--'}
+                </span>
+              </td>
+              {showRemove && (
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {delSym === p.symbol ? (
+                    <>
+                      <button onClick={() => onConfirmDelete?.(p.symbol)} style={dangerBtn}>
+                        {deleting ? '...' : 'Confirm'}
+                      </button>
+                      <button onClick={() => onCancelDelete?.()} style={ghostBtn}>Cancel</button>
+                    </>
+                  ) : (
+                    <button onClick={() => onAskDelete?.(p.symbol)} style={ghostBtn}>Remove</button>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function BrokerPositionsTable({ rows }: { rows: BrokerPositionRow[] }) {
+  return (
+    <div style={{ borderTop: '1px solid #1E2332' }}>
+      <div style={{ padding: '7px 12px 2px', color: '#93C5FD', fontSize: 9.5, fontWeight: 700, letterSpacing: 1.4 }}>
+        OPEN POSITIONS (F&amp;O / MTF) — {rows.length}
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="cf-table" style={{ minWidth: 720 }}>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Product</th>
+              <th>Segment</th>
+              <th style={{ textAlign: 'right' }}>Net Qty</th>
+              <th style={{ textAlign: 'right' }}>Avg</th>
+              <th style={{ textAlign: 'right' }}>LTP</th>
+              <th style={{ textAlign: 'right' }}>P&amp;L</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p, i) => (
+              <tr key={`${p.symbol}-${p.product}-${i}`}>
+                <td style={{ color: '#E2E8F0', fontWeight: 700 }}>
+                  {p.symbol}
+                  <span style={{ color: '#475569', fontSize: 9, marginLeft: 5 }}>{p.exchange}</span>
+                </td>
+                <td style={{ color: '#CBD5E1' }}>{p.product || '--'}</td>
+                <td style={{ color: '#64748B', fontSize: 9.5 }}>{p.segment || '--'}</td>
+                <td className="cf-num" style={{ textAlign: 'right', color: p.qty < 0 ? '#F87171' : '#CBD5E1' }}>{p.qty}</td>
+                <td className="cf-num" style={{ textAlign: 'right', color: '#94A3B8' }}>{p.avg_cost?.toFixed(2) ?? '--'}</td>
+                <td className="cf-num" style={{ textAlign: 'right', color: '#E2E8F0' }}>{p.ltp ? p.ltp.toFixed(2) : '--'}</td>
+                <td className="cf-num" style={{ textAlign: 'right', fontWeight: 700, color: (p.pnl ?? 0) >= 0 ? '#22C55E' : '#EF4444' }}>
+                  {formatSignedInr(p.pnl)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export function PortfolioPage() {
@@ -377,7 +603,11 @@ export function PortfolioPage() {
     refetchOnWindowFocus: false,
   })
 
-  // Form state
+  // Active tab: a connected broker book, or the manual ledger.
+  const [activeTab, setActiveTab] = useState<string | null>(null)
+  const [showAnalytics, setShowAnalytics] = useState(false)
+
+  // Ledger form state
   const [txnAction, setTxnAction] = useState<'BUY' | 'SELL'>('BUY')
   const [symbol,    setSymbol]    = useState('')
   const [qty,       setQty]       = useState('')
@@ -386,13 +616,9 @@ export function PortfolioPage() {
   const [formMsg,   setFormMsg]   = useState('')
   const [formErr,   setFormErr]   = useState('')
 
-  // Delete confirm
+  // Delete confirm / transactions / CSV import
   const [delSym, setDelSym] = useState<string | null>(null)
-
-  // Show transactions panel
   const [showTxns, setShowTxns] = useState(false)
-
-  // CSV import
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importErr,    setImportErr]    = useState('')
@@ -409,6 +635,7 @@ export function PortfolioPage() {
       setFormErr('')
       setSymbol(''); setQty(''); setPrice(''); setTxnDate('')
       qc.invalidateQueries({ queryKey: ['portfolio'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
     },
     onError: (e: Error) => { setFormErr(e.message); setFormMsg('') },
   })
@@ -428,7 +655,7 @@ export function PortfolioPage() {
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    e.target.value = ''   // allow re-selecting the same file after fixing it
+    e.target.value = ''
     if (!file) return
     setImportResult(null); setImportErr('')
     importMutation.mutate(file)
@@ -453,382 +680,359 @@ export function PortfolioPage() {
     onSuccess:  () => { setDelSym(null); qc.invalidateQueries({ queryKey: ['portfolio'] }) },
   })
 
-  const a   = data?.analytics
-  const pos = data?.positions ?? []
+  const a = data?.analytics
+  const allPositions = data?.positions ?? []
+  const brokerTabs = data?.brokers ?? []
+  const ledger = data?.ledger ?? {
+    provider: 'ledger',
+    display_name: 'Ledger',
+    active: false,
+    holdings_count: allPositions.length,
+    positions_count: 0,
+    analytics: data?.analytics as Analytics,
+    positions: allPositions,
+    open_positions: [],
+  }
+  const ledgerPos = ledger?.positions ?? []
+  const tabIds = [...brokerTabs.map(b => b.provider), 'ledger']
+  const resolvedTab = activeTab && tabIds.includes(activeTab) ? activeTab : (brokerTabs[0]?.provider ?? 'ledger')
+  const activeBroker = brokerTabs.find(b => b.provider === resolvedTab)
+  const activeLabel = activeBroker ? brokerShort(activeBroker.provider) : 'Ledger'
+  const activePositions = activeBroker ? activeBroker.positions : ledgerPos
+  const activeOpenPositions = activeBroker ? activeBroker.open_positions : []
+
   const pnlPositive = (a?.unrealized_pnl ?? 0) >= 0
   const pnlColor    = pnlPositive ? '#22C55E' : '#EF4444'
+  const formReady = !!symbol.trim() && parseFloat(qty) > 0 && parseFloat(price) > 0
 
-  const formReady = symbol.trim() && parseFloat(qty) > 0 && parseFloat(price) > 0
+  const activePnl = activeBroker ? activeBroker.analytics.unrealized_pnl : 0
+  const activePnlPct = activeBroker ? activeBroker.analytics.unrealized_pnl_pct : 0
 
   return (
-    <div style={{ maxWidth: 1300 }}>
+    <div style={{ maxWidth: 1360 }}>
 
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
         <h1 style={{ color: '#E2E8F0', fontSize: 16, fontWeight: 700, letterSpacing: 3, margin: 0 }}>
           PORTFOLIO
         </h1>
         <span style={{ color: '#475569', fontSize: 10 }}>
-          Intelligence overlay updates on every transaction and after each daily pipeline run
+          Separate broker books · combined summary · intelligence overlay refreshes on sync
         </span>
       </div>
 
       <BrokerSyncBar />
 
-      {/* Summary cards */}
+      {/* Combined summary across every connected broker + ledger */}
       {a && (
-        <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
-          <SummaryCard
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 10 }}>
+          <Kpi
             label="TOTAL INVESTED"
-            value={`Rs ${(a.total_invested / 1000).toFixed(1)}K`}
-            sub={`${a.num_positions} position${a.num_positions !== 1 ? 's' : ''}`}
+            value={formatInr(a.total_invested)}
+            sub={`${a.num_positions} position${a.num_positions !== 1 ? 's' : ''}${brokerTabs.length ? ` · ${brokerTabs.length} broker${brokerTabs.length > 1 ? 's' : ''}` : ''}`}
           />
-          <SummaryCard
-            label="CURRENT VALUE"
-            value={`Rs ${(a.current_value / 1000).toFixed(1)}K`}
-          />
-          <SummaryCard
+          <Kpi label="CURRENT VALUE" value={formatInr(a.current_value)} />
+          <Kpi
             label="UNREALIZED P&L"
-            value={`${pnlPositive ? '+' : ''}Rs ${(Math.abs(a.unrealized_pnl) / 1000).toFixed(1)}K`}
+            value={formatSignedInr(a.unrealized_pnl)}
             color={pnlColor}
             sub={`${pnlPositive ? '+' : ''}${a.unrealized_pnl_pct.toFixed(2)}%`}
           />
-          <SummaryCard
+          <Kpi
             label="AVG BULL SCORE"
             value={a.avg_bull_run_score.toFixed(1)}
-            color={
-              a.avg_bull_run_score >= 60 ? '#22C55E'
-              : a.avg_bull_run_score >= 35 ? '#F59E0B'
-              : '#EF4444'
-            }
-            sub={
-              Object.entries(a.label_distribution)
-                .sort(([, a], [, b]) => b - a)
-                .slice(0, 2)
-                .map(([l, n]) => `${n} ${l.replace('_', ' ')}`)
-                .join(' · ')
-              || 'no labels'
-            }
+            color={a.avg_bull_run_score >= 60 ? '#22C55E' : a.avg_bull_run_score >= 35 ? '#F59E0B' : '#EF4444'}
+            sub={Object.entries(a.label_distribution)
+              .sort(([, x], [, y]) => y - x)
+              .slice(0, 2)
+              .map(([l, n]) => `${n} ${l.replace('_', ' ')}`)
+              .join(' · ') || 'no labels'}
+          />
+          <Kpi
+            label="BROKERS"
+            value={String(brokerTabs.length)}
+            sub={brokerTabs.length
+              ? brokerTabs.map(b => `${brokerShort(b.provider)} ${b.holdings_count}`).join(' · ')
+              : 'ledger only'}
           />
         </div>
       )}
 
-      {/* Add transaction */}
-      <div style={{
-        background: '#141720', border: '1px solid #1E2332',
-        borderRadius: 6, padding: 16, marginBottom: 20,
-      }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: 2, marginBottom: 12 }}>
-          ADD TRANSACTION
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-
-          {(['BUY', 'SELL'] as const).map(act => (
-            <button key={act} onClick={() => setTxnAction(act)} style={{
-              padding: '5px 16px', borderRadius: 4, fontWeight: 700, fontSize: 11, cursor: 'pointer',
-              border:      `1px solid ${act === 'BUY' ? '#22C55E' : '#EF4444'}`,
-              background:  txnAction === act ? (act === 'BUY' ? '#22C55E22' : '#EF444422') : 'transparent',
-              color:       act === 'BUY' ? '#22C55E' : '#EF4444',
-            }}>{act}</button>
+      {/* Book tabs: one per connected broker + Ledger (books are not mixed) */}
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div role="tablist" aria-label="Portfolio books" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {brokerTabs.map(b => (
+            <button
+              key={b.provider}
+              role="tab"
+              aria-selected={resolvedTab === b.provider}
+              className="cf-tab"
+              onClick={() => setActiveTab(b.provider)}
+            >
+              <span className="cf-tile">{brokerLetter(b.provider)}</span>
+              <span>{brokerShort(b.provider)}</span>
+              <span className="cf-count">{b.holdings_count}</span>
+              {(b.open_positions?.length ?? 0) > 0 && (
+                <span className="cf-count" style={{ color: '#93C5FD' }}>+{b.open_positions.length} pos</span>
+              )}
+            </button>
           ))}
-
-          <input
-            placeholder="SYMBOL"
-            value={symbol}
-            onChange={e => setSymbol(e.target.value.toUpperCase())}
-            style={{ ...inp, width: 110 }}
-          />
-          <input
-            placeholder="Qty"
-            type="number"
-            min="0"
-            step="1"
-            value={qty}
-            onChange={e => setQty(e.target.value)}
-            style={{ ...inp, width: 80 }}
-          />
-          <input
-            placeholder="Price (Rs)"
-            type="number"
-            min="0"
-            step="0.01"
-            value={price}
-            onChange={e => setPrice(e.target.value)}
-            style={{ ...inp, width: 110 }}
-          />
-          <input
-            type="date"
-            value={txnDate}
-            onChange={e => setTxnDate(e.target.value)}
-            style={{ ...inp, width: 140, colorScheme: 'dark' }}
-          />
-
           <button
-            onClick={() => mutation.mutate()}
-            disabled={!formReady || mutation.isPending}
-            style={{
-              padding: '5px 18px', borderRadius: 4, fontWeight: 700, fontSize: 11,
-              border: '1px solid #22C55E', background: 'transparent',
-              color: formReady && !mutation.isPending ? '#22C55E' : '#334155',
-              cursor: formReady && !mutation.isPending ? 'pointer' : 'not-allowed',
-            }}
+            role="tab"
+            aria-selected={resolvedTab === 'ledger'}
+            className="cf-tab"
+            onClick={() => setActiveTab('ledger')}
           >
-            {mutation.isPending ? 'Saving...' : 'Record'}
+            <span className="cf-tile">L</span>
+            <span>Ledger</span>
+            <span className="cf-count">{ledgerPos.length}</span>
           </button>
-
-          {formMsg && <span style={{ color: '#22C55E', fontSize: 10 }}>{formMsg}</span>}
-          {formErr && <span style={{ color: '#EF4444', fontSize: 10 }}>{formErr}</span>}
         </div>
-
-        {/* CSV import (Phase PF-1) */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-          marginTop: 14, paddingTop: 14, borderTop: '1px solid #1E2332',
-        }}>
-          <span style={{ color: '#475569', fontSize: 10, letterSpacing: 1 }}>OR IMPORT FROM CSV</span>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            onChange={handleImportFile}
-            style={{ display: 'none' }}
-          />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importMutation.isPending}
-            style={{
-              padding: '5px 14px', borderRadius: 4, fontWeight: 700, fontSize: 11,
-              border: '1px solid #3B82F6', background: 'transparent',
-              color: importMutation.isPending ? '#334155' : '#60A5FA',
-              cursor: importMutation.isPending ? 'not-allowed' : 'pointer',
-            }}
-          >
-            {importMutation.isPending ? 'Importing...' : 'Import CSV'}
-          </button>
-
-          <button
-            type="button"
-            onClick={downloadTemplate}
-            style={{
-              background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-              color: '#64748B', fontSize: 10, textDecoration: 'underline',
-            }}
-          >
-            Download template
-          </button>
-
-          <span style={{ color: '#334155', fontSize: 9 }}>
-            Required columns: date, symbol, action (BUY/SELL), qty, price, notes (optional)
-          </span>
-        </div>
-
-        {importResult && (
-          <div style={{
-            marginTop: 10, padding: '8px 12px', borderRadius: 4, fontSize: 10,
-            background: importResult.skipped > 0 ? '#F59E0B11' : '#22C55E11',
-            border: `1px solid ${importResult.skipped > 0 ? '#F59E0B44' : '#22C55E44'}`,
-          }}>
-            <div style={{ color: importResult.imported > 0 ? '#22C55E' : '#94A3B8', fontWeight: 700 }}>
-              Imported {importResult.imported} transaction{importResult.imported !== 1 ? 's' : ''}
-              {importResult.skipped > 0 && `, skipped ${importResult.skipped} row${importResult.skipped !== 1 ? 's' : ''}`}
-            </div>
-            {importResult.errors.length > 0 && (
-              <ul style={{ margin: '6px 0 0', paddingLeft: 16, color: '#F59E0B' }}>
-                {importResult.errors.slice(0, 8).map((e, i) => (
-                  <li key={i}>Row {e.row}: {e.reason}</li>
-                ))}
-                {importResult.errors.length > 8 && (
-                  <li style={{ color: '#64748B' }}>+{importResult.errors.length - 8} more</li>
-                )}
-              </ul>
-            )}
-          </div>
-        )}
-        {importErr && (
-          <div style={{ marginTop: 10, color: '#EF4444', fontSize: 10 }}>{importErr}</div>
-        )}
+        <span style={{ color: '#475569', fontSize: 9.5, paddingBottom: 6 }}>
+          {brokerTabs.length > 1
+            ? `${brokerTabs.length} broker books kept separate · summary above combines all`
+            : 'Broker books stay separate from the manual ledger'}
+        </span>
       </div>
 
-      {isLoading && <div style={{ color: '#64748B', padding: 40, textAlign: 'center' }}>Loading portfolio...</div>}
-      {error     && <div style={{ color: '#EF4444', padding: 20 }}>Error loading portfolio.</div>}
+      {isLoading && (
+        <div className="cf-panel" style={{ padding: 24, color: '#64748B', fontSize: 11 }}>
+          Loading portfolio...
+        </div>
+      )}
+      {error && (
+        <div className="cf-panel" style={{ padding: 16, color: '#EF4444', fontSize: 11 }}>
+          Error loading portfolio.
+        </div>
+      )}
 
-      {/* Holdings table */}
-      {pos.length > 0 && (
-        <div style={{
-          background: '#141720', border: '1px solid #1E2332',
-          borderRadius: 6, padding: 16, marginBottom: 20,
-        }}>
+      {!isLoading && !error && (
+        <div className="cf-panel">
+          {/* Active book header */}
           <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12,
+            display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
+            padding: '7px 12px', borderBottom: '1px solid #1E2332', fontSize: 10,
           }}>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: 2 }}>
-              HOLDINGS — {pos.length} POSITION{pos.length !== 1 ? 'S' : ''}
-            </div>
-            <button
-              onClick={() => setShowTxns(v => !v)}
-              style={ghostBtn}
-            >
-              {showTxns ? 'Hide Transactions' : 'Show Transactions'}
-            </button>
+            <span style={{ color: '#E2E8F0', fontWeight: 700, letterSpacing: 0.4 }}>
+              {activeLabel.toUpperCase()} BOOK
+            </span>
+            {activeBroker ? (
+              <>
+                <span style={{ color: '#64748B' }}>
+                  Holdings <b className="cf-num" style={{ color: '#E2E8F0' }}>{activePositions.length}</b>
+                </span>
+                <span style={{ color: '#64748B' }}>
+                  Value <b className="cf-num" style={{ color: '#E2E8F0' }}>{formatInr(activeBroker.analytics.current_value)}</b>
+                </span>
+                <span style={{ color: '#64748B' }}>
+                  P&amp;L{' '}
+                  <b className="cf-num" style={{ color: activePnl >= 0 ? '#22C55E' : '#EF4444' }}>
+                    {formatSignedInr(activePnl)} ({activePnlPct >= 0 ? '+' : ''}{activePnlPct.toFixed(2)}%)
+                  </b>
+                </span>
+                <span style={{ color: '#64748B' }}>
+                  Open F&amp;O/MTF positions{' '}
+                  <b className="cf-num" style={{ color: activeOpenPositions.length ? '#93C5FD' : '#64748B' }}>
+                    {activeOpenPositions.length}
+                  </b>
+                </span>
+                {activeBroker.provider === 'hdfc-sky' && (
+                  <span style={{ color: '#475569' }} title="HDFC quantity uses net_holding_quantity (free + pledged/MTF shares)">
+                    includes pledged / MTF shares
+                  </span>
+                )}
+                {activeBroker.active && (
+                  <span style={{ color: '#22C55E', fontSize: 9, fontWeight: 700 }}>LAST CONNECTED</span>
+                )}
+                <a href="/broker" style={{ marginLeft: 'auto', color: '#60A5FA', fontSize: 9.5, textDecoration: 'none' }}>
+                  Broker page →
+                </a>
+              </>
+            ) : (
+              <>
+                <span style={{ color: '#64748B' }}>
+                  Positions <b className="cf-num" style={{ color: '#E2E8F0' }}>{ledgerPos.length}</b>
+                </span>
+                <span style={{ color: '#64748B' }}>Manual transactions + CSV import</span>
+              </>
+            )}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', fontSize: 11, borderCollapse: 'collapse', minWidth: 960 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #1E2332', color: '#64748B', fontSize: 10 }}>
-                  <th style={th}>Symbol</th>
-                  <th style={th}>Qty</th>
-                  <th style={{ ...th, textAlign: 'right' }}>Avg Cost</th>
-                  <th style={{ ...th, textAlign: 'right' }}>LTP</th>
-                  <th style={{ ...th, textAlign: 'right' }}>Invested</th>
-                  <th style={{ ...th, textAlign: 'right' }}>Value</th>
-                  <th style={{ ...th, textAlign: 'right' }}>P&L</th>
-                  <th style={{ ...th, textAlign: 'center' }}>Label</th>
-                  <th style={{ ...th, textAlign: 'right' }}>Score</th>
-                  <th style={{ ...th, textAlign: 'right' }}>ML</th>
-                  <th style={{ ...th, textAlign: 'right' }}>Ann 30d</th>
-                  <th style={th}>Sector</th>
-                  <th style={th}>Signal</th>
-                  <th style={th}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {pos
-                  .slice()
-                  .sort((a, b) => (b.invested ?? 0) - (a.invested ?? 0))
-                  .map(p => (
-                  <tr key={p.symbol} style={{ borderBottom: '1px solid #1E233220' }}>
-
-                    <td style={{ ...td, color: '#E2E8F0', fontWeight: 700 }}>
-                      <a
-                        href={`/stocks/${p.symbol}`}
-                        style={{ color: '#E2E8F0', textDecoration: 'none' }}
-                        onMouseOver={e => (e.currentTarget.style.color = '#22C55E')}
-                        onMouseOut={e  => (e.currentTarget.style.color = '#E2E8F0')}
-                      >
-                        {p.symbol}
-                      </a>
-                    </td>
-
-                    <td style={{ ...td, color: '#94A3B8' }}>{p.qty}</td>
-                    <td style={{ ...td, textAlign: 'right', color: '#64748B' }}>
-                      {p.avg_cost?.toFixed(2) ?? '--'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'right', color: '#94A3B8' }}>
-                      {p.ltp?.toFixed(2) ?? <span style={{ color: '#334155' }}>N/A</span>}
-                    </td>
-                    <td style={{ ...td, textAlign: 'right', color: '#64748B' }}>
-                      {p.invested?.toFixed(0) ?? '--'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'right', color: '#94A3B8' }}>
-                      {p.current_value?.toFixed(0) ?? '--'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'right' }}>
-                      <PnlCell val={p.unrealized_pnl} pct={p.unrealized_pnl_pct} />
-                    </td>
-                    <td style={{ ...td, textAlign: 'center' }}>
-                      <LabelBadge label={p.bull_run_label} />
-                    </td>
-                    <td style={{ ...td, textAlign: 'right' }}>
-                      {p.bull_run_score != null
-                        ? <span style={{
-                            color: p.bull_run_score >= 60 ? '#22C55E'
-                                 : p.bull_run_score >= 35 ? '#F59E0B' : '#EF4444',
-                          }}>{p.bull_run_score.toFixed(0)}</span>
-                        : <span style={{ color: '#334155' }}>--</span>
-                      }
-                    </td>
-                    <td style={{ ...td, textAlign: 'right', color: '#64748B' }}>
-                      {p.ml_bull_run_score?.toFixed(0) ?? '--'}
-                    </td>
-                    <td style={{ ...td, textAlign: 'right' }}>
-                      <span style={{ color: (p.ann_score_30d ?? 0) > 100 ? '#F59E0B' : '#64748B' }}>
-                        {p.ann_score_30d?.toFixed(0) ?? '--'}
-                      </span>
-                    </td>
-                    <td style={{ ...td, color: '#64748B', fontSize: 10 }}>
-                      {p.sector ?? '--'}
-                    </td>
-                    <td style={td}>
-                      <span style={{ fontSize: 9, fontWeight: 700, color: signalColor(p.key_signal) }}>
-                        {p.key_signal ?? '--'}
-                      </span>
-                    </td>
-                    <td style={td}>
-                      {delSym === p.symbol ? (
-                        <span>
-                          <button
-                            onClick={() => delMutation.mutate(p.symbol)}
-                            style={dangerBtn}
-                          >
-                            {delMutation.isPending ? '...' : 'Confirm'}
-                          </button>
-                          <button onClick={() => setDelSym(null)} style={ghostBtn}>Cancel</button>
-                        </span>
-                      ) : (
-                        <button onClick={() => setDelSym(p.symbol)} style={ghostBtn}>Remove</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Transaction history */}
-      {showTxns && <TransactionHistory />}
-
-      {/* Portfolio risk — Phase R1 */}
-      {pos.length >= 2 && <RiskPanel />}
-
-      {/* Stress scenarios + factor decomposition — Phase R2 */}
-      {pos.length >= 1 && <StressPanel />}
-      {pos.length >= 1 && <FactorPanel />}
-
-      {/* Monte Carlo simulation — Phase R3 */}
-      {pos.length >= 2 && <MonteCarloPanel />}
-
-      {/* Empty state */}
-      {!isLoading && pos.length === 0 && (
-        <div style={{
-          background: '#141720', border: '1px solid #1E2332',
-          borderRadius: 6, padding: 48, textAlign: 'center', color: '#64748B', fontSize: 12,
-        }}>
-          No positions yet. Record your first transaction above.
-        </div>
-      )}
-
-      {/* Sector concentration */}
-      {(a?.sector_concentration ?? []).length > 0 && (
-        <div style={{
-          background: '#141720', border: '1px solid #1E2332',
-          borderRadius: 6, padding: 16,
-        }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: 2, marginBottom: 12 }}>
-            SECTOR CONCENTRATION
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {a!.sector_concentration.map(s => (
-              <div key={s.sector}>
-                <div style={{
-                  display: 'flex', justifyContent: 'space-between',
-                  fontSize: 10, color: '#94A3B8', marginBottom: 3,
-                }}>
-                  <span>{s.sector || 'Unknown'}</span>
-                  <span style={{ color: '#64748B' }}>Rs {s.value.toFixed(0)} — {s.pct}%</span>
+          {activeBroker ? (
+            <>
+              {activePositions.length > 0 ? (
+                <PortfolioPositionsTable rows={activePositions} />
+              ) : (
+                <div style={{ padding: '18px 12px', color: '#64748B', fontSize: 10.5 }}>
+                  No holdings synced for {activeLabel} yet. Use "Sync Holdings + Trades" above to pull this broker's book.
                 </div>
-                <div style={{ height: 5, background: '#1E2332', borderRadius: 3 }}>
+              )}
+              {activeOpenPositions.length > 0 && <BrokerPositionsTable rows={activeOpenPositions} />}
+            </>
+          ) : (
+            <>
+              {/* Ledger toolbar: add transaction + CSV import + transactions toggle */}
+              <div style={{ padding: '8px 12px', borderBottom: '1px solid #1E2332', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {(['BUY', 'SELL'] as const).map(act => (
+                    <button key={act} onClick={() => setTxnAction(act)} className="cf-btn" style={{
+                      border:      `1px solid ${act === 'BUY' ? '#22C55E' : '#EF4444'}`,
+                      background:  txnAction === act ? (act === 'BUY' ? '#22C55E22' : '#EF444422') : 'transparent',
+                      color:       act === 'BUY' ? '#22C55E' : '#EF4444',
+                    }}>{act}</button>
+                  ))}
+                  <input
+                    className="cf-input" placeholder="SYMBOL" aria-label="Transaction symbol"
+                    value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())}
+                    style={{ width: 100 }}
+                  />
+                  <input
+                    className="cf-input" placeholder="Qty" aria-label="Transaction quantity"
+                    type="number" min="0" step="1" value={qty}
+                    onChange={e => setQty(e.target.value)} style={{ width: 68 }}
+                  />
+                  <input
+                    className="cf-input" placeholder="Price (Rs)" aria-label="Transaction price"
+                    type="number" min="0" step="0.01" value={price}
+                    onChange={e => setPrice(e.target.value)} style={{ width: 92 }}
+                  />
+                  <input
+                    className="cf-input" type="date" aria-label="Transaction date"
+                    value={txnDate} onChange={e => setTxnDate(e.target.value)}
+                    style={{ width: 124, colorScheme: 'dark' }}
+                  />
+                  <button
+                    className="cf-btn" onClick={() => mutation.mutate()} disabled={!formReady || mutation.isPending}
+                    style={{
+                      border: '1px solid #22C55E',
+                      color: formReady && !mutation.isPending ? '#22C55E' : '#334155',
+                    }}
+                  >
+                    {mutation.isPending ? 'Saving...' : 'Record'}
+                  </button>
+                  {formMsg && <span style={{ color: '#22C55E', fontSize: 10 }}>{formMsg}</span>}
+                  {formErr && <span style={{ color: '#EF4444', fontSize: 10 }}>{formErr}</span>}
+
+                  <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportFile} style={{ display: 'none' }} />
+                    <button
+                      className="cf-btn" onClick={() => fileInputRef.current?.click()} disabled={importMutation.isPending}
+                      style={{ border: '1px solid #3B82F6', color: importMutation.isPending ? '#334155' : '#60A5FA' }}
+                    >
+                      {importMutation.isPending ? 'Importing...' : 'Import CSV'}
+                    </button>
+                    <button
+                      type="button" onClick={downloadTemplate}
+                      style={{
+                        background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+                        color: '#64748B', fontSize: 10, textDecoration: 'underline',
+                      }}
+                    >
+                      Download template
+                    </button>
+                    <button
+                      className="cf-btn" style={{ border: '1px solid #334155', color: '#94A3B8' }}
+                      onClick={() => setShowTxns(v => !v)}
+                    >
+                      {showTxns ? 'Hide transactions' : 'Show transactions'}
+                    </button>
+                  </span>
+                </div>
+
+                {importResult && (
                   <div style={{
-                    width: `${s.pct}%`, height: 5, borderRadius: 3,
-                    background: '#3B82F6', transition: 'width 0.5s',
-                  }} />
-                </div>
+                    padding: '6px 10px', borderRadius: 4, fontSize: 10,
+                    background: importResult.skipped > 0 ? '#F59E0B11' : '#22C55E11',
+                    border: `1px solid ${importResult.skipped > 0 ? '#F59E0B44' : '#22C55E44'}`,
+                  }}>
+                    <div style={{ color: importResult.imported > 0 ? '#22C55E' : '#94A3B8', fontWeight: 700 }}>
+                      Imported {importResult.imported} transaction{importResult.imported !== 1 ? 's' : ''}
+                      {importResult.skipped > 0 && `, skipped ${importResult.skipped} row${importResult.skipped !== 1 ? 's' : ''}`}
+                    </div>
+                    {importResult.errors.length > 0 && (
+                      <ul style={{ margin: '4px 0 0', paddingLeft: 16, color: '#F59E0B' }}>
+                        {importResult.errors.slice(0, 8).map((e, i) => (
+                          <li key={i}>Row {e.row}: {e.reason}</li>
+                        ))}
+                        {importResult.errors.length > 8 && (
+                          <li style={{ color: '#64748B' }}>+{importResult.errors.length - 8} more</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {importErr && <div style={{ color: '#EF4444', fontSize: 10 }}>{importErr}</div>}
               </div>
-            ))}
-          </div>
+
+              {ledgerPos.length > 0 ? (
+                <PortfolioPositionsTable
+                  rows={ledgerPos}
+                  showInvested
+                  showRemove
+                  delSym={delSym}
+                  onAskDelete={s => setDelSym(s)}
+                  onConfirmDelete={s => delMutation.mutate(s)}
+                  onCancelDelete={() => setDelSym(null)}
+                  deleting={delMutation.isPending}
+                />
+              ) : (
+                <div style={{ padding: '18px 12px', color: '#64748B', fontSize: 10.5 }}>
+                  No ledger positions yet. Record a transaction above or import a CSV — broker books stay separate.
+                </div>
+              )}
+              {showTxns && (
+                <div style={{ padding: '0 12px 12px' }}>
+                  <TransactionHistory />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Risk / stress / sector analytics — collapsed by default */}
+      {!isLoading && !error && allPositions.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <button
+            className="cf-btn" style={{ border: '1px solid #334155', color: '#94A3B8' }}
+            onClick={() => setShowAnalytics(v => !v)} aria-expanded={showAnalytics}
+          >
+            {showAnalytics ? 'Hide risk & analytics ▴' : 'Show risk & analytics ▾'}
+          </button>
+          {showAnalytics && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10 }}>
+              {(a?.sector_concentration ?? []).length > 0 && (
+                <div className="cf-panel-box" style={{ padding: 14 }}>
+                  <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: 2, marginBottom: 10 }}>
+                    SECTOR CONCENTRATION (ALL BOOKS)
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {a!.sector_concentration.map(s => (
+                      <div key={s.sector}>
+                        <div style={{
+                          display: 'flex', justifyContent: 'space-between',
+                          fontSize: 10, color: '#94A3B8', marginBottom: 3,
+                        }}>
+                          <span>{s.sector || 'Unknown'}</span>
+                          <span style={{ color: '#64748B' }}>Rs {s.value.toFixed(0)} — {s.pct}%</span>
+                        </div>
+                        <div style={{ height: 5, background: '#1E2332', borderRadius: 3 }}>
+                          <div style={{
+                            width: `${s.pct}%`, height: 5, borderRadius: 3,
+                            background: '#3B82F6', transition: 'width 0.5s',
+                          }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {allPositions.length >= 2 && <RiskPanel />}
+              {allPositions.length >= 1 && <StressPanel />}
+              {allPositions.length >= 1 && <FactorPanel />}
+              {allPositions.length >= 2 && <MonteCarloPanel />}
+            </div>
+          )}
         </div>
       )}
     </div>
