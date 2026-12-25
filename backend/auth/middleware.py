@@ -38,7 +38,7 @@ _PUBLIC = {
 def _is_public(path: str) -> bool:
     if path == "/api/auth/setup":
         return True
-    return path in _PUBLIC or path.startswith("/ws/")
+    return path in _PUBLIC
 
 
 def _is_loopback_request(request: Request) -> bool:

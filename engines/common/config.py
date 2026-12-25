@@ -217,6 +217,26 @@ VEDA_MCP_CLIENT_NAME = _env_str("VEDA_MCP_CLIENT_NAME", "veda-research")
 VEDA_MCP_TIMEOUT_S = _env_int("VEDA_MCP_TIMEOUT_S", 12)
 VEDA_MCP_MAX_RESULTS = _env_int("VEDA_MCP_MAX_RESULTS", 5)
 VEDA_MCP_SERVER_ORDER = _env_str("VEDA_MCP_SERVER_ORDER", "github,ddgs,tavily,exa,firecrawl,fetch")
+# CORS allowlist for the FastAPI backend (comma-separated origins). Same-origin
+# deployments behind a reverse proxy/tunnel do not need to change this; set
+# VEDA_CORS_ORIGINS when the production frontend is served from another origin.
+VEDA_CORS_ORIGINS = _env_str(
+    "VEDA_CORS_ORIGINS",
+    "http://localhost:3000,http://localhost:5173,http://localhost:5174",
+)
+
+
+def parse_cors_origins(raw: str | None = None) -> list[str]:
+    """Parse a comma-separated CORS origin allowlist (trimmed, de-duplicated)."""
+    value = os.getenv("VEDA_CORS_ORIGINS", VEDA_CORS_ORIGINS) if raw is None else raw
+    seen: set[str] = set()
+    origins: list[str] = []
+    for part in str(value or "").split(","):
+        origin = part.strip().rstrip("/")
+        if origin and origin not in seen:
+            seen.add(origin)
+            origins.append(origin)
+    return origins
 VEDA_ATTACHMENT_MAX_FILE_BYTES = _env_int("VEDA_ATTACHMENT_MAX_FILE_BYTES", 12 * 1024 * 1024)
 VEDA_ATTACHMENT_MAX_FILES = _env_int("VEDA_ATTACHMENT_MAX_FILES", 4)
 VEDA_ATTACHMENT_MAX_TEXT_CHARS = _env_int("VEDA_ATTACHMENT_MAX_TEXT_CHARS", 12000)

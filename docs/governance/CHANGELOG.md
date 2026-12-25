@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## 2026-12-25 - RSI-CROSS-PHASE3-SLICE2
+
+- Broker MCP/REST evaluation closed with ADR-026: direct REST/WebSocket
+  adapters via provider fabric, **no broker MCP** this cycle; **Dhan-first**
+  (only implemented adapter) strictly entitlement-gated — live state still
+  `authenticated: true`, `data_plan: DEACTIVE`, `ENTITLEMENT_BLOCKED`, all
+  live/portfolio capabilities resolve to none; **Zerodha Kite** fallback
+  candidate only after Dhan validation; **HDFC Sky** rejected for now
+  (`POLICY_REVIEW_REQUIRED`, zero capabilities); CSV import + local-governed EOD
+  + NSE MCP remain interim/research paths; `ORDER_EXECUTE` unresolvable.
+  Credential-path split (keyring `DhanAuthManager` vs `broker_auth.json`)
+  recorded as prerequisite before promoting portfolio sync.
+- Production auth enablement: new read-only preflight CLI
+  `py -3.11 -m backend.auth.preflight` (secret-free JSON, exit 0/1, no DB
+  creation); `token_expiry_days` validated 1–90; production startup validation
+  checks expiry before users/bootstrap; `PUT /api/auth/config` rejects disable
+  in production + invalid expiry; WebSocket `/ws/live` requires
+  `?token=`/`?api_key=`/Bearer/X-API-Key when auth enabled (close 1008), `/ws/`
+  removed from HTTP public list; CORS allowlist via `VEDA_CORS_ORIGINS`.
+- Docs: `docs/decisions/ADR-026-Broker-MCP-REST-Evaluation.md`,
+  `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md` (env table, preflight, bootstrap
+  flow, HTTPS start, post-enable smoke matrix, rollback/incident handling),
+  `docs/modules/RSI_CROSS.md`, `docs/modules/AUTH_HARDENING.md`.
+- Verification: `tests/test_production_auth_enablement.py` 9 passed;
+  `tests/test_auth_governance.py` 12 passed; preflight local `ready: true`
+  exit 0 (existing_users 2, DB/config untouched), production+auth-disabled
+  `ready: false` exit 1; RSI/Phase3/Veda regression suites re-run green.
+- Remaining operator actions: activate Dhan Data API plan + rerun RX1
+  validation; unify Dhan credential lifecycle; set production deployment
+  env/HTTPS and run the enablement runbook.
+
 ## 2026-12-25 - RSI-CROSS-PHASE3-SLICE1
 
 - Veda TTS prefetch lazy-gating: removed module-import `/voice/tts` prefetch

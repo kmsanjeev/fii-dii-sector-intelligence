@@ -19,7 +19,7 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING + PHASE 3 SLICE 1 COMPLETE - 2026-12-25
+PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
 
 | Phase | Scope | Status |
 |-------|-------|--------|
@@ -29,8 +29,8 @@ PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING + PHASE 3 SLICE 1 COMPLETE - 2026-
 | Data-quality | CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 CA refresh, legacy pre-2016 split/combo parser backfill, full rebuilds | DONE (2026-12-25) |
 | Auth hardening | Axios-only API access (67 raw fetch removed), AuthGate, 401 interceptor, logout revocation, authenticated SSE, public auth bootstrap | DONE (2026-12-25) |
 | Phase 3 slice 1 | TTS prefetch lazy-gating; DataControl full-stage status + mount fix + RSI Cross data-quality card; Settings live provider health/config; Portfolio broker-sync strip | DONE (2026-12-25) |
-| Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PENDING (provider-fabric docs already recorded under `docs/current-state/veda-market-*`) |
-| Phase 3 remaining | Broker MCP/REST evaluation decision; production auth enablement runbook/config | NEXT |
+| Phase 3 slice 2 / spike | Broker MCP/REST evaluation decision (ADR-026: Dhan-first REST/WebSocket entitlement-gated, no broker MCP, Zerodha fallback, HDFC Sky rejected, CSV/local/NSE MCP retained); production auth runbook/config hardening (preflight CLI, WS auth, config guards, configurable CORS) | DONE (2026-12-25) |
+| External operator follow-ups | Dhan Data API entitlement activation + Dhan credential lifecycle unification; production deployment env/HTTPS auth enablement | OPERATOR ACTION |
 
 ---
 
@@ -200,9 +200,34 @@ evaluation for intraday + portfolio.
 - Frontend: **13 files / 59 tests passed** (`SettingsPage.test.tsx` 3, `DataControlPage.test.tsx` 3, `PortfolioPage.test.tsx` 2, `vedaStore.test.ts` 11, plus existing suites); `tsc -p tsconfig.app.json --noEmit` clean; targeted `oxlint` on changed files exit 0. (Repo-wide `npm run lint` still scans `node_modules.pre-npm-ci-*` and exits 1 — pre-existing.)
 - Live on 8001 after backend restart: `/api/pipeline/status` → 200, **44 stages**, `1G_rsi_cross` = `PENDING` (`Daily Acquisition`, order 7); `/api/chat/providers` → 200, **10/10 configured**, primary `OpenCodeGo`; `/settings`, `/data`, `/portfolio` rendered real data in the browser with **zero console errors** and confirmed content (OpenCodeGo/DhanHQ/fabric, RSI Cross Data Quality card, 1G stage, Event Calendar stage, Portfolio sync bar).
 
-**Remaining Phase 3**
-- Broker MCP/REST evaluation decision (existing docs `docs/current-state/veda-market-data-provider-fabric-001/` and `...intraday-provider-access-validation-rx1/` already record Dhan-only implemented, Zerodha/HDFC Sky manifest-only, and Dhan entitlement-blocked status; produce the RSI Cross intraday + read-only portfolio spike decision).
-- Production auth enablement runbook/config (auth config/env, admin bootstrap, HTTPS/tunnel, smoke checks; local config stays `enabled: false`).
+**Remaining Phase 3** — delivered in Slice 2 below.
+
+---
+
+# Phase 3 Delivered — Slice 2 (2026-12-25)
+
+**Broker MCP/REST evaluation decision — `docs/decisions/ADR-026-Broker-MCP-REST-Evaluation.md`**
+
+- Reviewed existing provider-fabric / intraday-provider-access RX1 docs plus live read-only state on 2026-12-25:
+  - Dhan: `authenticated: true`, `data_plan: DEACTIVE`, `data_validity: NA`, `runtime_health: ENTITLEMENT_BLOCKED`; all historical/quote/options probes `DATA_ENTITLEMENT_REQUIRED`; `live_stream: LIVE_SESSION_VALIDATION_PENDING`; `orders_called: false`.
+  - Resolver live: `INTRADAY_HISTORY` / `LIVE_QUOTE` / `LIVE_LTP` → `AUTHORIZED_LIVE_PROVIDER_REQUIRED`; `HOLDINGS` / `POSITIONS` / `FUNDS` / `TRADES` → `NO_CONFIGURED_PROVIDER`; `PORTFOLIO_IMPORT` → `local-governed` (alt `csv-import`); `ORDER_EXECUTE` → none.
+  - Credential split: `DhanAuthManager` keyring enrollment vs `sync_engine` `broker_auth.json` (fabric shows Dhan CONNECTED while `/api/broker/status` reports disconnected when only keyring is enrolled).
+- **Decision:** reject broker MCP servers for this cycle (no official/validated broker MCP in the fabric; community MCP servers unvetted); use the direct **Dhan REST/WebSocket** adapter through the provider fabric first, strictly entitlement-gated. **Zerodha Kite** = fallback adapter candidate only after Dhan path validated; **HDFC Sky** rejected for now (`POLICY_REVIEW_REQUIRED`, zero advertised capabilities); CSV import stays as interim portfolio path; local-governed EOD + NSE MCP remain RSI Cross research/EOD authorities. No orders; `ORDER_EXECUTE` stays unresolvable. No new adapter/MCP code in this slice.
+- Next external actions: activate Dhan Data API plan → rerun `scripts/validate_intraday_provider_access_rx1.py` + bounded live-session validation → unify Dhan keyring/`broker_auth.json` credential lifecycle before calling portfolio sync broker-backed; only then enable intraday timeframes in shared chart.
+
+**Production auth enablement runbook/config — `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md`**
+
+- Added `backend/auth/preflight.py` (`py -3.11 -m backend.auth.preflight`): read-only preflight printing a secret-free JSON report; exits 0 when runtime auth policy passes, 1 otherwise; does not create `data/auth/users.db`.
+- Hardened auth config/startup:
+  - `validate_token_expiry_days` enforces integer 1–90; `validate_runtime_auth_policy` validates production token expiry before user/bootstrap checks (optional `user_count_override` for read-only preflight).
+  - `PUT /api/auth/config`: rejects invalid `token_expiry_days`; rejects `enabled: false` in production via API (deployment config/restart required).
+  - WebSocket `/ws/live`: now requires a valid session/API key when auth is enabled (`?token=`, `?api_key=`, Authorization Bearer or X-API-Key), else closes with `1008`; handled dynamically in the endpoint because `/ws/live` is a WebSocket scope; removed `/ws/` from HTTP `_is_public`.
+  - CORS allowlist configurable via `VEDA_CORS_ORIGINS` (`cfg.parse_cors_origins()`), defaults to local dev ports (`localhost:3000/5173/5174`); same-origin tunnel/reverse-proxy deployments need no override.
+- Runbook covers env table (`VEDA_RUNTIME_ENV=production`, `VEDA_AUTH_ENABLED=true`, `ADMIN_EMAIL`/strong `ADMIN_PASSWORD`, optional `VEDA_CORS_ORIGINS`), first-boot admin bootstrap + removing `ADMIN_PASSWORD` after boot, read-only preflight examples, HTTPS/reverse-proxy start, post-enable smoke matrix (API/browser/WS/TTS), rollback/incident handling, and local stays `enabled: false`.
+
+**Verification (Slice 2)**
+- `tests/test_production_auth_enablement.py`: **9 passed** (preflight read-only/failure/weak-password/existing-admin, production config-API guards, token-expiry bounds, CORS parser, WS auth allow/deny); `tests/test_auth_governance.py`: **12 passed**; `py_compile` clean.
+- Preflight CLI local: `ready: true`, `existing_users: 2`, exit 0, `auth_config.json` unchanged + DB mtime unchanged; production + auth-disabled: `ready: false`, policy error, exit 1, no DB mutation.
 
 ---
 
@@ -410,7 +435,8 @@ tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions 
 - [x] Legacy pre-2016 CA parser backfill: 243 splits + 18 bonus+split + 4 hidden dividend+split rows corrected; adjustable 1,161 -> 1,408; full rebuilds done
 - [x] Auth hardening: axios-only API client (67 raw fetch removed), AuthGate, 401 interceptor, logout token revocation, authenticated SSE; public `/api/auth/me` + `/api/auth/logout`; 12 auth backend + 47 frontend tests
 - [x] Phase 3 slice 1: TTS prefetch lazy-gating + DataControl/Settings/Portfolio functional revamp (auth hardening done separately)
-- [ ] Phase 3 remaining: broker MCP/REST evaluation decision; production auth enablement runbook/config
+- [x] Phase 3 slice 2: broker MCP/REST evaluation decision (ADR-026) + production auth preflight/runbook/config hardening
+- [ ] External operator follow-ups: Dhan Data API entitlement activation + credential lifecycle unification; production deployment env/HTTPS auth enablement
 
 ---
 

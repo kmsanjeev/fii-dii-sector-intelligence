@@ -66,10 +66,12 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Allow React frontend on any localhost port during development
+# CORS allowlist comes from VEDA_CORS_ORIGINS (defaults to local dev ports).
+# Production deployments on a tunnel/reverse proxy are same-origin via /api;
+# set VEDA_CORS_ORIGINS only when the frontend is served from another origin.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173", "http://localhost:5174"],
+    allow_origins=cfg.parse_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],

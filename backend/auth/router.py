@@ -147,6 +147,19 @@ def update_auth_config(req: AuthConfigUpdate, current_user: User = Depends(requi
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
+    if "token_expiry_days" in updates:
+        try:
+            updates["token_expiry_days"] = store.validate_token_expiry_days(updates["token_expiry_days"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updates.get("enabled") is False and store.get_runtime_env() == "production":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Authentication cannot be disabled via the API in production; "
+                "change deployment configuration and restart."
+            ),
+        )
     return store.save_auth_config(updates)
 
 

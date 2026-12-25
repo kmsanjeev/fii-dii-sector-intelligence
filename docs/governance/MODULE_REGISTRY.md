@@ -1824,22 +1824,25 @@ Platform - Research
 
 ## Status
 
-PHASE 2 + CA DATA-QUALITY + AUTH HARDENING + PHASE 3 SLICE 1 COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
+PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25; external operator follow-ups listed below)
 
 ---
 
 ## Completion
 
-95% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
-+ native React workspace + shared lightweight-charts chart with RSI pane +
-saved screens + CA acquisition/parser refresh + legacy pre-2016 split/combo
-backfill rebuilding all platform price history + axios-only auth hardening
-(AuthGate/401/logout/SSE) + Phase 3 slice 1: TTS prefetch lazy-gating +
-DataControl dynamic 44-stage status/no mount kill/RSI Cross data-quality card +
-Settings live provider health/config + Portfolio broker-sync strip; 51 RSI
-backend / 66 CA regression / 12 auth-governance / 59 frontend tests; remaining
-Phase 3: broker MCP/REST evaluation decision + production auth enablement
-runbook/config)
+100% phase scope (engine + DuckDB store + NSE MCP live layer + FastAPI API +
+refresh stage + native React workspace + shared lightweight-charts chart with
+RSI pane + saved screens + CA acquisition/parser refresh + legacy pre-2016
+split/combo backfill rebuilding all platform price history + axios-only auth
+hardening (AuthGate/401/logout/SSE) + Phase 3 slice 1: TTS prefetch
+lazy-gating + DataControl dynamic 44-stage status/no mount kill/RSI Cross
+data-quality card + Settings live provider health/config + Portfolio
+broker-sync strip + Phase 3 slice 2: ADR-026 broker evaluation decision
+(Dhan-first REST/WebSocket entitlement-gated, no broker MCP) + production auth
+preflight/runbook/config hardening; 51 RSI backend / 66 CA regression / 12
+auth-governance / 9 production-auth / 59 frontend tests; operator follow-ups:
+Dhan Data API activation + credential lifecycle unification, production
+deployment env/HTTPS auth enablement)
 
 ---
 
@@ -2020,11 +2023,19 @@ dynamic full-stage status + mount-kill removal + RSI Cross data-quality card;
 Settings live provider health/config + safe `/api/chat/providers`; Portfolio
 broker-sync strip; see `docs/modules/RSI_CROSS.md`).
 
-Phase 3 remaining: production auth enablement runbook/config (deployment
-config/env + admin bootstrap + HTTPS; local stays auth-disabled).
+Phase 3 slice 2: DONE (2026-12-25 — broker MCP/REST evaluation decision in
+`docs/decisions/ADR-026-Broker-MCP-REST-Evaluation.md` [Dhan-first REST/WebSocket
+entitlement-gated; no broker MCP; Zerodha fallback candidate; HDFC Sky rejected
+for now; CSV/local-governed/NSE MCP retained]; production auth enablement
+runbook/config in `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md` +
+`backend/auth/preflight.py`, token-expiry/config-API guards, `/ws/live` auth,
+`VEDA_CORS_ORIGINS`; 9 production-auth tests).
 
-Parallel spike: evaluate broker MCP/REST candidates (Dhan, HDFC Sky, Zerodha,
-others) for intraday candles + read-only portfolio sync before selection.
+External operator follow-ups: (1) activate Dhan Data API plan and rerun RX1
+validation; (2) unify Dhan keyring/`broker_auth.json` credential lifecycle
+before promoting broker portfolio sync; (3) set production deployment
+env/HTTPS per the auth runbook (local stays auth-disabled).
+
 Existing fabric docs: `docs/current-state/veda-market-data-provider-fabric-001/`
 and `docs/current-state/veda-market-intraday-provider-access-validation-rx1/`.
 

@@ -43,7 +43,36 @@ def _build_tick() -> dict:
     return tick
 
 
+def _websocket_user(websocket: WebSocket):
+    """Resolve a user for a WebSocket connection (header, query token/key)."""
+    from backend.auth.store import VALID_ROLES, verify_api_key, verify_session
+
+    token = (websocket.query_params.get("token") or "").strip()
+    auth_header = websocket.headers.get("authorization", "")
+    if not token and auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    user = verify_session(token) if token else None
+    if user is None:
+        api_key = (
+            (websocket.query_params.get("api_key") or "").strip()
+            or websocket.headers.get("x-api-key", "").strip()
+        )
+        if api_key:
+            user = verify_api_key(api_key)
+    if user is None or not user.active or user.role not in VALID_ROLES:
+        return None
+    return user
+
+
 async def live_ticker_endpoint(websocket: WebSocket):
+    from backend.auth.store import is_auth_enabled
+
+    if is_auth_enabled() and _websocket_user(websocket) is None:
+        # Browsers cannot set an Authorization header on WebSocket; when auth
+        # is enabled the client must supply ?token=<session> or ?api_key=...
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
     logger.info(f"[LiveTicker] Client connected: {websocket.client}")
 

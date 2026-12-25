@@ -112,16 +112,24 @@ admin/trader users; auth was temporarily enabled and then restored.
   `data/auth/users.db` has only its original users after smoke cleanup.
 - Auth-enabled flow is now verified by backend `TestClient` tests, frontend
   axios-adapter unit tests, and the live auth-enabled browser/API smoke above.
-  Production enablement still requires deployment config/env (`VEDA_AUTH_ENABLED`
-  or auth config), admin bootstrap credentials, and HTTPS/tunnel exposure.
+  Production enablement requires deployment config/env (`VEDA_RUNTIME_ENV=production`,
+  `VEDA_AUTH_ENABLED=true`), first-boot admin bootstrap credentials, and
+  HTTPS/tunnel exposure — see the step-by-step runbook in
+  `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md` (Phase 3 slice 2, 2026-12-25),
+  including the read-only `py -3.11 -m backend.auth.preflight` CLI,
+  WebSocket `/ws/live` token auth, production config-API guards and
+  `VEDA_CORS_ORIGINS`.
 
 ## Remaining follow-ups
 
 - DataControl / Settings / Portfolio functional revamp slice (provider
   health/config UI, dynamic pipeline stages, Portfolio broker-sync strip):
   **DONE 2026-12-25 (Phase 3 slice 1)** — see `docs/modules/RSI_CROSS.md`.
-- Broker MCP/REST evaluation decision and production auth enablement
-  runbook/config remain separate Phase 3 items.
+- [DONE 2026-12-25 Phase 3 slice 2] Broker MCP/REST evaluation decision
+  (`docs/decisions/ADR-026-Broker-MCP-REST-Evaluation.md`) and production auth
+  enablement runbook/config hardening (`docs/modules/PRODUCTION_AUTH_ENABLEMENT.md`,
+  `backend/auth/preflight.py`, WebSocket auth, config-API guards,
+  `VEDA_CORS_ORIGINS`); only operator deployment activation remains.
 - [DONE 2026-12-25] Lazy-gate Veda TTS prefetch for an unauth login page
   (cosmetic 401 console warnings).
 - Legacy pre-existing `/api/health` indicator is now wired via `/api/health`.
