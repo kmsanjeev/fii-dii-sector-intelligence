@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCapabilities } from '../api/client'
 
 const apiMock = vi.hoisted(() => ({
+  api: { get: vi.fn(), post: vi.fn() },
   sendChat: vi.fn(),
   resetChatSession: vi.fn(),
   fetchChatCapabilities: vi.fn(),
@@ -16,6 +17,7 @@ const apiMock = vi.hoisted(() => ({
 }))
 
 vi.mock('../api/client', () => ({
+  api: apiMock.api,
   sendChat: apiMock.sendChat,
   resetChatSession: apiMock.resetChatSession,
   fetchChatCapabilities: apiMock.fetchChatCapabilities,
@@ -45,6 +47,10 @@ describe('Veda React surfaces', () => {
   beforeEach(() => {
     vi.resetModules()
     localStorage.clear()
+    apiMock.api.get.mockReset()
+    apiMock.api.get.mockResolvedValue({ data: null })
+    apiMock.api.post.mockReset()
+    apiMock.api.post.mockRejectedValue(new Error('tts unavailable'))
     apiMock.sendChat.mockReset()
     apiMock.resetChatSession.mockReset()
     apiMock.fetchChatCapabilities.mockReset()

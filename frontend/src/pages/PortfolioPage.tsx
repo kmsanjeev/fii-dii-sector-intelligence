@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-
-const API = ''
+import { api, getApiErrorDetail } from '../api/client'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -134,27 +133,32 @@ type McData = { results: McResult[]; distribution: McBin[] }
 
 // ── API helpers ───────────────────────────────────────────────────────────────
 
+function failureStatus(err: unknown): number | undefined {
+  return (err as { response?: { status?: number } } | null)?.response?.status
+}
+
 async function fetchPortfolio(): Promise<Portfolio> {
-  const r = await fetch(`${API}/api/portfolio`)
-  if (!r.ok) throw new Error('Failed to load portfolio')
-  return r.json()
+  try {
+    return (await api.get<Portfolio>('/portfolio')).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Failed to load portfolio'))
+  }
 }
 
 async function postTransaction(action: 'buy' | 'sell', body: object): Promise<void> {
-  const r = await fetch(`${API}/api/portfolio/${action}`, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify(body),
-  })
-  if (!r.ok) {
-    const e = await r.json()
-    throw new Error(e.detail || 'Transaction failed')
+  try {
+    await api.post(`/portfolio/${action}`, body)
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Transaction failed'))
   }
 }
 
 async function deletePosition(symbol: string): Promise<void> {
-  const r = await fetch(`${API}/api/portfolio/positions/${symbol}`, { method: 'DELETE' })
-  if (!r.ok) throw new Error('Delete failed')
+  try {
+    await api.delete(`/portfolio/positions/${symbol}`)
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Delete failed'))
+  }
 }
 
 type ImportResult = { imported: number; skipped: number; errors: { row: number; reason: string }[] }
@@ -162,10 +166,11 @@ type ImportResult = { imported: number; skipped: number; errors: { row: number; 
 async function postImportCsv(file: File): Promise<ImportResult> {
   const fd = new FormData()
   fd.append('file', file)
-  const r = await fetch(`${API}/api/portfolio/import`, { method: 'POST', body: fd })
-  const body = await r.json()
-  if (!r.ok) throw new Error(body.detail || 'Import failed')
-  return body
+  try {
+    return (await api.post<ImportResult>('/portfolio/import', fd, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Import failed'))
+  }
 }
 
 // ── Small reusable UI pieces ──────────────────────────────────────────────────
@@ -316,6 +321,20 @@ export function PortfolioPage() {
     if (!file) return
     setImportResult(null); setImportErr('')
     importMutation.mutate(file)
+  }
+
+  const downloadTemplate = async () => {
+    try {
+      const r = await api.get('/portfolio/import/template', { responseType: 'blob' })
+      const url = URL.createObjectURL(r.data as Blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'portfolio_import_template.csv'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch { /* download is best-effort */ }
   }
 
   const delMutation = useMutation({
@@ -475,13 +494,16 @@ export function PortfolioPage() {
             {importMutation.isPending ? 'Importing...' : 'Import CSV'}
           </button>
 
-          <a
-            href={`${API}/api/portfolio/import/template`}
-            download="portfolio_import_template.csv"
-            style={{ color: '#64748B', fontSize: 10, textDecoration: 'underline' }}
+          <button
+            type="button"
+            onClick={downloadTemplate}
+            style={{
+              background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+              color: '#64748B', fontSize: 10, textDecoration: 'underline',
+            }}
           >
             Download template
-          </a>
+          </button>
 
           <span style={{ color: '#334155', fontSize: 9 }}>
             Required columns: date, symbol, action (BUY/SELL), qty, price, notes (optional)
@@ -708,9 +730,11 @@ function TransactionHistory() {
   const { data, isLoading } = useQuery<{ transactions: TxnRow[]; count: number }>({
     queryKey: ['portfolio_transactions'],
     queryFn: async () => {
-      const r = await fetch(`${API}/api/portfolio/transactions`)
-      if (!r.ok) throw new Error('Failed')
-      return r.json()
+      try {
+        return (await api.get<{ transactions: TxnRow[]; count: number }>('/portfolio/transactions')).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Failed'))
+      }
     },
     staleTime: 30_000,
   })
@@ -792,10 +816,13 @@ function RiskPanel() {
   const { data, isLoading, error } = useQuery<RiskData>({
     queryKey: ['portfolio_risk'],
     queryFn: async () => {
-      const r = await fetch(`${API}/api/risk/portfolio`)
-      if (r.status === 404 || r.status === 422) throw new Error('NO_DATA')
-      if (!r.ok) throw new Error('Failed to load risk data')
-      return r.json()
+      try {
+        return (await api.get<RiskData>('/risk/portfolio')).data
+      } catch (err) {
+        const status = failureStatus(err)
+        if (status === 404 || status === 422) throw new Error('NO_DATA')
+        throw new Error('Failed to load risk data')
+      }
     },
     staleTime: 5 * 60_000,
     retry: false,
@@ -804,12 +831,11 @@ function RiskPanel() {
 
   const refresh = useMutation({
     mutationFn: async () => {
-      const r = await fetch(`${API}/api/risk/refresh`, { method: 'POST' })
-      if (!r.ok) {
-        const e = await r.json()
-        throw new Error(e.detail || 'Risk refresh failed')
+      try {
+        return (await api.post('/risk/refresh', undefined, { timeout: 60000 })).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Risk refresh failed'))
       }
-      return r.json()
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolio_risk'] }),
   })
@@ -965,10 +991,13 @@ function StressPanel() {
   const { data, isLoading, error } = useQuery<{ scenarios: StressScenario[] }>({
     queryKey: ['portfolio_stress'],
     queryFn: async () => {
-      const r = await fetch(`${API}/api/risk/stress`)
-      if (r.status === 404 || r.status === 422) throw new Error('NO_DATA')
-      if (!r.ok) throw new Error('Failed to load stress data')
-      return r.json()
+      try {
+        return (await api.get<{ scenarios: StressScenario[] }>('/risk/stress')).data
+      } catch (err) {
+        const status = failureStatus(err)
+        if (status === 404 || status === 422) throw new Error('NO_DATA')
+        throw new Error('Failed to load stress data')
+      }
     },
     staleTime: 5 * 60_000,
     retry: false,
@@ -977,9 +1006,11 @@ function StressPanel() {
 
   const refresh = useMutation({
     mutationFn: async () => {
-      const r = await fetch(`${API}/api/risk/stress/refresh`, { method: 'POST' })
-      if (!r.ok) { const e = await r.json(); throw new Error(e.detail || 'Stress refresh failed') }
-      return r.json()
+      try {
+        return (await api.post('/risk/stress/refresh', undefined, { timeout: 60000 })).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Stress refresh failed'))
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolio_stress'] }),
   })
@@ -1077,10 +1108,13 @@ function FactorPanel() {
   const { data, isLoading, error } = useQuery<FactorData>({
     queryKey: ['portfolio_factors'],
     queryFn: async () => {
-      const r = await fetch(`${API}/api/risk/factors`)
-      if (r.status === 404 || r.status === 422) throw new Error('NO_DATA')
-      if (!r.ok) throw new Error('Failed to load factor data')
-      return r.json()
+      try {
+        return (await api.get<FactorData>('/risk/factors')).data
+      } catch (err) {
+        const status = failureStatus(err)
+        if (status === 404 || status === 422) throw new Error('NO_DATA')
+        throw new Error('Failed to load factor data')
+      }
     },
     staleTime: 5 * 60_000,
     retry: false,
@@ -1089,9 +1123,11 @@ function FactorPanel() {
 
   const refresh = useMutation({
     mutationFn: async () => {
-      const r = await fetch(`${API}/api/risk/factors/refresh`, { method: 'POST' })
-      if (!r.ok) { const e = await r.json(); throw new Error(e.detail || 'Factor refresh failed') }
-      return r.json()
+      try {
+        return (await api.post('/risk/factors/refresh', undefined, { timeout: 60000 })).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Factor refresh failed'))
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolio_factors'] }),
   })
@@ -1214,10 +1250,13 @@ function MonteCarloPanel() {
   const { data, isLoading, error } = useQuery<McData>({
     queryKey: ['portfolio_mc'],
     queryFn: async () => {
-      const r = await fetch(`${API}/api/risk/simulate`)
-      if (r.status === 404 || r.status === 422) throw new Error('NO_DATA')
-      if (!r.ok) throw new Error('Failed to load simulation results')
-      return r.json()
+      try {
+        return (await api.get<McData>('/risk/simulate')).data
+      } catch (err) {
+        const status = failureStatus(err)
+        if (status === 404 || status === 422) throw new Error('NO_DATA')
+        throw new Error('Failed to load simulation results')
+      }
     },
     staleTime: 5 * 60_000,
     retry: false,
@@ -1226,9 +1265,11 @@ function MonteCarloPanel() {
 
   const simulate = useMutation({
     mutationFn: async () => {
-      const r = await fetch(`${API}/api/risk/simulate?n_paths=${nPaths}`, { method: 'POST' })
-      if (!r.ok) { const e = await r.json(); throw new Error(e.detail || 'Simulation failed') }
-      return r.json()
+      try {
+        return (await api.post('/risk/simulate', undefined, { params: { n_paths: nPaths }, timeout: 0 })).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Simulation failed'))
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolio_mc'] }),
   })

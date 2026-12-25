@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from './components/ui/AppShell'
+import { AuthGate } from './components/auth/AuthGate'
 import { Dashboard } from './pages/Dashboard'
 import { SectorsPage } from './pages/SectorsPage'
 import { SectorDetailPage } from './pages/SectorDetailPage'
@@ -29,7 +30,11 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 4 * 60 * 1000,   // 4 min
-      retry: 2,
+      retry: (failureCount, error) => {
+        const status = (error as { response?: { status?: number } } | null)?.response?.status
+        if (status === 401 || status === 403) return false
+        return failureCount < 2
+      },
     },
   },
 })
@@ -39,41 +44,50 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
-          {/* Full-page chart — no AppShell nav bar */}
-          <Route path="/fullchart/:symbol" element={<FullChartPage />} />
+          {/* Public login page - no shell, no auth gate */}
+          <Route path="/login" element={<LoginPage />} />
 
-          {/* All other pages — wrapped in AppShell */}
+          {/* Everything else is gated; AuthGate allows through when auth is disabled */}
           <Route path="*" element={
-            <AppShell>
+            <AuthGate>
               <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/sectors" element={<SectorsPage />} />
-                <Route path="/sectors/:sector" element={<SectorDetailPage />} />
-                <Route path="/watchlist" element={<WatchlistPage />} />
-                <Route path="/stocks/:symbol" element={<StocksPage />} />
-                {/* Participant page merged into Dashboard (Phase UI-D) */}
-                <Route path="/participant" element={<Navigate to="/" replace />} />
-                <Route path="/corporate" element={<CorporatePage />} />
-                <Route path="/chat" element={<ChatPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/stocks" element={<StocksPage />} />
-                <Route path="/charts" element={<StocksPage />} />
-                <Route path="/data" element={<DataControlPage />} />
-                <Route path="/portfolio" element={<PortfolioPage />} />
-                <Route path="/backtest" element={<BacktestPage />} />
-                <Route path="/broker" element={<BrokerPage />} />
-                <Route path="/research" element={<ResearchPage />} />
-                <Route path="/rsi-cross" element={<RsiCrossDashboardPage />} />
-                <Route path="/rsi-cross/screener" element={<RsiCrossScreenerPage />} />
-                <Route path="/rsi-cross/symbol/:slug" element={<RsiCrossSymbolPage />} />
-                <Route path="/execution" element={<ExecutionPage />} />
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/admin" element={<AdminPage />} />
-                <Route path="/themes" element={<ThemesPage />} />
-                <Route path="/report/:symbol" element={<ReportPage />} />
-                <Route path="/report" element={<ReportPage />} />
+                {/* Full-page chart - no AppShell nav bar */}
+                <Route path="/fullchart/:symbol" element={<FullChartPage />} />
+
+                {/* All other pages - wrapped in AppShell */}
+                <Route path="*" element={
+                  <AppShell>
+                    <Routes>
+                      <Route path="/" element={<Dashboard />} />
+                      <Route path="/sectors" element={<SectorsPage />} />
+                      <Route path="/sectors/:sector" element={<SectorDetailPage />} />
+                      <Route path="/watchlist" element={<WatchlistPage />} />
+                      <Route path="/stocks/:symbol" element={<StocksPage />} />
+                      {/* Participant page merged into Dashboard (Phase UI-D) */}
+                      <Route path="/participant" element={<Navigate to="/" replace />} />
+                      <Route path="/corporate" element={<CorporatePage />} />
+                      <Route path="/chat" element={<ChatPage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/stocks" element={<StocksPage />} />
+                      <Route path="/charts" element={<StocksPage />} />
+                      <Route path="/data" element={<DataControlPage />} />
+                      <Route path="/portfolio" element={<PortfolioPage />} />
+                      <Route path="/backtest" element={<BacktestPage />} />
+                      <Route path="/broker" element={<BrokerPage />} />
+                      <Route path="/research" element={<ResearchPage />} />
+                      <Route path="/rsi-cross" element={<RsiCrossDashboardPage />} />
+                      <Route path="/rsi-cross/screener" element={<RsiCrossScreenerPage />} />
+                      <Route path="/rsi-cross/symbol/:slug" element={<RsiCrossSymbolPage />} />
+                      <Route path="/execution" element={<ExecutionPage />} />
+                      <Route path="/admin" element={<AdminPage />} />
+                      <Route path="/themes" element={<ThemesPage />} />
+                      <Route path="/report/:symbol" element={<ReportPage />} />
+                      <Route path="/report" element={<ReportPage />} />
+                    </Routes>
+                  </AppShell>
+                } />
               </Routes>
-            </AppShell>
+            </AuthGate>
           } />
         </Routes>
       </BrowserRouter>

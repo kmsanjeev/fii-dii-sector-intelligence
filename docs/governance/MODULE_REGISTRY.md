@@ -1824,18 +1824,19 @@ Platform - Research
 
 ## Status
 
-PHASE 2 + CA DATA-QUALITY REFRESH/BACKFILL COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
+PHASE 2 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
 
 ---
 
 ## Completion
 
-88% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
+92% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
 + native React workspace + shared lightweight-charts chart with RSI pane +
 saved screens + CA acquisition/parser refresh + legacy pre-2016 split/combo
-backfill rebuilding all platform price history + 51 RSI backend / 66 CA
-regression / 36 frontend tests; Phase 3 platform revamps/auth hardening +
-broker MCP spike pending)
+backfill rebuilding all platform price history + axios-only auth hardening
+(AuthGate/401/logout/SSE) + 51 RSI backend / 66 CA regression / 12
+auth-governance / 47 frontend tests; Phase 3 DataControl/Settings/Portfolio
+functional revamp + broker MCP spike pending)
 
 ---
 
@@ -1908,8 +1909,8 @@ archived until parity; no old data is imported.
   36 Vitest tests pass; Playwright E2E dashboard/screener/symbol/shared-chart
   regression with zero horizontal overflow at 1514x723 and 1366x768.
 - Remaining: 12 suspect-drop symbols (demergers/schemes or no CA row; flagged);
-  Phase 3 DataControl/Settings/Portfolio revamp + auth hardening; broker
-  MCP/REST spike.
+  Phase 3 DataControl/Settings/Portfolio functional revamp; broker MCP/REST
+  spike.
 
 ---
 
@@ -1957,14 +1958,51 @@ archived until parity; no old data is imported.
 
 ---
 
+## Auth Hardening (Platform-wide, 2026-12-25)
+
+- Converted all **67** raw `fetch()` calls (12 page/store files) to the shared
+  axios `api` client and removed the obsolete global `window.fetch` wrapper in
+  `main.tsx`; `chatApi` shares the same auth interceptor.
+- Added AuthGate (`frontend/src/components/auth/AuthGate.tsx`): bootstraps via
+  `GET /api/auth/me`, allows through when auth is disabled, redirects
+  unauthenticated users to `/login` preserving `from`, fails closed with Retry
+  on verification errors. `/login` is public/outside AppShell; logged-in and
+  auth-disabled visits redirect appropriately.
+- 401 interceptor clears `cfip_token`/`cfip_user`, emits `cfip:auth-expired`
+  for non-auth endpoints, and drives AuthGate redirect; React Query skips retry
+  on 401/403. Logout now sends the Bearer token via axios (backend revokes the
+  session) and clears local state.
+- Backend `_PUBLIC` adds `/api/auth/me` and `/api/auth/logout`; `/api/auth/me`
+  returns `{enabled:true,user:null}` with auth enabled + no token (HTTP 200)
+  and `{enabled:false,user:null}` when auth is off. Added `/api/health` alias
+  for the Vite-proxied Settings health card.
+- Auth-enabled-safe downloads/streams: Portfolio CSV template via axios blob;
+  DataControl backfill/backup SSE via authenticated axios `streamSse` instead
+  of EventSource (cannot send Authorization headers).
+- Verified: backend `tests/test_auth_governance.py` **12 passed**; frontend
+  tsc clean + **10 files / 47 tests passed** (new AuthHardening tests cover
+  AuthGate allow/redirect/session, 401 clear+redirect, failed-login isolation,
+  logout Bearer header, SSE parsing, login flow/error detail); raw `fetch(` 0
+  and EventSource 0 in production src; live browser check auth-disabled across
+  13 routes with no auth/session errors or failed `/api` calls; `/login`
+  redirects to `/`. Auth-enabled mode covered by backend TestClient tests and
+  frontend axios-adapter tests; live production auth smoke remains before
+  enabling auth.
+- Docs: `docs/modules/AUTH_HARDENING.md`. Local `data/auth/auth_config.json`
+  remains `enabled:false` and `data/auth/users.db` was not modified.
+
+---
+
 ## Planned Phases
 
 Phase 1: DONE (see above).
 
 Phase 2: DONE (see above).
 
-Phase 3: DataControl / Settings / Portfolio revamp, raw-fetch -> axios
-hardening (401 handling, AuthGate), then enable auth in production.
+Auth hardening: DONE (see above; `docs/modules/AUTH_HARDENING.md`).
+
+Phase 3: DataControl / Settings / Portfolio functional revamp, then live
+auth-enabled smoke test before enabling auth in production.
 
 Parallel spike: evaluate broker MCP/REST candidates (Dhan, HDFC Sky, Zerodha,
 others) for intraday candles + read-only portfolio sync before selection.

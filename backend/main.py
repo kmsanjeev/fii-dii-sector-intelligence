@@ -159,6 +159,12 @@ def health():
     }
 
 
+@app.get("/api/health")
+def api_health():
+    """Health endpoint under the Vite-proxied /api prefix used by the UI."""
+    return health()
+
+
 @app.get("/")
 def root():
     return {"name": "Capital Flow Intelligence Platform", "version": "1.0.0"}

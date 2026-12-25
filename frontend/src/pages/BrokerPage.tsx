@@ -1,8 +1,7 @@
 import { useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-
-const API = ''
+import { api, getApiErrorDetail } from '../api/client'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -42,31 +41,37 @@ type HoldingsResponse = {
 
 // ── API ───────────────────────────────────────────────────────────────────────
 
-const fetchStatus   = (): Promise<BrokerStatus>     => fetch(`${API}/api/broker/status`).then(r => r.json())
-const fetchHoldings = (): Promise<HoldingsResponse> => fetch(`${API}/api/broker/holdings`).then(r => r.json())
+const fetchStatus   = (): Promise<BrokerStatus>     => api.get<BrokerStatus>('/broker/status').then(r => r.data)
+const fetchHoldings = (): Promise<HoldingsResponse> => api.get<HoldingsResponse>('/broker/holdings').then(r => r.data)
 
 async function triggerSync() {
-  const r = await fetch(`${API}/api/broker/sync`, { method: 'POST' })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Sync failed')
-  return r.json()
+  try {
+    return (await api.post('/broker/sync', undefined, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Sync failed'))
+  }
 }
 
 async function triggerSyncTrades(from_date: string, to_date: string) {
-  const r = await fetch(`${API}/api/broker/sync-trades`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from_date: from_date || null, to_date: to_date || null }),
-  })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Trade sync failed')
-  return r.json()
+  try {
+    const r = await api.post('/broker/sync-trades', {
+      from_date: from_date || null, to_date: to_date || null,
+    }, { timeout: 0 })
+    return r.data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Trade sync failed'))
+  }
 }
 
 async function importCsv(holdingsFile?: File, tradesFile?: File) {
   const form = new FormData()
   if (holdingsFile) form.append('holdings_file', holdingsFile)
   if (tradesFile)   form.append('trades_file',   tradesFile)
-  const r = await fetch(`${API}/api/broker/import-csv`, { method: 'POST', body: form })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Import failed')
-  return r.json()
+  try {
+    return (await api.post('/broker/import-csv', form, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Import failed'))
+  }
 }
 
 // ── Style constants ───────────────────────────────────────────────────────────

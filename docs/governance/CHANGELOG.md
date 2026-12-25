@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## 2026-12-25 - AUTH-HARDENING-FRONTEND-AXIOS
+
+- Converted all 67 raw `fetch()` calls across 12 frontend page/store files to
+  the shared axios `api` client (`frontend/src/api/client.ts`), preserving
+  detail errors via `getApiErrorDetail`, adding longer/no timeouts for slow
+  operations (backtests, broker sync, risk refresh/simulate, TCA, research
+  refresh, CSV imports, SSE), and removing the global `window.fetch` wrapper
+  from `main.tsx`. `chatApi` now shares the auth/401 interceptor.
+- Added auth session helpers (`storeAuthSession`, `clearAuthSession`,
+  `fetchAuthMe`, `loginRequest`, `logoutRequest`, `getApiErrorDetail`), a 401
+  response interceptor (clears token/user + emits `cfip:auth-expired`, skipping
+  `/auth/login|setup|me`), and React Query no-retry on 401/403.
+- Added `AuthGate` (`frontend/src/components/auth/AuthGate.tsx`): bootstraps
+  via `/api/auth/me`, passes through when auth disabled, redirects to public
+  `/login` with `from` state when enabled/unauthenticated, and fails closed
+  with Retry on network/5xx errors. `/login` moved outside AppShell and redirects
+  when auth is disabled or already signed in. AppShell listens for auth events;
+  logout now sends Bearer token via axios so backend revokes the session.
+- Backend auth middleware `_PUBLIC` adds `/api/auth/me` and `/api/auth/logout`
+  (bootstrap returns 200 `{enabled:true,user:null}` without token when auth is
+  enabled; logout revokes supplied Bearer token). Added `/api/health` alias in
+  `backend/main.py` for the Vite-proxied Settings health card.
+- Auth-enabled-safe downloads/streams: Portfolio CSV template downloads via
+  axios blob instead of anchor href; DataControl backfill/backup SSE streams
+  use authenticated axios `streamSse` instead of EventSource (which cannot send
+  Authorization headers).
+- Tests/verification: `tests/test_auth_governance.py` 12 passed (public
+  `/api/auth/me` + logout revocation + disabled-mode checks); frontend tsc clean,
+  10 files / 47 tests passed (new AuthHardening tests: AuthGate, 401 clear +
+  redirect, failed-login isolation, logout Bearer header, SSE parser, login
+  flow/error); 0 raw `fetch(` and 0 `EventSource` in production src; live browser
+  check (auth disabled) across 13 routes with no auth/session errors or failed
+  `/api` calls; `/login` redirects to `/`. Local auth config remains disabled.
+- Docs: added `docs/modules/AUTH_HARDENING.md`; Module 20 registry and RSI Cross
+  Phase 3 checklist updated (auth hardening done; DataControl/Settings/Portfolio
+  functional revamp + broker spike remain).
+
 ## 2026-12-25 - LEGACY-CORPORATE-ACTIONS-PARSER-BACKFILL
 
 - Expanded `parse_adjustment_factor` in

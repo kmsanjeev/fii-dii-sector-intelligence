@@ -1,4 +1,20 @@
-import axios, { AxiosHeaders } from 'axios'
+import axios, { AxiosHeaders, type AxiosInstance } from 'axios'
+
+export const AUTH_CHANGED_EVENT = 'cfip:auth-changed'
+export const AUTH_EXPIRED_EVENT = 'cfip:auth-expired'
+
+export type AuthUser = {
+  id: string
+  email: string
+  role: string
+  active: boolean
+  created_at?: string
+}
+
+export type AuthMeResponse = {
+  enabled: boolean
+  user: AuthUser | null
+}
 
 export const api = axios.create({
   baseURL: '/api',
@@ -6,13 +22,54 @@ export const api = axios.create({
 })
 
 const VEDA_CLIENT_ID_KEY = 'cfip-veda-client-id'
+const TOKEN_KEY = 'cfip_token'
+const USER_KEY = 'cfip_user'
 
-function loadToken(): string | null {
+export function getStoredToken(): string | null {
   try {
-    return localStorage.getItem('cfip_token')
+    return localStorage.getItem(TOKEN_KEY)
   } catch {
     return null
   }
+}
+
+export function getStoredAuthUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY)
+    return raw ? (JSON.parse(raw) as AuthUser) : null
+  } catch {
+    return null
+  }
+}
+
+function dispatchAuthEvent(name: string): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(name))
+  }
+}
+
+export function storeAuthSession(token: string, user: AuthUser): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, token)
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+  } catch { /* storage unavailable */ }
+  dispatchAuthEvent(AUTH_CHANGED_EVENT)
+}
+
+export function syncStoredAuthUser(user: AuthUser | null): void {
+  try {
+    if (user) localStorage.setItem(USER_KEY, JSON.stringify(user))
+    else localStorage.removeItem(USER_KEY)
+  } catch { /* storage unavailable */ }
+}
+
+export function clearAuthSession(reason: 'logout' | 'expired' | 'silent' = 'logout'): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(USER_KEY)
+  } catch { /* storage unavailable */ }
+  if (reason === 'logout') dispatchAuthEvent(AUTH_CHANGED_EVENT)
+  else if (reason === 'expired') dispatchAuthEvent(AUTH_EXPIRED_EVENT)
 }
 
 function createClientId(): string {
@@ -36,7 +93,7 @@ function loadOrCreateVedaClientId(): string {
 
 function attachAuthHeaders(headers?: AxiosHeaders | Record<string, string>): AxiosHeaders {
   const next = AxiosHeaders.from(headers)
-  const token = loadToken()
+  const token = getStoredToken()
   if (token) {
     next.set('Authorization', `Bearer ${token}`)
   }
@@ -44,10 +101,128 @@ function attachAuthHeaders(headers?: AxiosHeaders | Record<string, string>): Axi
   return next
 }
 
-api.interceptors.request.use(config => {
-  config.headers = attachAuthHeaders(config.headers as AxiosHeaders | Record<string, string> | undefined)
-  return config
-})
+function isAuthAttemptUrl(url?: string): boolean {
+  return /\/auth\/(?:login|setup|me)(?:\?|$)/.test(String(url ?? ''))
+}
+
+function installAuthInterceptors(instance: AxiosInstance): void {
+  instance.interceptors.request.use(config => {
+    config.headers = attachAuthHeaders(config.headers as AxiosHeaders | Record<string, string> | undefined)
+    return config
+  })
+  instance.interceptors.response.use(
+    response => response,
+    error => {
+      const status = (error as { response?: { status?: number } } | null)?.response?.status
+      const url = (error as { config?: { url?: string } } | null)?.config?.url
+      // A failed login/setup/me check is handled by the caller; every other
+      // 401 means the stored session is no longer valid.
+      if (status === 401 && !isAuthAttemptUrl(url)) {
+        clearAuthSession('expired')
+      }
+      return Promise.reject(error)
+    },
+  )
+}
+
+function extractDetail(data: unknown): string | null {
+  if (!data) return null
+  if (typeof data === 'string') return data
+  if (typeof data !== 'object') return null
+  const obj = data as { detail?: unknown; message?: unknown; error?: unknown }
+  if (typeof obj.detail === 'string') return obj.detail
+  if (Array.isArray(obj.detail) && obj.detail.length > 0) {
+    const first = obj.detail[0] as { msg?: unknown }
+    if (typeof first?.msg === 'string') return first.msg
+  }
+  if (typeof obj.message === 'string') return obj.message
+  if (typeof obj.error === 'string') return obj.error
+  return null
+}
+
+export function getApiErrorDetail(err: unknown, fallback = 'Request failed'): string {
+  const e = err as { response?: { data?: unknown; status?: number }; code?: string; message?: string } | null
+  const detail = extractDetail(e?.response?.data)
+  if (detail) return detail
+  if (axios.isAxiosError(err)) {
+    if (!err.response) return err.code === 'ECONNABORTED' ? 'Request timed out' : 'Cannot reach server'
+    return err.message || fallback
+  }
+  if (err && typeof err === 'object' && 'response' in err) {
+    if (!e?.response) return 'Cannot reach server'
+    return e.message || fallback
+  }
+  return err instanceof Error ? err.message : fallback
+}
+
+installAuthInterceptors(api)
+
+export const fetchAuthMe = () =>
+  api.get<AuthMeResponse>('/auth/me').then(r => r.data)
+
+export const loginRequest = (email: string, password: string) =>
+  api.post<{ token: string; user: AuthUser }>('/auth/login', { email, password }).then(r => r.data)
+
+export const logoutRequest = () =>
+  api.post<{ message?: string }>('/auth/logout').then(r => r.data)
+
+export type SseMessage = Record<string, unknown>
+
+/**
+ * Consume a Server-Sent Events stream through the authenticated axios client.
+ * Native EventSource cannot send Authorization headers, so long-running logs
+ * use axios' progressive text response instead.
+ */
+export async function streamSse(
+  url: string,
+  onMessage: (message: SseMessage) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  let processed = 0
+  let pending = ''
+
+  const handleBlock = (block: string) => {
+    const payload = block
+      .split('\n')
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart())
+      .join('\n')
+      .trim()
+    if (!payload) return
+    try {
+      onMessage(JSON.parse(payload) as SseMessage)
+    } catch { /* ignore malformed SSE frames */ }
+  }
+
+  const consume = (text: string) => {
+    pending += text
+    let sep = pending.indexOf('\n\n')
+    while (sep !== -1) {
+      handleBlock(pending.slice(0, sep))
+      pending = pending.slice(sep + 2)
+      sep = pending.indexOf('\n\n')
+    }
+  }
+
+  const response = await api.get<string>(url, {
+    responseType: 'text',
+    timeout: 0,
+    signal,
+    transformResponse: [(data: unknown) => data],
+    onDownloadProgress: event => {
+      const target = (event.event as { target?: { responseText?: string } } | undefined)?.target
+      const text = target?.responseText ?? ''
+      if (text.length > processed) {
+        consume(text.slice(processed))
+        processed = text.length
+      }
+    },
+  })
+
+  const finalText = typeof response.data === 'string' ? response.data : ''
+  if (finalText.length > processed) consume(finalText.slice(processed))
+  if (pending.trim()) handleBlock(pending)
+}
 
 export type MarketRegime = {
   regime: string
@@ -412,10 +587,7 @@ export const fetchNews = () => api.get<NewsResponse>('/news').then(r => r.data)
 
 // Phase 14 — AI Chat (separate instance with longer timeout for multi-round Groq tool calls)
 const chatApi = axios.create({ baseURL: '/api', timeout: 60000 })
-chatApi.interceptors.request.use(config => {
-  config.headers = attachAuthHeaders(config.headers as AxiosHeaders | Record<string, string> | undefined)
-  return config
-})
+installAuthInterceptors(chatApi)
 export type ChatAttachmentStub = {
   name: string
   mime_type: string

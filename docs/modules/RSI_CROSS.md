@@ -19,7 +19,7 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-PHASES 0-2 + CA DATA-QUALITY REFRESH/BACKFILL COMPLETE - 2026-12-25
+PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
 
 | Phase | Scope | Status |
 |-------|-------|--------|
@@ -27,8 +27,9 @@ PHASES 0-2 + CA DATA-QUALITY REFRESH/BACKFILL COMPLETE - 2026-12-25
 | Phase 1 | `engines/rsi_cross/`: futures builder, cash loader, indicators, DuckDB store, NSE MCP provider, FastAPI router, refresh stage, tests | DONE (2026-12-25) |
 | Phase 2 | Dark React workspace `/rsi-cross`, shared chart + RSI pane, saved screens, CSV export UI, suspect-drop banner | DONE (2026-12-25) |
 | Data-quality | CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 CA refresh, legacy pre-2016 split/combo parser backfill, full rebuilds | DONE (2026-12-25) |
+| Auth hardening | Axios-only API access (67 raw fetch removed), AuthGate, 401 interceptor, logout revocation, authenticated SSE, public auth bootstrap | DONE (2026-12-25) |
 | Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PLANNED |
-| Phase 3 | DataControl / Settings / Portfolio revamp + auth hardening (raw fetch -> axios, 401, AuthGate) | NEXT |
+| Phase 3 | DataControl / Settings / Portfolio revamp (auth hardening completed separately) | NEXT |
 
 ---
 
@@ -376,13 +377,15 @@ tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions 
 - [x] Phase 2: React workspace (Dashboard/Screener/Symbol), shared chart + RSI pane, saved screens, CSV UI, suspect warning banner; 51 backend + 36 frontend tests
 - [x] Data-quality refresh: CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 refresh, full rebuilds; suspects 14 -> 12
 - [x] Legacy pre-2016 CA parser backfill: 243 splits + 18 bonus+split + 4 hidden dividend+split rows corrected; adjustable 1,161 -> 1,408; full rebuilds done
-- [ ] Phase 3: DataControl/Settings/Portfolio revamp + auth hardening
+- [x] Auth hardening: axios-only API client (67 raw fetch removed), AuthGate, 401 interceptor, logout token revocation, authenticated SSE; public `/api/auth/me` + `/api/auth/logout`; 12 auth backend + 47 frontend tests
+- [ ] Phase 3: DataControl/Settings/Portfolio functional revamp (auth hardening done)
 
 ---
 
 # References
 
 - `docs/decisions/ADR-025-RSI-Cross-Native-Integration.md`
+- `docs/modules/AUTH_HARDENING.md`
 - `docs/governance/MODULE_REGISTRY.md` (Module 20)
 - `docs/governance/CHANGELOG.md`
 

@@ -5,6 +5,9 @@ import App from '../App'
 vi.mock('../components/ui/AppShell', () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <div data-testid="app-shell">{children}</div>,
 }))
+vi.mock('../components/auth/AuthGate', () => ({
+  AuthGate: ({ children }: { children: React.ReactNode }) => <div data-testid="auth-gate">{children}</div>,
+}))
 
 vi.mock('../pages/Dashboard', () => ({ Dashboard: () => <div>Dashboard Page</div> }))
 vi.mock('../pages/SectorsPage', () => ({ SectorsPage: () => <div>Sectors Page</div> }))
@@ -65,6 +68,14 @@ describe('App router baseline', () => {
 
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(screen.getByText('Full Chart Page')).toBeInTheDocument()
+  })
+
+  it('routes /login outside the auth gate and shell', () => {
+    renderRoute('/login')
+
+    expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('auth-gate')).not.toBeInTheDocument()
+    expect(screen.getByText('Login Page')).toBeInTheDocument()
   })
 
   it('keeps /participant redirected to the dashboard', () => {

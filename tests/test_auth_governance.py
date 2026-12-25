@@ -205,3 +205,47 @@ def test_user_admin_routes_validate_roles(monkeypatch, isolated_auth_store):
         json={"role": "analyst"},
     )
     assert updated.status_code == 400
+
+
+def test_auth_me_is_public_for_login_bootstrap(monkeypatch, isolated_auth_store):
+    store = isolated_auth_store
+    store.init_db()
+    monkeypatch.setenv("VEDA_RUNTIME_ENV", "local")
+    monkeypatch.setenv("VEDA_AUTH_ENABLED", "true")
+    admin = store.create_user("admin@example.com", "StrongAdmin123", role="admin")
+    token = store.create_session(admin.id)
+    client = _make_auth_client()
+
+    # Protected routes still require a token when auth is enabled.
+    assert client.get("/private").status_code == 401
+
+    # /api/auth/me must be reachable without a token so the frontend can
+    # distinguish "auth enabled, please log in" from an outage/401 loop.
+    anon = client.get("/api/auth/me")
+    assert anon.status_code == 200
+    assert anon.json() == {"enabled": True, "user": None}
+
+    authenticated = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert authenticated.status_code == 200
+    body = authenticated.json()
+    assert body["enabled"] is True
+    assert body["user"]["email"] == "admin@example.com"
+    assert body["user"]["role"] == "admin"
+
+    # Logout is public and revokes a valid token when supplied.
+    logged_out = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert logged_out.status_code == 200
+    assert client.get("/private", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert client.post("/api/auth/logout").status_code == 200
+
+
+def test_auth_me_reports_disabled_when_auth_is_off(monkeypatch, isolated_auth_store):
+    store = isolated_auth_store
+    store.init_db()
+    monkeypatch.setenv("VEDA_RUNTIME_ENV", "local")
+    monkeypatch.delenv("VEDA_AUTH_ENABLED", raising=False)
+    client = _make_auth_client()
+
+    response = client.get("/api/auth/me")
+    assert response.status_code == 200
+    assert response.json() == {"enabled": False, "user": None}

@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { fetchRegime, type MarketRegime } from '../../api/client'
+import {
+  AUTH_CHANGED_EVENT,
+  AUTH_EXPIRED_EVENT,
+  clearAuthSession,
+  fetchRegime,
+  getStoredAuthUser,
+  logoutRequest,
+  type AuthUser,
+  type MarketRegime,
+} from '../../api/client'
 import { RegimeBanner } from '../platform/RegimeBanner'
 import { IndicesTicker } from '../platform/IndicesTicker'
 import { usePlatformStore } from '../../store/platformStore'
@@ -25,17 +34,20 @@ const NAV = [
 ]
 
 function useAuthUser() {
-  const [user, setUser] = useState<{ email: string; role: string } | null>(() => {
-    try { return JSON.parse(localStorage.getItem('cfip_user') || 'null') }
-    catch { return null }
-  })
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredAuthUser())
   useEffect(() => {
-    const sync = () => {
-      try { setUser(JSON.parse(localStorage.getItem('cfip_user') || 'null')) }
-      catch { setUser(null) }
+    const sync = () => setUser(getStoredAuthUser())
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'cfip_token' || event.key === 'cfip_user') sync()
     }
-    window.addEventListener('storage', sync)
-    return () => window.removeEventListener('storage', sync)
+    window.addEventListener('storage', onStorage)
+    window.addEventListener(AUTH_CHANGED_EVENT, sync)
+    window.addEventListener(AUTH_EXPIRED_EVENT, sync)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(AUTH_CHANGED_EVENT, sync)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, sync)
+    }
   }, [])
   return user
 }
@@ -72,10 +84,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMenuOpen(false), [location.pathname])
 
   const logout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' })
-    localStorage.removeItem('cfip_token')
-    localStorage.removeItem('cfip_user')
-    navigate('/login')
+    try {
+      await logoutRequest()
+    } catch { /* session may already be expired */ }
+    clearAuthSession('logout')
+    navigate('/login', { replace: true })
   }
 
   const roleBg: Record<string, string> = {

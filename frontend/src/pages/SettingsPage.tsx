@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchHealth } from '../api/client'
-
-const API = ''
+import { api, fetchHealth, getApiErrorDetail } from '../api/client'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -27,23 +25,20 @@ type ProviderManifest = {
 // ── API ───────────────────────────────────────────────────────────────────────
 
 const fetchBrokerStatus = (): Promise<BrokerStatus> =>
-  fetch(`${API}/api/broker/status`).then(r => r.json())
+  api.get<BrokerStatus>('/broker/status').then(r => r.data)
 const fetchProviderManifests = (): Promise<{ providers: ProviderManifest[] }> =>
-  fetch(`${API}/api/broker/providers`).then(r => r.json())
+  api.get<{ providers: ProviderManifest[] }>('/broker/providers').then(r => r.data)
 
 async function saveAuth(broker: string, client_id: string, access_token: string) {
-  const r = await fetch(`${API}/api/broker/auth`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ broker, client_id, access_token }),
-  })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Auth save failed')
-  return r.json()
+  try {
+    return (await api.post('/broker/auth', { broker, client_id, access_token })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Auth save failed'))
+  }
 }
 
 async function clearAuth() {
-  const r = await fetch(`${API}/api/broker/auth`, { method: 'DELETE' })
-  return r.json()
+  return (await api.delete('/broker/auth')).data
 }
 
 // ── Shared style constants ────────────────────────────────────────────────────

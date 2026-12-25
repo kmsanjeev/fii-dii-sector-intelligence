@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCapabilities } from '../api/client'
 
 const apiMock = vi.hoisted(() => ({
+  api: { post: vi.fn() },
   deleteAllChatSavedSessions: vi.fn(),
   deleteChatSavedSession: vi.fn(),
   sendChat: vi.fn(),
@@ -14,6 +15,7 @@ const apiMock = vi.hoisted(() => ({
 }))
 
 vi.mock('../api/client', () => ({
+  api: apiMock.api,
   deleteAllChatSavedSessions: apiMock.deleteAllChatSavedSessions,
   deleteChatSavedSession: apiMock.deleteChatSavedSession,
   sendChat: apiMock.sendChat,
@@ -23,6 +25,12 @@ vi.mock('../api/client', () => ({
   upsertChatSavedSession: apiMock.upsertChatSavedSession,
   uploadChatAttachment: apiMock.uploadChatAttachment,
 }))
+
+beforeEach(() => {
+  // TTS prefetch fires on import; default to failure unless a test overrides it.
+  apiMock.api.post.mockReset()
+  apiMock.api.post.mockRejectedValue(new Error('tts unavailable'))
+})
 
 const BASE_CAPABILITIES: ChatCapabilities = {
   research_enabled: true,
@@ -125,8 +133,8 @@ describe("browserTtsFallback — bug condition (Property 1)", () => {
 
     vi.mocked(window.speechSynthesis.getVoices).mockReturnValueOnce([hiINFemaleVoice])
 
-    // Trigger browserTtsFallback via a failed fetch
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    // Trigger browserTtsFallback via a failed TTS request
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -147,7 +155,7 @@ describe("browserTtsFallback — bug condition (Property 1)", () => {
 
     vi.mocked(window.speechSynthesis.getVoices).mockReturnValueOnce([hiINVoice])
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -180,7 +188,7 @@ describe("browserTtsFallback — preservation (Property 2)", () => {
     // **Validates: Requirements 3.3, 3.7**
     // getVoices default mock already returns [] from setup.ts
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -197,29 +205,26 @@ describe("browserTtsFallback — preservation (Property 2)", () => {
       throw new Error('not supported')
     })
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
 
     await useVedaStore.getState().speak('test')
 
-    // Must not crash — speak must still be called
+    // Must not crash - speak must still be called
     expect(window.speechSynthesis.speak).toHaveBeenCalled()
   })
 
   it("2.3 does not invoke browser TTS when primary path succeeds", async () => {
     // **Validates: Requirements 3.1**
     // vedaStore fires 2 prefetch calls (greeting + filler) on import.
-    // We let those fail (ok: false) and give the actual TTS call a blob response.
+    // We let those fail and give the actual TTS call a blob response.
     const blob = new Blob(['audio'], { type: 'audio/mpeg' })
-    const failResponse = { ok: false, status: 500 } as Response
-    const blobResponse = { ok: true, blob: async () => blob } as unknown as Response
-
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(failResponse)  // greeting prefetch
-      .mockResolvedValueOnce(failResponse)  // filler prefetch
-      .mockResolvedValueOnce(blobResponse)  // actual TTS call for speak('test')
+    apiMock.api.post
+      .mockRejectedValueOnce(new Error('prefetch greeting failed'))
+      .mockRejectedValueOnce(new Error('prefetch filler failed'))
+      .mockResolvedValueOnce({ data: blob })  // actual TTS call for speak('test')
 
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake-url')
 

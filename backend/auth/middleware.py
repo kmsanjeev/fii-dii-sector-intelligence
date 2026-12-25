@@ -31,7 +31,7 @@ from backend.auth.store import (
 # Paths that bypass auth even when auth is enabled
 _PUBLIC = {
     "/", "/health", "/docs", "/openapi.json", "/redoc",
-    "/api/auth/login",
+    "/api/auth/login", "/api/auth/me", "/api/auth/logout",
 }
 
 

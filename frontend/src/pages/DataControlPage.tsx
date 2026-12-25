@@ -1,12 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchDataStatus } from '../api/client'
-
-const BASE     = ''
-const API_BASE = ''
+import { api, fetchDataStatus, getApiErrorDetail, streamSse } from '../api/client'
 
 async function killBackend(): Promise<void> {
-  try { await fetch(`${BASE}/api/data/kill`, { method: 'POST' }) } catch {}
+  try { await api.post('/data/kill') } catch {}
 }
 
 type ModuleInfo = {
@@ -243,15 +240,17 @@ function DailyPipelinePanel({
 
   const fetchStatus = useCallback(async () => {
     try {
-      const r = await fetch(`${API_BASE}/api/pipeline/status`, { cache: 'no-store' })
-      if (r.ok) setPs(await r.json())
+      const r = await api.get('/pipeline/status', {
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      })
+      setPs(r.data)
     } catch {}
   }, [])
 
   const fetchLog = useCallback(async () => {
     try {
-      const r = await fetch(`${API_BASE}/api/pipeline/log?n=60`)
-      if (r.ok) setLog(await r.json())
+      const r = await api.get('/pipeline/log', { params: { n: 60 } })
+      setLog(r.data)
     } catch {}
   }, [])
 
@@ -277,25 +276,22 @@ function DailyPipelinePanel({
   async function runNow() {
     setActionMsg('')
     try {
-      const r    = await fetch(`${API_BASE}/api/pipeline/run`, { method: 'POST' })
-      const body = await r.json()
-      if (r.ok) {
-        requestedBaselineRef.current = ps?.run_id ?? null
-        setRunRequested(true)
-        setActionMsg('Pipeline started.')
-      } else {
-        setActionMsg(body.detail ?? 'Already running.')
-      }
+      await api.post('/pipeline/run')
+      requestedBaselineRef.current = ps?.run_id ?? null
+      setRunRequested(true)
+      setActionMsg('Pipeline started.')
       fetchStatus()
-    } catch { setActionMsg('Could not reach backend.') }
+    } catch (err) {
+      const status = (err as { response?: { status?: number } } | null)?.response?.status
+      setActionMsg(status ? getApiErrorDetail(err, 'Already running.') : 'Could not reach backend.')
+    }
   }
 
   async function killPipeline() {
     setActionMsg('')
     try {
-      const r    = await fetch(`${API_BASE}/api/pipeline/stop`, { method: 'POST' })
-      const body = await r.json()
-      setActionMsg(body.message ?? 'Stop signal sent.')
+      const r = await api.post('/pipeline/stop')
+      setActionMsg(r.data?.message ?? 'Stop signal sent.')
       fetchStatus()
     } catch { setActionMsg('Could not reach backend.') }
   }
@@ -543,21 +539,26 @@ function BackfillPanel({
   const [logs, setLogs]         = useState<Record<string, string[]>>({})
   const [openLog, setOpenLog]   = useState<string | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
-  const activeEs = useRef<EventSource | null>(null)
+  const activeAbort = useRef<AbortController | null>(null)
+  const streamSeq = useRef(0)
 
   function streamEngine(key: string, onLine: (l: string) => void, onDone: () => void) {
-    activeEs.current?.close()
-    const es = new EventSource(`${BASE}/api/data/run/${key}`)
-    activeEs.current = es
-    es.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        if (data.ping) return
-        if (data.line !== undefined) onLine(data.line as string)
-        if (data.all_done) { es.close(); activeEs.current = null; onDone() }
-      } catch {}
+    activeAbort.current?.abort()
+    const seq = ++streamSeq.current
+    const controller = new AbortController()
+    activeAbort.current = controller
+    let finished = false
+    const finish = () => {
+      if (finished || seq !== streamSeq.current) return
+      finished = true
+      if (activeAbort.current === controller) activeAbort.current = null
+      onDone()
     }
-    es.onerror = () => { es.close(); activeEs.current = null; onDone() }
+    streamSse(`/data/run/${key}`, (data) => {
+      if (data.ping) return
+      if (data.line !== undefined) onLine(String(data.line))
+      if (data.all_done) finish()
+    }, controller.signal).then(finish).catch(finish)
   }
 
   function runEngine(key: string) {
@@ -575,8 +576,9 @@ function BackfillPanel({
   }
 
   function stopAll() {
-    activeEs.current?.close()
-    activeEs.current = null
+    streamSeq.current++
+    activeAbort.current?.abort()
+    activeAbort.current = null
     killBackend()
     setRunning(null)
   }
@@ -732,50 +734,57 @@ function BackupPanel() {
   const [log,       setLog]       = useState<string[]>([])
   const [showLog,   setShowLog]   = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
-  const esRef  = useRef<EventSource | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const streamSeq = useRef(0)
 
   const loadStatus = async () => {
     try {
-      const r = await fetch(`${BASE}/api/data/backup/status`)
-      if (r.ok) { setStatus(await r.json()); setStatusErr(''); return }
+      const r = await api.get('/data/backup/status')
+      setStatus(r.data); setStatusErr('')
+    } catch (err) {
+      const status = (err as { response?: { status?: number } } | null)?.response?.status
       // 404 = backend running an older build without this endpoint
-      setStatusErr(r.status === 404
-        ? 'Backup status endpoint not found — restart the backend (stop.ps1 / start.ps1) to load it'
-        : `Status request failed (HTTP ${r.status})`)
-    } catch {
-      setStatusErr('Backend unreachable')
+      if (status) {
+        setStatusErr(status === 404
+          ? 'Backup status endpoint not found - restart the backend (stop.ps1 / start.ps1) to load it'
+          : `Status request failed (HTTP ${status})`)
+      } else {
+        setStatusErr('Backend unreachable')
+      }
     }
   }
   useEffect(() => { loadStatus() }, [])
 
   const runBackup = () => {
-    esRef.current?.close()
+    abortRef.current?.abort()
+    const seq = ++streamSeq.current
+    const controller = new AbortController()
+    abortRef.current = controller
+    let finished = false
+    const finish = () => {
+      if (finished || seq !== streamSeq.current) return
+      finished = true
+      if (abortRef.current === controller) abortRef.current = null
+      setRunning(false)
+      loadStatus()
+    }
     setRunning(true)
     setLog(['Starting backup pipeline...'])
     setShowLog(true)
-    const es = new EventSource(`${BASE}/api/data/run/pipeline_backup`)
-    esRef.current = es
-    es.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        if (data.ping) return
-        if (data.line !== undefined) {
-          setLog(prev => [...prev, data.line as string])
-          if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-        }
-        if (data.all_done) {
-          es.close(); esRef.current = null
-          setRunning(false)
-          loadStatus()
-        }
-      } catch { /* ignore */ }
-    }
-    es.onerror = () => { es.close(); esRef.current = null; setRunning(false); loadStatus() }
+    streamSse('/data/run/pipeline_backup', (data) => {
+      if (data.ping) return
+      if (data.line !== undefined) {
+        setLog(prev => [...prev, String(data.line)])
+        if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+      }
+      if (data.all_done) finish()
+    }, controller.signal).then(finish).catch(finish)
   }
 
   const stopBackup = () => {
-    esRef.current?.close()
-    esRef.current = null
+    streamSeq.current++
+    abortRef.current?.abort()
+    abortRef.current = null
     killBackend()
     setRunning(false)
   }
