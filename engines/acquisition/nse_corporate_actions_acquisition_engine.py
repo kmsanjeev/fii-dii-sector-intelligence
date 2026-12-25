@@ -45,6 +45,10 @@ from engines.common.logger import (
     get_logger,
 )
 
+from engines.common.nselib_compat import (
+    disable_brotli,
+)
+
 from engines.common.progress import (
     progress,
 )
@@ -52,6 +56,12 @@ from engines.common.progress import (
 logger = get_logger(
     "nse_corporate_actions"
 )
+
+
+class CorporateActionsFetchError(
+    RuntimeError
+):
+    """Raised when NSE corporate-actions data cannot be fetched safely."""
 
 # ============================================================
 # FILES
@@ -257,6 +267,8 @@ def fetch_year(
         f"31-12-{year}"
     )
 
+    disable_brotli()
+
     try:
 
         df = (
@@ -273,13 +285,19 @@ def fetch_year(
             f"{year} fetch failed: {e}"
         )
 
-        return pd.DataFrame()
+        raise CorporateActionsFetchError(
+            f"{year} corporate actions fetch failed: {e}"
+        ) from e
 
-    if df is None:
-        return pd.DataFrame()
+    if df is None or len(df) == 0:
 
-    if len(df) == 0:
-        return pd.DataFrame()
+        logger.error(
+            f"{year}: NSE returned no corporate actions"
+        )
+
+        raise CorporateActionsFetchError(
+            f"{year} corporate actions fetch returned no records"
+        )
 
     df = normalize_columns(df)
 
@@ -292,7 +310,9 @@ def fetch_year(
 
 def save_year(
     year: int,
-    df: pd.DataFrame
+    df: pd.DataFrame,
+    *,
+    replace: bool = False
 ):
 
     csv_file = (
@@ -303,7 +323,7 @@ def save_year(
         year_parquet_file(year)
     )
 
-    if csv_file.exists():
+    if csv_file.exists() and not replace:
 
         existing = pd.read_csv(
             csv_file
@@ -317,35 +337,39 @@ def save_year(
             ignore_index=True
         )
 
-        df = (
+    # fetch_year() always retrieves a full calendar year, so replace=True is
+    # authoritative: it also drops rows NSE has revised or removed.
+    df = (
 
-            df
+        df
 
-            .drop_duplicates(
+        .drop_duplicates(
 
-                subset=[
+            subset=[
 
-                    "symbol",
-                    "subject",
-                    "exDate",
-                    "isin",
+                "symbol",
+                "subject",
+                "exDate",
+                "isin",
 
-                ]
-
-            )
-
-            .reset_index(
-                drop=True
-            )
+            ]
 
         )
+
+        .reset_index(
+            drop=True
+        )
+
+    )
 
     if WRITE_CSV:
 
+        tmp_csv = csv_file.with_suffix(".csv.tmp")
         df.to_csv(
-            csv_file,
+            tmp_csv,
             index=False
         )
+        tmp_csv.replace(csv_file)
 
     if WRITE_PARQUET:
 
@@ -353,10 +377,12 @@ def save_year(
         # PyArrow infers int64 but fails on str values -> coerce to float64.
         df["faceVal"] = pd.to_numeric(df["faceVal"], errors="coerce")
 
+        tmp_parquet = parquet_file.with_suffix(".parquet.tmp")
         df.to_parquet(
-            parquet_file,
+            tmp_parquet,
             index=False
         )
+        tmp_parquet.replace(parquet_file)
 
     logger.info(
         f"{year}: stored "
@@ -477,6 +503,18 @@ def parse_adjustment_factor(
         .upper()
         .strip()
     )
+
+    # Bonus NCRPS / preference shares / debentures are not equity bonuses and
+    # do not change the equity price. Never back-adjust equity/futures prices
+    # for them.
+    if "BONUS" in text and re.search(
+        r"\bNCRPS\b|\bPREFERENCE\b|\bDEBENTURE",
+        text,
+    ):
+        return (
+            None,
+            None
+        )
 
     bonus_factor = None
     split_factor = None
@@ -731,7 +769,8 @@ def refresh_derived():
         if adj_type in {
 
             "BONUS",
-            "SPLIT"
+            "SPLIT",
+            "BONUS_SPLIT"
 
         }:
 
@@ -837,24 +876,12 @@ def download_year(
         year
     )
 
-    if df.empty:
-
-        logger.warning(
-            f"{year}: no records"
-        )
-
-        return {
-
-            "year": year,
-            "fetched": 0
-
-        }
-
     before_count = len(df)
 
     save_year(
         year,
-        df
+        df,
+        replace=True
     )
 
     master = (
@@ -1168,9 +1195,24 @@ def main():
         "=" * 70
     )
 
-    result = (
-        incremental_update()
-    )
+    try:
+
+        result = (
+            incremental_update()
+        )
+
+    except CorporateActionsFetchError as exc:
+
+        logger.error(
+            "Corporate actions acquisition failed: %s",
+            exc
+        )
+
+        print(
+            f"ACQUISITION FAILED: {exc}"
+        )
+
+        raise SystemExit(1) from exc
 
     print()
 

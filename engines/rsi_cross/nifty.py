@@ -141,28 +141,10 @@ def parse_nse_index_chunks(chunks: list[dict], start: str | None = None, end: st
 
 
 def _disable_brotli() -> None:
-    """Stop requests advertising Brotli, matching the platform's nselib fetchers.
+    """Stop requests advertising Brotli via the shared nselib compatibility helper."""
+    from engines.common.nselib_compat import disable_brotli
 
-    Some urllib3/brotli combinations fail to decode NSE's ``content-encoding: br``
-    responses; asking for gzip/deflate avoids the broken decoder.
-    """
-    try:
-        import requests.sessions as sessions
-        import requests.utils as utils
-    except Exception:  # noqa: BLE001
-        return
-    if getattr(utils.default_headers, "_rsi_cross_no_brotli", False):
-        return
-    original = utils.default_headers
-
-    def patched():
-        headers = original()
-        headers["Accept-Encoding"] = "gzip, deflate"
-        return headers
-
-    patched._rsi_cross_no_brotli = True  # type: ignore[attr-defined]
-    utils.default_headers = patched
-    sessions.default_headers = patched
+    disable_brotli()
 
 
 def fetch_nselib_nifty(start_date: str, end_date: str) -> pd.DataFrame:

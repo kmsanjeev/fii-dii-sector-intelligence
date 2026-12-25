@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## 2026-12-25 - CORPORATE-ACTIONS-DATA-QUALITY-REFRESH
+
+- Fixed silent corporate-actions staleness: added shared
+  `engines/common/nselib_compat.py` (`disable_brotli()`, Nifty helper delegates
+  to it) for NSE `content-encoding: br` decode failures; `fetch_year` now
+  raises `CorporateActionsFetchError` on failure/empty and `main()` exits 1 so
+  `1C_corp_actions` fails loudly instead of reporting DONE on stale data.
+  Current-year snapshots are written atomically with `replace=True` to drop
+  revised/removed NSE rows.
+- Fixed adjustment parser false positives: `Bonus Ncrps`, `Bonus Preference
+  Shares` and `Bonus Debentures` are no longer classified as equity `BONUS`;
+  `BONUS_SPLIT` rows now set `price_impact` / `volume_adjustment`. Removes
+  false adjustments previously applied to TVSMOTOR (false +403% jump on
+  2025-08-25), ZEEL, NTPC, DRREDDY, COROMANDEL, RADIOCITY and TVSHLTD, and
+  excludes new SIYSIL/TVSHLTD NCRPS actions.
+- Refreshed platform CA data (NSE live): 2026 raw 1,085 -> 2,099 rows;
+  master/derived 42,317 -> 43,331; max ex-date 2026-12-30; adjustable actions
+  1,139 -> 1,161 including BOSCHLTD bonus 3:1 + FV split 10->2 and TECHM bonus
+  1:1. Rebuilt `price_adjustment_engine --full` (7,953 files, 0 errors),
+  `stock_history_builder --full` (5,548 symbols, latest 2026-12-24) and the
+  RSI Cross DuckDB incrementally (63.9s; counts unchanged).
+- Verified BOSCHLTD (2026-12-22 2,736.75 -> 12-23 3,270.00, +19.5%), TECHM
+  (2026-11-27 906.95 -> 11-30 950.50, +4.8%) and TVSMOTOR (2025-08-22 3,294.60
+  -> 08-25 3,284.70, -0.3%); RSI consecutive-day >+30% jumps 0, suspect drops
+  14 -> 12 (BOSCHLTD/TECHM cleared; remaining demergers/no-feed events flagged).
+  Live `/api/rsi-cross/status` auto-reloads and reports 12 suspects.
+- Added 23 regression tests in `tests/test_corporate_actions_refresh.py`; docs
+  updated with remaining suspects and legacy follow-up (244 unparsed pre-2016
+  split formats + 18 2010-2014 bonus+split rows, outside the 5-year RSI window).
+
 ## 2026-12-25 - RSI-CROSS-INTEGRATION-PHASE-2
 
 - Extracted the StocksPage in-page lightweight-charts chart into shared

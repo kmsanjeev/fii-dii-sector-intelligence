@@ -1824,16 +1824,18 @@ Platform - Research
 
 ## Status
 
-PHASE 2 COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
+PHASE 2 + CA DATA-QUALITY REFRESH COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
 
 ---
 
 ## Completion
 
-85% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
+86% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
 + native React workspace + shared lightweight-charts chart with RSI pane +
-saved screens + 51 backend / 36 frontend tests; Phase 3 platform revamps/auth
-hardening + broker MCP spike + corporate-actions refresh pending)
+saved screens + CA acquisition/parser refresh rebuilding all platform price
+history + 51 RSI backend / 23 CA regression / 36 frontend tests; Phase 3
+platform revamps/auth hardening + broker MCP spike + legacy pre-2016 CA parser
+backfill pending)
 
 ---
 
@@ -1905,8 +1907,45 @@ archived until parity; no old data is imported.
 - Verified: backend `tests/rsi_cross` 51 passed; frontend tsc clean + 9 files /
   36 Vitest tests pass; Playwright E2E dashboard/screener/symbol/shared-chart
   regression with zero horizontal overflow at 1514x723 and 1366x768.
-- Remaining: platform corporate-actions refresh for suspect symbols; Phase 3
-  DataControl/Settings/Portfolio revamp + auth hardening; broker MCP/REST spike.
+- Remaining: 12 suspect-drop symbols (demergers/schemes or no CA row; flagged);
+  Phase 3 DataControl/Settings/Portfolio revamp + auth hardening; broker
+  MCP/REST spike; legacy pre-2016 CA parser backfill.
+
+---
+
+## Data-Quality Refresh (2026-12-25)
+
+- Root cause fixed: `1C_corp_actions` silently swallowed a Brotli decode error
+  since 2026-08-03 and exited 0. Added `engines/common/nselib_compat.py`
+  (`disable_brotli()`, shared with RSI Nifty helper), made `fetch_year` raise
+  `CorporateActionsFetchError` on failure/empty, made `main()` exit 1, and made
+  current-year snapshots atomically replace stale rows.
+- Parser fix: non-equity bonuses (`Bonus Ncrps`, `Bonus Preference Shares`,
+  `Bonus Debentures`) are no longer equity `BONUS`; `BONUS_SPLIT` flags fixed.
+  This removed false adjustments for TVSMOTOR (false +403% jump on 2025-08-25),
+  ZEEL, NTPC, DRREDDY, COROMANDEL, RADIOCITY, TVSHLTD and excluded new SIYSIL
+  and TVSHLTD NCRPS rows.
+- Refreshed platform CA data: 2026 raw rows 1,085 -> 2,099; master/derived
+  42,317 -> 43,331; max ex-date 2026-12-30; adjustable actions 1,139 -> 1,161
+  (BOSCHLTD bonus 3:1 + FV split 10->2, TECHM bonus 1:1 added).
+- Rebuilt: `price_adjustment_engine --full` 7,953 files / 0 errors;
+  `stock_history_builder --full` 5,548 symbols through 2026-12-24; RSI Cross
+  incremental build 63.9s with same counts (721,505 contracts / 249,615 bars /
+  218 active / 436 snapshots / 107,687 cash bars / 1,262 Nifty days; Above SMA200).
+- Verified: BOSCHLTD 2026-12-22 2,736.75 -> 2026-12-23 3,270.00 (+19.5%);
+  TECHM 2026-11-27 906.95 -> 2026-11-30 950.50 (+4.8%); TVSMOTOR 2025-08-22
+  3,294.60 -> 2025-08-25 3,284.70 (-0.3%). RSI DB consecutive-day >+30% jumps
+  0; suspect drops 14 -> 12 (BOSCHLTD/TECHM cleared). Remaining 12 are
+  demergers/schemes or events without a clean NSE ratio (ABFRL, VEDL, PEL,
+  SIEMENS, TATAMOTORS, POLICYBZR, ZEEL, IEX, ADANIENT x2, INDUSINDBK, RECLTD),
+  still flagged in status/UI (no auto-adjust/exclusion).
+- Tests: 23 new regression tests in `tests/test_corporate_actions_refresh.py`;
+  live `/api/rsi-cross/status` auto-reloads the rebuilt DB and reports 12
+  suspect drops.
+- Legacy follow-up: 244 pre-2016 split subjects (old wording) remain unparsed
+  and 18 bonus+split rows (2010-2014) are BONUS-only; all ex-dates <=
+  2015-03-23, so the 5-year RSI window is unaffected but pre-2016 full-history
+  prices/charts for affected symbols need a dedicated backfill + rebuild.
 
 ---
 
