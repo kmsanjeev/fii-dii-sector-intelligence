@@ -81,17 +81,41 @@ authentication. Research-only semantics unchanged; no broker order changes.
   `/login` redirects to `/`; all converted pages render real content without
   401s.
 
+## Live auth-enabled smoke (2026-12-25, PASSED)
+
+Run against the live backend (8001) + frontend (5173) with temporary smoke
+admin/trader users; auth was temporarily enabled and then restored.
+
+- **19/19 checks passed:** anonymous `/api/auth/me` returns
+  `{enabled:true,user:null}`; anonymous protected `/api/rsi-cross/status` -> 401;
+  browser `/rsi-cross/screener` unauthenticated -> `/login`; UI login returns to
+  intended `/rsi-cross/screener` and loads real data; session stored; Admin page
+  + `/api/auth/users` 200 with admin token; Sign out -> `/login`, local session
+  cleared, old token now 401; after logout `/portfolio` redirects to `/login`;
+  login returns to `/portfolio`; server-side session deletion while page is open
+  -> next SPA API 401 cleared session and redirected to `/login`; trader login
+  200, RSI status 200, admin users route 403, logout 200 + token revoked 401.
+- Expected 401s only: pre-login veda TTS prefetch (2 requests fired at module
+  import before login) and the deliberate revoked-session research call; no page
+  errors.
+- Cleanup verified: temp users/sessions removed (`user_count 2 -> 2`) and
+  `data/auth/auth_config.json` restored to `{"enabled": false}`.
+- Minor follow-up: lazy-gate Veda TTS prefetch until after auth is ready to remove
+  the two expected 401 console warnings on the login page.
+
 ## Local vs production
 
 - Local `data/auth/auth_config.json` remains `{"enabled": false}` (gitignored);
-  `data/auth/users.db` untouched by verification.
-- Auth-enabled behavior is verified by backend `TestClient` auth-enabled tests
-  and frontend axios-adapter/unit tests; before production enablement still
-  perform a live auth-enabled smoke test with a real admin/trader account,
-  enable auth in config/env, and confirm `/login` redirect + logout revocation.
+  `data/auth/users.db` has only its original users after smoke cleanup.
+- Auth-enabled flow is now verified by backend `TestClient` tests, frontend
+  axios-adapter unit tests, and the live auth-enabled browser/API smoke above.
+  Production enablement still requires deployment config/env (`VEDA_AUTH_ENABLED`
+  or auth config), admin bootstrap credentials, and HTTPS/tunnel exposure.
 
 ## Remaining follow-ups
 
 - DataControl / Settings / Portfolio functional revamp (provider health/config
   UI) and broker MCP/REST evaluation remain separate Phase 3 items.
+- Lazy-gate Veda TTS prefetch for an unauth login page (cosmetic 401 console
+  warnings).
 - Legacy pre-existing `/api/health` indicator is now wired via `/api/health`.

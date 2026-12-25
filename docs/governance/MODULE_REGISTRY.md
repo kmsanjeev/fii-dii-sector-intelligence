@@ -1985,11 +1985,21 @@ archived until parity; no old data is imported.
   logout Bearer header, SSE parsing, login flow/error detail); raw `fetch(` 0
   and EventSource 0 in production src; live browser check auth-disabled across
   13 routes with no auth/session errors or failed `/api` calls; `/login`
-  redirects to `/`. Auth-enabled mode covered by backend TestClient tests and
-  frontend axios-adapter tests; live production auth smoke remains before
-  enabling auth.
+  redirects to `/`.
+- Live auth-enabled smoke (2026-12-25, **19/19 checks passed**): temp admin +
+  trader users created, auth temporarily enabled, then restored. Verified
+  anonymous `/api/auth/me` enabled/user-null, anonymous protected API 401,
+  browser protected-route redirect -> `/login`, UI login returning to intended
+  route (`/rsi-cross/screener`), Admin page/users API 200, Sign out clearing
+  session and revoking old token (401), post-logout redirect, login returning to
+  `/portfolio`, live session revocation causing SPA API 401 -> session cleared +
+  redirect to `/login`, and trader role restrictions (RSI status 200, admin
+  users 403, logout revokes token). Expected 401s only (pre-login TTS prefetch +
+  deliberate revoked-session call); no page errors. Cleanup: user count 2 -> 2,
+  auth config restored to `enabled:false`.
 - Docs: `docs/modules/AUTH_HARDENING.md`. Local `data/auth/auth_config.json`
-  remains `enabled:false` and `data/auth/users.db` was not modified.
+  remains `enabled:false`; temp smoke users/sessions removed from
+  `data/auth/users.db`.
 
 ---
 
@@ -1999,10 +2009,11 @@ Phase 1: DONE (see above).
 
 Phase 2: DONE (see above).
 
-Auth hardening: DONE (see above; `docs/modules/AUTH_HARDENING.md`).
+Auth hardening: DONE (see above; `docs/modules/AUTH_HARDENING.md`); live
+auth-enabled smoke passed 2026-12-25.
 
-Phase 3: DataControl / Settings / Portfolio functional revamp, then live
-auth-enabled smoke test before enabling auth in production.
+Phase 3: DataControl / Settings / Portfolio functional revamp; production auth
+enablement (deployment config/env + admin bootstrap + HTTPS).
 
 Parallel spike: evaluate broker MCP/REST candidates (Dhan, HDFC Sky, Zerodha,
 others) for intraday candles + read-only portfolio sync before selection.

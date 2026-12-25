@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## 2026-12-25 - AUTH-LIVE-SMOKE-VERIFIED
+
+- Ran live auth-enabled smoke against backend 8001 + frontend 5173 using
+  temporary admin/trader users and temporary `enabled:true`, then restored
+  `data/auth/auth_config.json` (`enabled:false`) and removed temp users/sessions
+  (`user_count 2 -> 2`).
+- **19/19 checks passed**: anon `/api/auth/me` -> enabled true/user null; anon
+  protected API 401; unauth `/rsi-cross/screener` -> `/login`; UI login returns
+  to intended route and loads data; Admin page + `/api/auth/users` 200; Sign out
+  clears local session and old token returns 401; post-logout protected route
+  redirects; login returns to `/portfolio`; server-side session deletion while
+  page open -> next SPA API 401 clears session + redirects `/login`; trader
+  login 200, RSI status 200, admin users 403, logout 200 + token revoked 401.
+- Expected 401s only: pre-login Veda TTS prefetch (2 unauth requests) and the
+  deliberate revoked-session research call; no page errors. Noted cosmetic
+  follow-up to lazy-gate Veda TTS prefetch until auth is ready.
+- Docs updated: `docs/modules/AUTH_HARDENING.md`, Module 20 registry.
+
 ## 2026-12-25 - AUTH-HARDENING-FRONTEND-AXIOS
 
 - Converted all 67 raw `fetch()` calls across 12 frontend page/store files to
