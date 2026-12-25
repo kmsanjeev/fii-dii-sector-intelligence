@@ -51,11 +51,23 @@ No orders, no alert creation, no trading tools.
   (`POST /api/broker/sync`, `/api/broker/sync-trades`). Legacy encrypted REST credentials
   (`/api/broker/auth`) still work as a fallback when no MCP connection is active.
 - Per-provider read calls used by sync:
-  - Dhan: `portfolio_agent_tool` (JSON-prompted holdings), `tradebook_agent_tool` (trades).
+  - Dhan: action/payload tools — `portfolio_agent_tool` `{"action":"holdings","payload":"{}"}`
+    and `tradebook_agent_tool` `{"action":"list","payload":"{}"}`. Responses are formatted
+    text (parsed into holdings/trades); holdings text omits LTP/P&L, so LTP is enriched from
+    the local NSE EOD parquet cache (symbols missing locally fall back to invested value with
+    0 P&L). `No trades executed today.` → 0 trades imported. Unparseable holdings/tradebook
+    text fails visibly (`MCP_UNPARSEABLE_PORTFOLIO` / `MCP_UNPARSEABLE_TRADES`).
   - Zerodha Kite: `portfolio(mode=holdings, type=full)` paginated (limit 500) and
     `orders(mode=list)` paginated (today's orders; rejected/cancelled/open filtered out).
   - HDFC Sky: `fetchHoldings`, `fetchOrders(type=completed)`.
+- After saving holdings, sync triggers `portfolio_engine.rebuild()`. The Portfolio page
+  merges the transaction ledger with the broker snapshot: transaction-ledger symbols stay
+  authoritative, and broker-synced holdings fill the remaining symbols, so a freshly synced
+  broker portfolio appears in Portfolio totals and positions even when `transactions.csv` is
+  empty. The broker snapshot LTP is used for those symbols (falling back to the local cache).
 - CSV import remains available on Broker/Portfolio pages.
+- `GET /api/broker/holdings` and `GET /api/portfolio` emit strict JSON (NaN → null) so
+  intelligence gaps (missing ML/confidence/rotation values) never break the pages.
 
 ## Endpoints (all under `/api/broker`, auth-protected except the OAuth callbacks)
 
@@ -116,13 +128,29 @@ read-only capabilities validated for that connection (`HOLDINGS`, `POSITIONS`, `
 Existing Dhan REST env vars (`DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET`) remain for
 the legacy REST adapter; the MCP path uses browser OAuth instead.
 
+## Live verification (2026-12-25, owner-connected accounts)
+
+- **HDFC Sky** (owner login + 2FA): sync produced 40 holdings; symbol/ISIN/quantity/avg-cost
+  data and LTP values matched the platform's NSE EOD closes (39/40 in the local cache). The
+  holding was later removed from the runtime store (disconnected), so reconnect from Settings
+  to sync HDFC Sky again.
+- **Dhan** (owner OAuth): `POST /api/broker/sync-trades` → `DONE`, `broker: "dhan"`,
+  `connection_mode: "mcp"`, `holdings_count: 184`, `trades_imported: 0` (~8.9 s);
+  `GET /api/broker/holdings` → 200 (184 rows, 178 with local LTP, current value ₹35.25L,
+  P&L +₹1.94L); `GET /api/portfolio` → 200 (184 positions, invested ₹33.31L, current value
+  ₹35.25L, P&L +₹1.94L / +5.82%, avg bull score 48.7). Broker and Portfolio pages render the
+  tables in the browser with no app errors.
+- **Zerodha Kite**: live OAuth connect URL verified; post-login sync awaits owner OAuth.
+
 ## Limitations / follow-ups
 
-- Interactive login/consent/2FA is required once per account; live post-login sync was not
-  completed without the account owner (tests use fake MCP clients; live connect endpoints
-  return real login/authorize URLs).
-- Dhan MCP portfolio/tradebook tools are agent-style tools; the adapter prompts for JSON and
-  fails visibly if the response is not parseable (`MCP_UNPARSEABLE_PORTFOLIO`).
+- Interactive login/consent/2FA is required once per account; tests use fake MCP clients.
+- Dhan MCP read tools are action/payload based and return formatted text. Holdings parsing is
+  live-verified; the tradebook parser handles the live no-trades message plus best-effort
+  text/JSON shapes (non-empty Dhan trade text not observed live yet). The 6 Dhan REIT/InvIT
+  holdings absent from the local NSE equity cache (EMBASSY, MINDSPACE, BIRET, NXST, KRT,
+  BAGMANE) are valued at cost with 0 P&L until a price source is wired. Dhan's tradebook covers
+  today's fills only.
 - Kite MCP OAuth grants cannot be refreshed; expiry/logout requires reconnecting. Kite
   orders sync covers the current trading day only. Kite DCR is rate limited (10/min,
   100/hour per IP); the client registration is cached encrypted and reused while the
@@ -130,3 +158,5 @@ the legacy REST adapter; the MCP path uses browser OAuth instead.
 - HDFC session lifetime is controlled by HDFC Sky; expired sessions require reconnect.
 - HDFC Sky and Kite market-data/research MCP tools are allowlisted for future read-only use
   but RSI Cross intraday charting remains gated on data validation per ADR-026/ADR-027.
+- Risk panels on the Portfolio page call `/api/risk/*` endpoints that currently return 404
+  (separate risk-engine workstream); this does not affect portfolio positions or broker sync.

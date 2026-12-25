@@ -4,7 +4,10 @@ Three official broker-hosted MCP servers are supported:
 
 - Dhan MCP (https://mcp.dhan.co/mcp): OAuth 2.1 authorization-code + PKCE with
   dynamic client registration. Tokens are stored encrypted locally and
-  refreshed when near expiry.
+  refreshed when near expiry. Its read tools are action/payload based
+  (``portfolio_agent_tool`` action ``holdings`` etc.) and return formatted
+  text, which is parsed into Holdings/Trades; holdings LTP is enriched from the
+  local NSE price cache because Dhan's holdings text omits LTP/P&L.
 - Zerodha Kite MCP (https://mcp.kite.trade/mcp): official hosted Kite MCP
   using OAuth 2.1 authorization-code + PKCE with dynamic client registration.
   Grants last up to seven days and there is no OAuth refresh grant, so an
@@ -129,6 +132,15 @@ DHAN_READ_ONLY_TOOLS = frozenset({
     "search_agent_tool",
 })
 DHAN_BLOCKED_TOOLS = frozenset({"trading_agent_tool", "alerts_agent_tool"})
+# Dhan's "agent" tools are action/payload based (not natural-language): the
+# tool schema requires ``action`` with a JSON-string ``payload``. Read-only
+# actions are enforced per tool as a second guard behind the tool allowlist.
+DHAN_ALLOWED_ACTIONS: dict[str, frozenset[str]] = {
+    "portfolio_agent_tool": frozenset({"holdings", "positions", "funds", "trades"}),
+    "orderbook_agent_tool": frozenset({"list", "get", "super_list"}),
+    "tradebook_agent_tool": frozenset({"list", "by_order"}),
+    "margin_agent_tool": frozenset({"single", "multi"}),
+}
 
 # HDFC Sky MCP read-only tools. "Login" is only used internally while starting
 # a connection; "createPriceAlert" is mutating and blocked.
@@ -509,10 +521,16 @@ class MCPHttpClient:
     def _read_jsonrpc(resp: requests.Response, request_id: Any) -> dict:
         content_type = (resp.headers.get("content-type") or "").lower()
         if "text/event-stream" in content_type:
-            for raw_line in resp.iter_lines(decode_unicode=True):
+            # Decode SSE bytes as UTF-8 explicitly: requests defaults SSE (no
+            # charset) to ISO-8859-1, which mangles ₹/emoji in broker tool text.
+            for raw_line in resp.iter_lines(decode_unicode=False):
                 if not raw_line:
                     continue
-                line = raw_line.strip()
+                line = (
+                    raw_line.decode("utf-8", errors="replace")
+                    if isinstance(raw_line, (bytes, bytearray))
+                    else str(raw_line)
+                ).strip()
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
@@ -907,46 +925,17 @@ def _dhan_access_token(connection: dict) -> str:
     return _oauth_access_token("dhan", connection)
 
 
-def _agent_tool_arguments(spec: Optional[dict], prompt: str) -> dict:
-    schema = (spec or {}).get("inputSchema") or {}
-    props = schema.get("properties") or {}
-    required = schema.get("required") or []
-    if not isinstance(props, dict) or not props:
-        return {}
-    for key in ("query", "prompt", "message", "request", "question", "instruction", "input", "text"):
-        if key in props:
-            return {key: prompt}
-    args: dict[str, Any] = {}
-    for key in required:
-        prop = props.get(key) or {}
-        if isinstance(prop, dict) and prop.get("type") in (None, "string"):
-            args[key] = prompt
-    return args
-
-
 def _oauth_call(
     provider: str,
     connection: dict,
     tool: str,
     arguments: Optional[dict] = None,
-    *,
-    prompt: Optional[str] = None,
 ) -> tuple[dict, str]:
     conf = _oauth_conf(provider)
     label = conf["label"]
     token = _oauth_access_token(provider, connection)
     client = MCPHttpClient(conf["mcp_url"], headers={"Authorization": f"Bearer {token}"})
     try:
-        if prompt is not None:
-            tools = client.list_tools()
-            spec = next((t for t in tools if t.get("name") == tool), None)
-            if spec is None:
-                raise MCPBrokerError(
-                    f"{PROVIDER_LABELS[provider]} tool '{tool}' is not available for this connection.",
-                    code="MCP_TOOL_UNAVAILABLE",
-                    status_code=409,
-                )
-            arguments = _agent_tool_arguments(spec, prompt)
         result = client.call_tool(tool, arguments or {})
     except MCPAuthError:
         _mark_reauth(provider, f"{label} MCP authorization failed")
@@ -954,7 +943,9 @@ def _oauth_call(
             f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
         )
     text = result_text(result)
-    if result_is_error(result):
+    # Dhan tool failures come back as isError=false text starting with "❌".
+    is_error = result_is_error(result) or text.lstrip().startswith("❌")
+    if is_error:
         low = text.lower()
         if any(marker in low for marker in (
             "unauthor", "expired", "token", "authentication", "401", "session", "terminated", "login",
@@ -971,12 +962,29 @@ def _oauth_call(
     return result, text
 
 
-def _dhan_call(connection: dict, tool: str, arguments: Optional[dict] = None, *, prompt: Optional[str] = None) -> tuple[dict, str]:
+def _dhan_call(connection: dict, tool: str, arguments: Optional[dict] = None) -> tuple[dict, str]:
     if tool in DHAN_BLOCKED_TOOLS or tool not in DHAN_READ_ONLY_TOOLS:
         raise MCPBrokerError(
             f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403
         )
-    return _oauth_call("dhan", connection, tool, arguments, prompt=prompt)
+    args = dict(arguments or {})
+    allowed_actions = DHAN_ALLOWED_ACTIONS.get(tool)
+    if allowed_actions is not None:
+        action = str(args.get("action") or "").strip().lower()
+        if action not in allowed_actions:
+            raise MCPBrokerError(
+                f"Tool '{tool}' action '{action or '<missing>'}' is not allowed for read-only broker access.",
+                code="MCP_TOOL_BLOCKED",
+                status_code=403,
+            )
+        args["action"] = action
+        payload = args.get("payload", "{}")
+        args["payload"] = payload if isinstance(payload, str) else json.dumps(payload)
+    return _oauth_call("dhan", connection, tool, args)
+
+
+def _dhan_action_call(connection: dict, tool: str, action: str, payload: Optional[dict] = None) -> tuple[dict, str]:
+    return _dhan_call(connection, tool, {"action": action, "payload": json.dumps(payload or {})})
 
 
 def _kite_validate_call(tool: str, arguments: Optional[dict] = None) -> dict:
@@ -1377,6 +1385,247 @@ def normalize_trades(payload: Any, from_date: str = "", to_date: str = "") -> li
     return trades
 
 
+# ── Dhan holdings / trades text parsing ──────────────────────────────────────
+# Dhan MCP's portfolio/tradebook tools are action-based and return formatted
+# text (not JSON) for ``holdings`` / ``list``. Holdings blocks look like:
+#   RELIANCE (ALL)
+#     Qty: 15 (avail 15, T1 0)
+#     Avg Cost: ₹1,417.05 | Invested: ₹21,255.69
+# Holdings text has no LTP, so LTP is enriched from the local NSE price cache.
+
+_DHAN_BLOCK_HEADER_RE = re.compile(r"^(?P<symbol>[A-Z0-9&\-\.]{1,32})\s*(?:\((?P<exchange>[A-Z_]+)\))?$")
+_DHAN_QTY_RE = re.compile(r"Qty:\s*([\d,]+(?:\.\d+)?)", re.I)
+_DHAN_AVG_RE = re.compile(r"Avg\s*Cost:\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)", re.I)
+_DHAN_INVESTED_RE = re.compile(r"Invested:\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)", re.I)
+_DHAN_NO_TRADES_RE = re.compile(r"^\W*no\s+(?:trades?|orders?|executed\s+trades?)\b", re.I)
+_DHAN_EMPTY_HOLDINGS_RE = re.compile(r"\bno\s+holdings?\b|\bzero\s+holdings?\b|\(\s*0\s+securities?\s*\)", re.I)
+
+
+def _num_str(value: str) -> float:
+    return float(str(value).replace(",", "").strip())
+
+
+def _local_ltp(symbol: str) -> float:
+    """Latest EOD close from the local NSE parquet cache (0.0 when unavailable)."""
+    try:
+        from engines.portfolio.portfolio_engine import _get_ltp
+
+        value = _get_ltp(str(symbol).upper())
+        return float(value) if value is not None else 0.0
+    except Exception:  # noqa: BLE001 - price enrichment must not break sync
+        return 0.0
+
+
+def _apply_holding_valuation(holdings: list[Holding], ltp_lookup=None) -> list[Holding]:
+    lookup = ltp_lookup or _local_ltp
+    out: list[Holding] = []
+    for h in holdings:
+        ltp = float(h.ltp or 0.0)
+        if ltp <= 0:
+            try:
+                ltp = float(lookup(h.symbol) or 0.0)
+            except Exception:  # noqa: BLE001
+                ltp = 0.0
+        invested = h.qty * h.avg_cost
+        if h.current_value > 0:
+            cv = h.current_value
+        elif ltp > 0:
+            cv = h.qty * ltp
+        else:
+            cv = invested
+        pnl = cv - invested
+        pnl_pct = (pnl / invested * 100.0) if invested > 0 else 0.0
+        out.append(Holding(
+            symbol=h.symbol,
+            exchange=h.exchange,
+            isin=h.isin,
+            qty=h.qty,
+            avg_cost=round(h.avg_cost, 4),
+            ltp=round(ltp, 2) if ltp > 0 else 0.0,
+            current_value=round(cv, 2),
+            pnl=round(pnl, 2),
+            pnl_pct=round(pnl_pct, 2),
+        ))
+    return out
+
+
+def parse_dhan_holdings_text(text: str, ltp_lookup=None) -> list[Holding]:
+    """Parse ``portfolio_agent_tool(action="holdings")`` text into Holdings."""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    payload = parse_json_payload(raw)
+    if isinstance(payload, (list, dict)):
+        parsed = normalize_holdings(payload)
+        if parsed:
+            return _apply_holding_valuation(parsed, ltp_lookup)
+    holdings: list[Holding] = []
+    seen: set[str] = set()
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", raw.replace("\r\n", "\n")) if b.strip()]
+    for block in blocks:
+        first = block.split("\n", 1)[0].strip()
+        head = _DHAN_BLOCK_HEADER_RE.match(first)
+        if not head:
+            continue
+        symbol = head.group("symbol").upper()
+        if symbol in {"HOLDINGS", "PORTFOLIO", "TOTAL", "TOTALS"} or symbol in seen:
+            continue
+        qty_m = _DHAN_QTY_RE.search(block)
+        avg_m = _DHAN_AVG_RE.search(block)
+        inv_m = _DHAN_INVESTED_RE.search(block)
+        if not qty_m or (not avg_m and not inv_m):
+            continue
+        try:
+            qty = int(round(_num_str(qty_m.group(1))))
+            avg_cost = _num_str(avg_m.group(1)) if avg_m else 0.0
+            invested = _num_str(inv_m.group(1)) if inv_m else 0.0
+        except ValueError:
+            continue
+        if qty <= 0 or symbol in seen:
+            continue
+        if avg_cost <= 0 and invested > 0:
+            avg_cost = invested / qty
+        if avg_cost <= 0:
+            continue
+        seen.add(symbol)
+        exch_raw = str(head.group("exchange") or "").upper()
+        exchange = _normalize_exchange(exch_raw) if exch_raw and exch_raw != "ALL" else "NSE"
+        holdings.append(Holding(
+            symbol=symbol,
+            exchange=exchange,
+            isin="",
+            qty=qty,
+            avg_cost=avg_cost,
+            ltp=0.0,
+            current_value=0.0,
+            pnl=0.0,
+            pnl_pct=0.0,
+        ))
+    return _apply_holding_valuation(holdings, ltp_lookup)
+
+
+def _dhan_is_no_trades_text(text: str) -> bool:
+    raw = str(text or "").strip()
+    return bool(
+        _DHAN_NO_TRADES_RE.match(raw)
+        or re.search(r"\bno\s+trades?\s+executed\b", raw, re.I)
+        or re.search(r"\bno\s+(?:trades?|fills?)\s+found\b", raw, re.I)
+    )
+
+
+def parse_dhan_trades_text(text: str, from_date: str = "", to_date: str = "") -> list[Trade]:
+    """Parse ``tradebook_agent_tool(action="list")`` output (best-effort text).
+
+    Dhan returns a no-trades sentence on days without fills, JSON in some
+    versions, or a block-per-symbol text listing. Anything unrecognized yields
+    an empty list; the adapter raises ``MCP_UNPARSEABLE_TRADES`` when the text
+    was neither a no-trades message nor parseable.
+    """
+    raw = str(text or "").strip()
+    if not raw or _dhan_is_no_trades_text(raw):
+        return []
+    payload = parse_json_payload(raw)
+    if isinstance(payload, (list, dict)):
+        trades = normalize_trades(payload, from_date, to_date)
+        if trades:
+            return trades
+    lines = raw.replace("\r\n", "\n").split("\n")
+    ticker_re = re.compile(r"^(?P<symbol>[A-Z][A-Z0-9&\-\.]{1,24})(?:\s*\((?P<exchange>[A-Z_]+)\))?$")
+    skip_symbols = {
+        "BUY", "SELL", "BOUGHT", "SOLD", "NSE", "BSE", "ALL", "ORDER", "ORDERS",
+        "TRADE", "TRADES", "TOTAL", "TODAY",
+    }
+    segments: list[tuple[str, list[str]]] = []
+    symbol = ""
+    buf: list[str] = []
+
+    def flush() -> None:
+        nonlocal buf, symbol
+        if buf:
+            segments.append((symbol, buf))
+        buf = []
+        symbol = ""
+
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        m = ticker_re.match(s)
+        if (
+            m
+            and m.group("symbol") not in skip_symbols
+            and not re.match(r"^(?:order|trade|qty|price|date|time|side|status)\b", s, re.I)
+        ):
+            flush()
+            symbol = m.group("symbol")
+            buf = []
+            continue
+        buf.append(s)
+    flush()
+
+    trades: list[Trade] = []
+    today = datetime.now().strftime("%Y-%m-%d")
+    for symbol, seg_lines in segments:
+        seg = "\n".join(seg_lines)
+        if not symbol:
+            sm = re.search(r"(?:Symbol|Trading\s*Symbol|Scrip)\s*[:\-]\s*([A-Z0-9&\-\.]+)", seg, re.I)
+            if not sm:
+                continue
+            symbol = sm.group(1).upper()
+        side_m = re.search(r"\b(BUY|SELL|BOUGHT|SOLD)\b", seg, re.I)
+        if not side_m:
+            continue
+        action = "BUY" if side_m.group(1).upper() in {"BUY", "BOUGHT"} else "SELL"
+        qty = 0.0
+        price = 0.0
+        qm = re.search(
+            r"(?:Qty|Quantity|Traded\s*Qty|Traded\s*Quantity|Filled\s*Qty|Filled\s*Quantity)"
+            r"\s*[:\-]?\s*([\d,]+(?:\.\d+)?)",
+            seg, re.I,
+        )
+        pm = re.search(
+            r"(?:Avg(?:\.|erage)?\s*(?:Price|Cost)|Trade\s*Price|Price|Rate)"
+            r"\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)",
+            seg, re.I,
+        )
+        if qm:
+            qty = _num_str(qm.group(1))
+        if pm:
+            price = _num_str(pm.group(1))
+        if qty <= 0 or price <= 0:
+            combined = re.search(
+                r"\b(?:BUY|SELL|BOUGHT|SOLD)\b\s*[:\-]?\s*([\d,]+(?:\.\d+)?)"
+                r"\s*(?:shares?|qty|units?)?\s*(?:@|at)\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)",
+                seg, re.I,
+            )
+            if combined:
+                qty = _num_str(combined.group(1))
+                price = _num_str(combined.group(2))
+        if qty <= 0 or price <= 0:
+            continue
+        date_m = re.search(r"(\d{4}-\d{2}-\d{2})", seg)
+        trade_date = date_m.group(1) if date_m else today
+        if not date_m:
+            dm = re.search(r"\b(\d{2})[-/](\d{2})[-/](\d{4})\b", seg)
+            if dm:
+                trade_date = f"{dm.group(3)}-{dm.group(2)}-{dm.group(1)}"
+        if from_date and trade_date < from_date:
+            continue
+        if to_date and trade_date > to_date:
+            continue
+        om = re.search(r"(?:Order\s*(?:ID|No\.?|#)|orderId)\s*[:\-]?\s*([A-Za-z0-9\-]+)", seg, re.I)
+        trades.append(Trade(
+            date=trade_date,
+            symbol=symbol.upper(),
+            exchange="NSE",
+            action=action,
+            qty=int(round(qty)),
+            price=float(price),
+            order_id=om.group(1) if om else "",
+        ))
+    return trades
+
+
 def _kite_paginated_rows(connection: dict, tool: str, base_args: dict) -> list[dict]:
     """Collect read-only Kite MCP rows across pages (``data`` + ``pagination``)."""
     rows: list[dict] = []
@@ -1446,23 +1695,22 @@ class McpBrokerAdapter(BrokerAdapter):
         if self.provider == "zerodha-kite":
             rows = _kite_paginated_rows(conn, "portfolio", {"mode": "holdings", "type": "full"})
             return normalize_holdings(rows)
-        _, text = _dhan_call(
-            conn,
-            "portfolio_agent_tool",
-            prompt=(
-                "Return only my holdings as a JSON array of objects with keys: "
-                "symbol, exchange, isin, qty, avg_cost, ltp, current_value, pnl, pnl_pct. JSON only."
-            ),
-        )
+        _, text = _dhan_action_call(conn, "portfolio_agent_tool", "holdings")
+        if not text.strip():
+            return []
         payload = parse_json_payload(text)
-        holdings = normalize_holdings(payload)
-        if not holdings and text.strip() and not re.search(r"\bno holdings?\b|\bzero holdings?\b", text, re.I):
-            raise MCPBrokerError(
-                "Dhan MCP portfolio_agent_tool returned non-JSON output; cannot sync holdings automatically.",
-                code="MCP_UNPARSEABLE_PORTFOLIO",
-                status_code=502,
-            )
-        return holdings
+        if isinstance(payload, list) and not payload:
+            return []
+        holdings = parse_dhan_holdings_text(text)
+        if holdings:
+            return holdings
+        if _DHAN_EMPTY_HOLDINGS_RE.search(text):
+            return []
+        raise MCPBrokerError(
+            "Dhan MCP holdings response could not be parsed; cannot sync holdings automatically.",
+            code="MCP_UNPARSEABLE_PORTFOLIO",
+            status_code=502,
+        )
 
     def get_positions(self) -> list[Position]:
         # Portfolio sync persists holdings only; positions remain broker-side.
@@ -1476,12 +1724,17 @@ class McpBrokerAdapter(BrokerAdapter):
         if self.provider == "zerodha-kite":
             rows = _kite_paginated_rows(conn, "orders", {"mode": "list"})
             return normalize_trades(rows, from_date, to_date)
-        _, text = _dhan_call(
-            conn,
-            "tradebook_agent_tool",
-            prompt=(
-                f"Return my executed trades from {from_date} to {to_date} as a JSON array with keys: "
-                "date (YYYY-MM-DD), symbol, exchange, action (BUY/SELL), qty, price, order_id. JSON only."
-            ),
+        _, text = _dhan_action_call(conn, "tradebook_agent_tool", "list")
+        trades = parse_dhan_trades_text(text, from_date, to_date)
+        if trades:
+            return trades
+        if _dhan_is_no_trades_text(text):
+            return []
+        payload = parse_json_payload(text)
+        if isinstance(payload, list) and not payload:
+            return []
+        raise MCPBrokerError(
+            "Dhan MCP tradebook response could not be parsed; cannot import trades automatically.",
+            code="MCP_UNPARSEABLE_TRADES",
+            status_code=502,
         )
-        return normalize_trades(parse_json_payload(text), from_date, to_date)

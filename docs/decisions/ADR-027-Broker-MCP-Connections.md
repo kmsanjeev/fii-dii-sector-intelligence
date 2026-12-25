@@ -15,7 +15,7 @@ broker-hosted MCP servers:
 
 | Provider | MCP endpoint | Auth model observed | Read surfaces |
 |---|---|---|---|
-| **Dhan** | `https://mcp.dhan.co/mcp` | OAuth 2.1: `/.well-known/oauth-authorization-server` with dynamic client registration (`/register`), authorization code + PKCE (`S256`), refresh tokens, public client (`token_endpoint_auth_method: none`). | Agent-style read tools: `portfolio_agent_tool`, `orderbook_agent_tool`, `tradebook_agent_tool`, `margin_agent_tool`, `market_data_agent_tool`, `historical_data_agent_tool`, `search_agent_tool`; **`trading_agent_tool`** (place/modify/cancel) and **`alerts_agent_tool`** (alerts that can place orders) are excluded |
+| **Dhan** | `https://mcp.dhan.co/mcp` | OAuth 2.1: `/.well-known/oauth-authorization-server` with dynamic client registration (`/register`), authorization code + PKCE (`S256`), refresh tokens, public client (`token_endpoint_auth_method: none`). | Action/payload read tools (live-verified: SSE responses, `action` + JSON-string `payload`): `portfolio_agent_tool` (`holdings`/`positions`/`funds`/`trades`), `orderbook_agent_tool` (`list`/`get`/`super_list`), `tradebook_agent_tool` (`list`/`by_order`), `margin_agent_tool`, `market_data_agent_tool`, `historical_data_agent_tool`, `search_agent_tool`; **`trading_agent_tool`** (place/modify/cancel) and **`alerts_agent_tool`** (alerts that can place orders) are excluded. Holdings text omits LTP/P&L, so LTP is enriched from the local NSE price cache |
 | **Zerodha Kite** | `https://mcp.kite.trade/mcp` | OAuth 2.1 (Kite MCP v0.4.0): RFC 8414 metadata (`/register`, `/authorize`, `/token`) with mandatory PKCE `S256`, public client, resource binding `https://mcp.kite.trade/mcp`, bearer JWT access tokens. **No OAuth refresh grant**; grants last at most 7 days, process-local, then re-login is required. | Grouped modes: `portfolio` (profile/margins/holdings/positions), `orders` (list/history/trades/all_trades read; place/modify/cancel mutating), `gtt` (list read; place/modify/delete mutating), `market` (quote/ltp/ohlc/historical/search/option_chain), `mutual_funds` (holdings), `session` (status; logout), `help`; **`alerts`** (can create alert-to-order baskets) and `open_kite_view` are excluded |
 | **HDFC Sky** | `https://api.hdfcsky.com/mcp` | MCP transport itself reports “requires no authentication”; the **`Login` tool** returns a HDFC Sky Open API login URL (`developer.hdfcsky.com/oapi/v1/login?api_key=…&token_id=…`) and the **same MCP session id** becomes authorised after browser login + 2FA. Until then tools return `"Your session has expired. Please login again using the login tool"`. | 18 tools observed: `fetchHoldings`, `fetchPositions`, `fetchOrders` (type), `fetchMargin`, `fetchLTP`, `getCandleData`, `search`, `fetchPopularStocks`, `fetchPriceAlerts`, research/quant-score tools; `Login` (connect only); `createPriceAlert` (mutating, excluded) |
 
@@ -62,10 +62,15 @@ The platform remains research-only: no orders, no alert creation, no silent fall
 6. **Sync engine integration.** `engines/broker/sync_engine.py` prefers the active MCP
    connection and falls back to the legacy encrypted REST credential flow when no MCP
    connection exists. Holdings/trades from HDFC `fetchHoldings` / `fetchOrders(completed)`,
-   Dhan `portfolio_agent_tool` / `tradebook_agent_tool`, and Zerodha Kite paginated
-   `portfolio(mode=holdings, type=full)` / `orders(mode=list)` are normalized into the
-   existing `Holding` / `Trade` models and persisted to `broker_holdings.csv` /
-   `transactions.csv` (CSV import and local governed EOD remain unchanged).
+   Dhan `portfolio_agent_tool(action="holdings")` / `tradebook_agent_tool(action="list")`
+   (formatted-text responses parsed into holdings/trades; holdings LTP enriched from the
+   local NSE parquet cache), and Zerodha Kite paginated `portfolio(mode=holdings, type=full)`
+   / `orders(mode=list)` are normalized into the existing `Holding` / `Trade` models and
+   persisted to `broker_holdings.csv` / `transactions.csv` (CSV import and local governed
+   EOD remain unchanged). `engines/portfolio/portfolio_engine.py` rebuilds positions from the
+   transactions ledger plus broker-synced snapshot rows for symbols not covered by the
+   ledger, so the Portfolio page shows synced holdings and totals when `transactions.csv` is
+   empty; the snapshot LTP is used as price fallback for symbols missing from the local cache.
 7. **Provider fabric truth.** `hdfc-sky` is `PROVIDER_REVIEWED` with MCP-observed
    capabilities (`HOLDINGS`, `POSITIONS`, `FUNDS`, `ORDER_HISTORY`, `LIVE_LTP`,
    `INTRADAY_HISTORY`, marked `DOCUMENTED_UNVALIDATED`); `zerodha-kite` source authority is
@@ -86,11 +91,15 @@ The platform remains research-only: no orders, no alert creation, no silent fall
   login/consent), Zerodha Kite OAuth (consent + Kite login), and HDFC Sky login + 2FA.
   Automated tests use fakes; live end-to-end sync after login is an operator-verified action
   and cannot be completed without account owner credentials/2FA.
-- **Dhan MCP portfolio tools are agent-style tools.** The adapter requests JSON-only output
-  and dynamically adapts to the tool's input schema (`query`/`prompt`/etc.). If Dhan returns
-  non-JSON prose for holdings, sync fails visibly (`MCP_UNPARSEABLE_PORTFOLIO`) rather than
-  fabricating rows; CSV import remains available. Full live validation is pending account
-  login with a funded/active Dhan account.
+- **Dhan MCP read tools are action/payload based and return formatted text.** The adapter
+  calls explicit read actions (`holdings`, `list`), parses the text blocks, and enriches
+  holdings LTP/P&L from the local NSE EOD cache because Dhan's holdings text omits LTP.
+  Unparseable holdings or tradebook text fails visibly (`MCP_UNPARSEABLE_PORTFOLIO` /
+  `MCP_UNPARSEABLE_TRADES`) rather than fabricating rows. Dhan exposes only today's trades;
+  the live no-trades response is verified, while non-empty trade text parsing is best-effort
+  until observed live. Holdings not present in the local equity cache (e.g. REITs/InvITs)
+  are valued at cost with 0 P&L. Live holdings sync verified 2026-12-25 (184 holdings, 178
+  priced from the local cache).
 - **Kite MCP grants expire** (server restarts, logout, or up to 7 days) and cannot be
   refreshed via OAuth; the user reconnects from Settings (`REAUTH REQUIRED`). Kite orders
   cover the current trading day, matching the other providers' orderbook sync.
@@ -103,16 +112,29 @@ The platform remains research-only: no orders, no alert creation, no silent fall
 
 ## Verification (2026-12-25)
 
-- `tests/test_broker_mcp.py`: **13 passed** — HDFC Login → verify → sync → disconnect, expiry
-  reauth; Dhan PKCE start/state rejection/callback/refresh/sync/blocked tools; Zerodha Kite
-  PKCE start/state rejection/callback/paginated sync/blocked tools+modes/expiry reauth
-  without refresh/session-expired reauth; encryption assertions for all providers;
-  normalizers; router + public callbacks.
-- `tests/test_broker_security.py` 3 passed; `tests/test_production_auth_enablement.py` 9
-  passed; frontend typecheck + Settings/Portfolio tests (includes Kite OAuth start + callback
-  notice) updated.
+- `tests/test_broker_mcp.py`: **18 passed** — HDFC Login → verify → sync → disconnect, expiry
+  reauth; Dhan PKCE start/state rejection/callback/refresh/sync/blocked tools+actions,
+  action-based text holdings/tradebook parsing, UTF-8 SSE decoding, tool-failure and
+  unparseable-response handling; Zerodha Kite PKCE start/state rejection/callback/paginated
+  sync/blocked tools+modes/expiry reauth without refresh/session-expired reauth; encryption
+  assertions for all providers; normalizers; router + public callbacks.
+- `tests/test_broker_holdings_portfolio.py`: **5 passed** — confidence_score_12m overlay
+  tolerance, `/api/broker/holdings` strict-JSON response, broker snapshot merge into
+  Portfolio without double counting, snapshot LTP fallback, empty snapshot, `/api/portfolio`
+  NaN-safe serialization. Combined backend suite **68 passed**
+  (`test_broker_mcp` 18 + `test_broker_holdings_portfolio` 5 + broker security 3 +
+  production auth 9 + auth governance 12 + phase 3 5 + Veda 16); frontend 64 tests passed
+  (13 files) and tsc/oxlint clean.
 - Live server checks: HDFC Sky `connect` returns a real `https://developer.hdfcsky.com/oapi/v1/login?...`
   URL from the live MCP `Login` tool; Dhan `connect` returns a real
   `https://mcp.dhan.co/authorize?...` URL from dynamic client registration; Zerodha Kite
   `connect` returns a real `https://mcp.kite.trade/authorize?...` URL from dynamic client
   registration; status endpoints remain fail-closed until browser login completes.
+- Post-login live verification (owner completed HDFC Sky login+2FA and Dhan OAuth):
+  HDFC Sky sync produced 40 holdings (LTP matching local EOD closes; later reverted to
+  disconnected in the runtime store). Dhan `POST /api/broker/sync-trades` →
+  `{"status":"DONE","broker":"dhan","connection_mode":"mcp","holdings_count":184,"trades_imported":0}`
+  in 8.9s; `/api/broker/holdings` 200 (184 rows, 178 with LTP, current value ₹35.25L, P&L
+  +₹1.94L); `/api/portfolio` 200 (184 positions, invested ₹33.31L, current value ₹35.25L,
+  P&L +₹1.94L / +5.82%); browser `/broker` and `/portfolio` render the holdings/positions
+  tables. Zerodha Kite post-login sync remains pending owner OAuth.

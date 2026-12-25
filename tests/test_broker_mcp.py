@@ -17,6 +17,8 @@ from engines.broker.base import Holding, Trade
 
 @pytest.fixture
 def isolated_broker_storage(monkeypatch, tmp_dir):
+    from engines.portfolio import portfolio_engine
+
     portfolio_dir = tmp_dir / "portfolio"
     auth_dir = tmp_dir / "auth"
     monkeypatch.setattr(sync_engine, "PORTFOLIO_DIR", portfolio_dir)
@@ -25,6 +27,12 @@ def isolated_broker_storage(monkeypatch, tmp_dir):
     monkeypatch.setattr(sync_engine, "TRANSACTIONS_CSV", portfolio_dir / "transactions.csv")
     monkeypatch.setattr(sync_engine, "SYNC_LOG", portfolio_dir / "broker_sync_log.csv")
     monkeypatch.setattr(sync_engine, "BROKER_KEY", auth_dir / "broker_credentials.key")
+    # Keep portfolio rebuild side effects inside the temp dir as well.
+    monkeypatch.setattr(portfolio_engine, "PORTFOLIO_DIR", portfolio_dir)
+    monkeypatch.setattr(portfolio_engine, "TRANSACTIONS_CSV", portfolio_dir / "transactions.csv")
+    monkeypatch.setattr(portfolio_engine, "BROKER_HOLDINGS_CSV", portfolio_dir / "broker_holdings.csv")
+    monkeypatch.setattr(portfolio_engine, "POSITIONS_CSV", portfolio_dir / "positions.csv")
+    monkeypatch.setattr(portfolio_engine, "INTEL_CSV", portfolio_dir / "portfolio_intelligence.csv")
     monkeypatch.delenv("VEDA_BROKER_CREDENTIAL_SECRET", raising=False)
     monkeypatch.setenv("VEDA_PUBLIC_BASE_URL", "http://127.0.0.1:8001")
     monkeypatch.setenv("VEDA_FRONTEND_URL", "http://localhost:5173")
@@ -253,19 +261,26 @@ def test_hdfc_expired_session_marks_reauth(monkeypatch, isolated_broker_storage)
 
 # ── Dhan MCP OAuth flow ──────────────────────────────────────────────────────
 
-def _dhan_holdings_payload() -> str:
-    return json.dumps([
-        {"symbol": "HDFCBANK", "exchange": "NSE", "isin": "INE040A01034", "qty": 4,
-         "avg_cost": 1600, "ltp": 1700, "current_value": 6800, "pnl": 400, "pnl_pct": 6.25},
-        {"symbol": "INFY", "exchange": "NSE", "qty": 2, "avg_cost": 1400, "ltp": 1500},
-    ])
+def _dhan_holdings_text() -> str:
+    return (
+        "📊 Holdings (2 securities)\n\n"
+        "HDFCBANK (ALL)\n"
+        "  Qty: 4 (avail 4, T1 0)\n"
+        "  Avg Cost: ₹1,600.00 | Invested: ₹6,400.00\n\n"
+        "INFY (ALL)\n"
+        "  Qty: 2 (avail 2, T1 0)\n"
+        "  Avg Cost: ₹1,400.00 | Invested: ₹2,800.00\n"
+    )
 
 
-def _dhan_trades_payload() -> str:
-    return json.dumps([
-        {"date": "2026-12-24", "symbol": "INFY", "exchange": "NSE", "action": "BUY",
-         "qty": 2, "price": 1400, "order_id": "D1"},
-    ])
+def _dhan_trades_text() -> str:
+    return (
+        "📜 Trades Executed Today (1 trade)\n\n"
+        "INFY\n"
+        "  Order ID: D1\n"
+        "  Trade: BUY 2 @ ₹1,400.00\n"
+        "  Time: 2026-12-24 10:15:00\n"
+    )
 
 
 def test_dhan_oauth_pkce_connect_callback_refresh_and_sync(monkeypatch, isolated_broker_storage):
@@ -296,23 +311,27 @@ def test_dhan_oauth_pkce_connect_callback_refresh_and_sync(monkeypatch, isolated
             self.session_id = None
 
         def list_tools(self):
+            schema = {"type": "object", "properties": {"action": {"type": "string"}, "payload": {"type": "string"}}, "required": ["action"]}
             return [
-                {"name": "portfolio_agent_tool", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
-                {"name": "tradebook_agent_tool", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
-                {"name": "trading_agent_tool", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}},
-                {"name": "alerts_agent_tool", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}},
+                {"name": "portfolio_agent_tool", "inputSchema": schema},
+                {"name": "tradebook_agent_tool", "inputSchema": schema},
+                {"name": "trading_agent_tool", "inputSchema": schema},
+                {"name": "alerts_agent_tool", "inputSchema": schema},
             ]
 
         def call_tool(self, name, arguments=None):
-            tool_calls.append((name, arguments or {}))
+            tool_calls.append((name, dict(arguments or {})))
             assert self.headers.get("Authorization", "").startswith("Bearer dhan-access-")
             if name == "portfolio_agent_tool":
-                return _text_result(_dhan_holdings_payload())
+                assert (arguments or {}).get("action") == "holdings"
+                return _text_result(_dhan_holdings_text())
             if name == "tradebook_agent_tool":
-                return _text_result(_dhan_trades_payload())
-            raise AssertionError(f"unexpected Dhan tool call {name}")
+                assert (arguments or {}).get("action") == "list"
+                return _text_result(_dhan_trades_text())
+            raise AssertionError(f"unexpected Dhan tool call {name} {arguments}")
 
     monkeypatch.setattr(mcp_broker, "MCPHttpClient", FakeDhanMcpClient)
+    monkeypatch.setattr(mcp_broker, "_local_ltp", lambda sym: {"HDFCBANK": 1700.0, "INFY": 1500.0}.get(sym, 0.0))
 
     started = mcp_broker.begin_dhan_connect()
     assert started["mode"] == "oauth" and started["connected"] is False
@@ -353,19 +372,40 @@ def test_dhan_oauth_pkce_connect_callback_refresh_and_sync(monkeypatch, isolated
         with pytest.raises(mcp_broker.MCPBrokerError) as exc:
             mcp_broker._dhan_call(conn, blocked, {})
         assert exc.value.code == "MCP_TOOL_BLOCKED"
+    # Read-only action guard: unknown/mutating actions are rejected before network.
+    for tool, args in (
+        ("portfolio_agent_tool", {"action": "place"}),
+        ("portfolio_agent_tool", {}),
+        ("tradebook_agent_tool", {"action": "delete"}),
+        ("orderbook_agent_tool", {"action": "modify"}),
+    ):
+        with pytest.raises(mcp_broker.MCPBrokerError) as exc:
+            mcp_broker._dhan_call(conn, tool, args)
+        assert exc.value.code == "MCP_TOOL_BLOCKED", (tool, args)
+    assert tool_calls == []
 
-    # Sync via read-only portfolio/tradebook tools.
+    # Sync via read-only action-based portfolio/tradebook tools (text output).
     sync_engine.TRANSACTIONS_CSV.parent.mkdir(parents=True, exist_ok=True)
     sync_engine.TRANSACTIONS_CSV.write_text("date,symbol,action,qty,price,notes\n", encoding="utf-8")
     result = sync_engine.run(import_trades=True, from_date="2026-12-01", to_date="2026-12-31")
     assert result["status"] == "DONE", result
     assert result["broker"] == "dhan" and result["connection_mode"] == "mcp"
     assert result["holdings_count"] == 2 and result["trades_imported"] == 1
-    assert [c[0] for c in tool_calls] == ["portfolio_agent_tool", "tradebook_agent_tool"]
-    portfolio_args = tool_calls[0][1]
-    assert set(portfolio_args) == {"query"} and "JSON" in portfolio_args["query"]
+    assert tool_calls == [
+        ("portfolio_agent_tool", {"action": "holdings", "payload": "{}"}),
+        ("tradebook_agent_tool", {"action": "list", "payload": "{}"}),
+    ]
     saved = pd.read_csv(sync_engine.BROKER_HOLDINGS)
     assert set(saved["symbol"]) == {"HDFCBANK", "INFY"}
+    hdfcbank = saved[saved["symbol"] == "HDFCBANK"].iloc[0]
+    assert int(hdfcbank["qty"]) == 4 and float(hdfcbank["avg_cost"]) == 1600.0
+    assert float(hdfcbank["ltp"]) == 1700.0 and float(hdfcbank["current_value"]) == 6800.0
+    assert float(hdfcbank["pnl"]) == 400.0
+    # Portfolio rebuild picks up broker-synced holdings (transactions.csv is empty).
+    from engines.portfolio import portfolio_engine
+    intel = portfolio_engine.load_intelligence()
+    assert set(intel["symbol"]) == {"HDFCBANK", "INFY"}
+    assert float(intel[intel["symbol"] == "INFY"].iloc[0]["current_value"]) == 3000.0
 
     # Simulate expiry: next call refreshes the token and updates encrypted store.
     store = mcp_broker._load_store()
@@ -731,3 +771,129 @@ def test_kite_mcp_connect_and_public_callback_routes(monkeypatch, isolated_broke
     denied = client.get("/api/broker/mcp/zerodha-kite/callback", params={"error": "access_denied"}, follow_redirects=False)
     assert denied.status_code == 302
     assert denied.headers["location"] == "http://localhost:5173/settings?broker=zerodha-kite&mcp=error&reason=oauth_denied"
+
+
+# ── Dhan text parsing / SSE decoding / tool error handling ───────────────────
+
+def test_parse_dhan_holdings_text_with_ltp_lookup_and_fallbacks():
+    text = (
+        "📊 Holdings (4 securities)\n\n"
+        "RELIANCE (ALL)\n"
+        "  Qty: 15 (avail 15, T1 0)\n"
+        "  Avg Cost: ₹1,417.05 | Invested: ₹21,255.69\n\n"
+        "MAHKTECH (ALL)\n"
+        "  Qty: 72 (avail 72, T1 0)\n"
+        "  Avg Cost: ₹21.77 | Invested: ₹1,567.44\n\n"
+        "NOCOST (NSE)\n"
+        "  Qty: 5 (avail 5, T1 0)\n"
+        "  Invested: ₹1,000.00\n\n"
+        "ZEROQTY (ALL)\n"
+        "  Qty: 0 (avail 0, T1 0)\n"
+        "  Avg Cost: ₹100.00 | Invested: ₹0.00\n"
+    )
+    lookup = {"RELIANCE": 1500.0, "NOCOST": 250.0}
+    holdings = mcp_broker.parse_dhan_holdings_text(text, ltp_lookup=lambda s: lookup.get(s, 0.0))
+    assert [h.symbol for h in holdings] == ["RELIANCE", "MAHKTECH", "NOCOST"]
+    rel = holdings[0]
+    assert rel.qty == 15 and rel.avg_cost == 1417.05 and rel.ltp == 1500.0
+    assert rel.current_value == 22500.0 and rel.pnl == 1244.25 and rel.pnl_pct == 5.85
+    # No LTP available: value falls back to invested, P&L 0 (not fabricated).
+    mkt = holdings[1]
+    assert mkt.ltp == 0.0 and mkt.current_value == 1567.44 and mkt.pnl == 0.0
+    # Avg cost derived from invested when Avg Cost is missing; exchange honoured.
+    nocost = holdings[2]
+    assert nocost.avg_cost == 200.0 and nocost.exchange == "NSE"
+    assert nocost.ltp == 250.0 and nocost.current_value == 1250.0 and nocost.pnl == 250.0
+
+
+def test_parse_dhan_holdings_json_shape():
+    payload = json.dumps({"data": [{"symbol": "INFY", "qty": 2, "avg_cost": 1400, "ltp": 1500}]})
+    holdings = mcp_broker.parse_dhan_holdings_text(payload, ltp_lookup=lambda s: 0.0)
+    assert len(holdings) == 1 and holdings[0].symbol == "INFY" and holdings[0].pnl == 200.0
+
+
+def test_parse_dhan_trades_text_formats():
+    assert mcp_broker.parse_dhan_trades_text("📜 No trades executed today.") == []
+    assert mcp_broker.parse_dhan_trades_text("📋 No orders found for today.") == []
+    assert mcp_broker._dhan_is_no_trades_text("📜 No trades executed today.") is True
+    assert mcp_broker._dhan_is_no_trades_text("random output") is False
+
+    json_trades = json.dumps([{"orderId": "J1", "tradingSymbol": "TCS", "transactionType": "SELL",
+                               "filledQty": 1, "averagePrice": 3200, "orderDate": "2026-12-24", "status": "COMPLETE"}])
+    parsed = mcp_broker.parse_dhan_trades_text(json_trades, "2026-12-01", "2026-12-31")
+    assert [(t.symbol, t.action, t.qty, t.price) for t in parsed] == [("TCS", "SELL", 1, 3200.0)]
+
+    text = (
+        "📜 Trades Executed Today (2 trades)\n\n"
+        "RELIANCE\n"
+        "  Order ID: A1\n"
+        "  Side: BUY | Qty: 10 | Price: ₹1,420.50\n"
+        "  Time: 2026-12-24 10:15:00\n\n"
+        "INFY\n"
+        "  orderId: A2\n"
+        "  SELL 5 @ 1,500.00\n"
+        "  Date: 25/12/2026\n"
+    )
+    parsed = mcp_broker.parse_dhan_trades_text(text, "2026-12-01", "2026-12-31")
+    assert [(t.symbol, t.action, t.qty, t.price, t.date, t.order_id) for t in parsed] == [
+        ("RELIANCE", "BUY", 10, 1420.5, "2026-12-24", "A1"),
+        ("INFY", "SELL", 5, 1500.0, "2026-12-25", "A2"),
+    ]
+    assert mcp_broker.parse_dhan_trades_text(text, "2026-12-25", "2026-12-31") == [parsed[1]]
+
+
+def test_mcp_http_sse_decodes_utf8_rupee_and_emoji():
+    class FakeSseResponse:
+        headers = {"content-type": "text/event-stream; charset=utf-8"}
+        encoding = "ISO-8859-1"
+
+        def iter_lines(self, decode_unicode=False):
+            assert decode_unicode is False
+            payload = {"jsonrpc": "2.0", "id": 7, "result": {"content": [{"type": "text", "text": "📊 ₹1,417.05"}]}}
+            yield b"event: message"
+            yield ("data: " + json.dumps(payload, ensure_ascii=False)).encode("utf-8")
+            yield b""
+
+    msg = mcp_broker.MCPHttpClient._read_jsonrpc(FakeSseResponse(), 7)
+    assert msg["result"]["content"][0]["text"] == "📊 ₹1,417.05"
+
+
+def test_dhan_tool_failure_text_and_unparseable_responses(monkeypatch, isolated_broker_storage):
+    store = mcp_broker._load_store()
+    store["connections"]["dhan"] = {
+        "provider": "dhan", "mode": "mcp", "connected": True, "connected_at": "2026-12-25T00:00:00",
+        "oauth": {"client_id": "c1", "access_token": "dhan-live-1", "refresh_token": "r1",
+                  "expires_at": time.time() + 3600},
+    }
+    store["active_provider"] = "dhan"
+    mcp_broker._save_store(store)
+
+    replies: list[dict] = []
+
+    class FakeDhanClient:
+        def __init__(self, url, *, headers=None, **_kwargs):
+            self.url = url
+            self.headers = headers or {}
+
+        def call_tool(self, name, arguments=None):
+            return replies.pop(0)
+
+    monkeypatch.setattr(mcp_broker, "MCPHttpClient", FakeDhanClient)
+    conn = mcp_broker.get_active_connection()
+
+    # Dhan failures are isError=false text starting with ❌ → visible tool error.
+    replies.append(_text_result("❌ Portfolio Agent failed: Unknown action: 'x'."))
+    with pytest.raises(mcp_broker.MCPBrokerError) as exc:
+        mcp_broker._dhan_action_call(conn, "portfolio_agent_tool", "holdings")
+    assert exc.value.code == "MCP_TOOL_ERROR"
+
+    # Unparseable holdings/tradebook text must fail loudly, not fabricate rows.
+    replies.append(_text_result("some unexpected prose without blocks"))
+    with pytest.raises(mcp_broker.MCPBrokerError) as exc:
+        mcp_broker.McpBrokerAdapter(conn).get_holdings()
+    assert exc.value.code == "MCP_UNPARSEABLE_PORTFOLIO"
+
+    replies.append(_text_result("unrecognized trades output 123"))
+    with pytest.raises(mcp_broker.MCPBrokerError) as exc:
+        mcp_broker.McpBrokerAdapter(conn).get_trade_history("2026-12-01", "2026-12-31")
+    assert exc.value.code == "MCP_UNPARSEABLE_TRADES"

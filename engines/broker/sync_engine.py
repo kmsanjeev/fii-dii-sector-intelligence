@@ -268,7 +268,7 @@ def _save_holdings(holdings: list[Holding]) -> None:
     logger.info("[Broker] Saved %d holdings to %s", len(holdings), BROKER_HOLDINGS)
 
 
-def _merge_trades(trades: list[Trade]) -> int:
+def _merge_trades(trades: list[Trade], broker: str = "dhan") -> int:
     """
     Append new trades from broker into transactions.csv (dedup by date+symbol+action+qty+price).
     Returns count of new rows added.
@@ -282,7 +282,7 @@ def _merge_trades(trades: list[Trade]) -> int:
         "action": t.action,
         "qty":    t.qty,
         "price":  t.price,
-        "notes":  f"dhan:{t.order_id}" if t.order_id else "broker-import",
+        "notes":  f"{broker}:{t.order_id}" if t.order_id else "broker-import",
     } for t in trades])
 
     PORTFOLIO_DIR.mkdir(parents=True, exist_ok=True)
@@ -366,7 +366,7 @@ def run(import_trades: bool = False,
             end   = to_date   or datetime.now().strftime("%Y-%m-%d")
             start = from_date or (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
             trades = adapter.get_trade_history(start, end)
-            trades_imported = _merge_trades(trades)
+            trades_imported = _merge_trades(trades, broker=broker)
 
         # Trigger portfolio rebuild so intelligence overlay is fresh
         try:
@@ -468,41 +468,68 @@ def get_status() -> dict:
 
 # ── Overlay intelligence on broker holdings ────────────────────────────────────
 
+def _read_optional_csv(path: Path) -> Optional[pd.DataFrame]:
+    """Best-effort CSV load for intelligence overlays; never raises."""
+    if not path.exists():
+        return None
+    try:
+        return pd.read_csv(path)
+    except Exception as exc:  # noqa: BLE001 - an overlay must never break broker holdings
+        logger.warning("[Broker] Skipping %s overlay: %s", path.name, type(exc).__name__)
+        return None
+
+
 def overlay_intelligence(holdings_df: pd.DataFrame) -> pd.DataFrame:
     """
     Join broker holdings with intelligence outputs.
-    Same columns as Portfolio page for consistency.
+    Same columns as Portfolio page for consistency. Each overlay source is
+    optional and schema-tolerant: a missing/renamed column never breaks the
+    /api/broker/holdings response.
     """
     if holdings_df.empty:
         return holdings_df
 
     df = holdings_df.copy()
-    df["symbol"] = df["symbol"].str.strip().str.upper()
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
 
     bull_csv  = cfg.INTELLIGENCE_DIR / "bull_run_probability.csv"
     ml_csv    = cfg.INTELLIGENCE_DIR / "ml_bull_run_scores.csv"
     conf_csv  = cfg.INTELLIGENCE_DIR / "corporate_confidence_scores.csv"
     rot_csv   = cfg.INTELLIGENCE_DIR / "sector_rotation_intelligence.csv"
 
-    if bull_csv.exists():
-        bull = pd.read_csv(bull_csv, usecols=["symbol", "label", "bull_run_score", "sector"])
-        bull["symbol"] = bull["symbol"].str.strip().str.upper()
-        df = df.merge(bull, on="symbol", how="left")
+    bull = _read_optional_csv(bull_csv)
+    bull_cols = ["symbol", "label", "bull_run_score"] + (["sector"] if "sector" not in df.columns else [])
+    if bull is not None and set(bull_cols).issubset(bull.columns):
+        bull = bull[bull_cols].copy()
+        bull["symbol"] = bull["symbol"].astype(str).str.strip().str.upper()
+        df = df.merge(bull.drop_duplicates("symbol"), on="symbol", how="left")
 
-    if ml_csv.exists():
-        ml = pd.read_csv(ml_csv, usecols=["symbol", "ml_bull_run_score"])
-        ml["symbol"] = ml["symbol"].str.strip().str.upper()
-        df = df.merge(ml, on="symbol", how="left")
+    ml = _read_optional_csv(ml_csv)
+    if ml is not None and {"symbol", "ml_bull_run_score"}.issubset(ml.columns):
+        ml = ml[["symbol", "ml_bull_run_score"]].copy()
+        ml["symbol"] = ml["symbol"].astype(str).str.strip().str.upper()
+        df = df.merge(ml.drop_duplicates("symbol"), on="symbol", how="left")
 
-    if conf_csv.exists():
-        conf = pd.read_csv(conf_csv, usecols=["symbol", "confidence_score"])
-        conf["symbol"] = conf["symbol"].str.strip().str.upper()
-        df = df.merge(conf, on="symbol", how="left")
+    conf = _read_optional_csv(conf_csv)
+    if conf is not None and "symbol" in conf.columns:
+        # Corporate confidence column was renamed to confidence_score_12m in
+        # the current pipeline output; accept either name.
+        score_col = next((c for c in ("confidence_score", "confidence_score_12m") if c in conf.columns), None)
+        if score_col:
+            conf = conf[["symbol", score_col]].copy()
+            conf["symbol"] = conf["symbol"].astype(str).str.strip().str.upper()
+            conf = conf.rename(columns={score_col: "confidence_score"})
+            df = df.merge(conf.drop_duplicates("symbol"), on="symbol", how="left")
 
-    if rot_csv.exists():
-        rot = pd.read_csv(rot_csv, usecols=["sector", "rotation_signal"])
-        if "sector" in df.columns:
-            df = df.merge(rot, on="sector", how="left")
+    rot = _read_optional_csv(rot_csv)
+    if rot is not None and {"sector", "rotation_signal"}.issubset(rot.columns) and "sector" in df.columns:
+        rot = rot[["sector", "rotation_signal"]].copy()
+        rot["sector"] = rot["sector"].astype(str)
+        df = df.merge(rot.drop_duplicates("sector"), on="sector", how="left")
+
+    for col in ("label", "bull_run_score", "ml_bull_run_score", "confidence_score", "rotation_signal"):
+        if col not in df.columns:
+            df[col] = None
 
     df["key_signal"] = df.apply(_key_signal, axis=1)
     return df

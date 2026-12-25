@@ -1842,11 +1842,14 @@ broker-sync strip + Phase 3 slice 2: ADR-026 broker evaluation decision
 preflight/runbook/config hardening + broker MCP addendum (ADR-027: Dhan MCP
 OAuth 2.1 PKCE + Zerodha Kite MCP OAuth 2.1 PKCE + HDFC Sky MCP Login/2FA
 read-only connections, encrypted auth store, allowlists incl. Kite tool+mode
-guards, sync engine/fabric/UI integration); 51 RSI backend / 66 CA
-regression / 12 auth-governance / 9 production-auth / 13 broker-mcp /
-64 frontend tests; operator follow-ups: interactive Dhan/Zerodha Kite/HDFC
-Sky MCP browser login + 2FA + post-login sync check, Dhan Data API activation
-(REST/intraday), production deployment env/HTTPS auth enablement)
+guards, sync engine/fabric/UI integration) + broker live-sync fixes (Dhan
+action-based text parsing + UTF-8 SSE + local LTP enrichment, overlay
+confidence_score_12m 500 fix, Portfolio broker-snapshot merge + NaN-safe JSON,
+live Dhan 184-holding sync verified); 51 RSI backend / 66 CA regression /
+12 auth-governance / 9 production-auth / 18 broker-mcp / 5 broker-holdings-
+portfolio / 64 frontend tests; operator follow-ups: reconnect HDFC Sky for a
+fresh live sync, complete Zerodha Kite OAuth + sync check, Dhan Data API
+activation (REST/intraday), production deployment env/HTTPS auth enablement)
 
 ---
 
@@ -2045,13 +2048,26 @@ and mutating modes; sync engine prefers active MCP connection; provider fabric
 adds `mcp-dhan`/`mcp-hdfc-sky`/`mcp-zerodha-kite`, HDFC Sky is
 `PROVIDER_REVIEWED` with 6 capabilities and Kite adds `MCP_OAUTH_PKCE`;
 Settings/Broker/Portfolio UI flows; `VEDA_PUBLIC_BASE_URL` +
-`VEDA_FRONTEND_URL`; 13 broker-mcp tests, 64 frontend tests; live connect URLs
-verified (HDFC login URL + pending verify, Dhan authorize PKCE URL, Kite
-authorize PKCE URL).
+`VEDA_FRONTEND_URL`; 18 broker-mcp + 5 broker-holdings-portfolio tests,
+64 frontend tests; live connect URLs verified (HDFC login URL + pending verify,
+Dhan authorize PKCE URL, Kite authorize PKCE URL).
 
-External operator follow-ups: (1) interactive Dhan/Zerodha Kite/HDFC Sky MCP
-browser login + 2FA to complete connection and validate post-login
-holdings/trades sync; (2) activate Dhan Data API plan and rerun RX1 validation;
+Broker live-sync fixes (2026-12-25 evening, after owner connected Dhan + HDFC
+Sky): Dhan MCP read tools are action/payload based and return formatted text →
+action guards, holdings/tradebook text parsers, local-cache LTP enrichment, UTF-8
+SSE decoding; `confidence_score_12m` overlay tolerance + strict-JSON
+`/api/broker/holdings`; `portfolio_engine.rebuild()` merges broker snapshot
+positions for symbols not in the transactions ledger (snapshot LTP fallback);
+`/api/portfolio` NaN-safe strict JSON. Live verified: Dhan `sync-trades` → DONE
+184 holdings / 0 trades (~8.9 s), `/api/broker/holdings` 200 (178 priced),
+`/api/portfolio` 200 (184 positions, invested ₹33.31L, value ₹35.25L, P&L
++₹1.94L/+5.82%), browser Broker/Portfolio tables render.
+
+External operator follow-ups: (1) reconnect HDFC Sky (disconnected in runtime
+store) for a fresh live sync; complete Zerodha Kite OAuth + post-login sync
+check (Dhan live holdings sync verified; Dhan non-empty tradebook text is
+best-effort until observed; 6 Dhan REIT/InvIT holdings absent from local cache
+valued at cost); (2) activate Dhan Data API plan and rerun RX1 validation;
 (3) set production deployment env/HTTPS (including
 `VEDA_PUBLIC_BASE_URL`/`VEDA_FRONTEND_URL`) per the auth runbook (local stays
 auth-disabled).

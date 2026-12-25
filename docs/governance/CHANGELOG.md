@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## 2026-12-25 - BROKER-SYNC-LIVE-FIXES
+
+Post-login fixes after owner connected Dhan and HDFC Sky:
+- **Dhan MCP read tools are action/payload based** (`{"action":"holdings","payload":"{}"}` /
+  `{"action":"list","payload":"{}"}`), not natural-language prompts. `_dhan_call` now guards
+  allowed actions per tool (`DHAN_ALLOWED_ACTIONS`), `_dhan_action_call` builds read actions,
+  and formatted-text holdings/tradebook responses are parsed
+  (`parse_dhan_holdings_text`, `parse_dhan_trades_text`). Holdings LTP/P&L is enriched from
+  the local NSE parquet cache (Dhan's holdings text omits LTP). Dhan `❌` error text
+  (`isError=false`) now raises `MCP_TOOL_ERROR`; unparseable holdings/trades raise
+  `MCP_UNPARSEABLE_PORTFOLIO` / `MCP_UNPARSEABLE_TRADES`; "No trades executed today." imports
+  0 trades.
+- **SSE UTF-8 fix**: `MCPHttpClient._read_jsonrpc` decoded `text/event-stream` chunks as
+  ISO-8859-1 (requests default), mangling `₹`/emoji in Dhan tool text; now decodes bytes as
+  UTF-8.
+- **`/api/broker/holdings` 500 fix**: `sync_engine.overlay_intelligence` required
+  `confidence_score` but the pipeline emits `confidence_score_12m`, and any overlay read
+  error crashed the endpoint. Overlays are now optional/schema-tolerant and the endpoint
+  returns strict JSON via `to_json`/`loads`.
+- **Portfolio shows broker-synced holdings**: `portfolio_engine.rebuild()` merges
+  `broker_holdings.csv` snapshot positions for symbols not in the transactions ledger
+  (`broker_snapshot_positions`), using the snapshot LTP as price fallback. `/api/portfolio`
+  now serialises NaN intelligence gaps as `null` (strict JSON) instead of 500ing.
+- **Trade notes** carry the actual broker prefix (`hdfc-sky:` / `zerodha-kite:` / `dhan:`).
+- Live verified: Dhan `sync-trades` → `DONE`, 184 holdings in ~8.9 s, 0 trades (none today),
+  `/api/broker/holdings` 200 (178 priced), `/api/portfolio` 40→184 positions with totals
+  (invested ₹33.31L, value ₹35.25L, P&L +₹1.94L/+5.82%); browser Broker/Portfolio tables
+  render. HDFC Sky's earlier 40-holding sync matched local EOD closes; HDFC is disconnected
+  in the runtime store and needs reconnect for a fresh sync.
+- Tests: `tests/test_broker_mcp.py` 18 passed; `tests/test_broker_holdings_portfolio.py`
+  5 passed (new); combined backend 68 passed; frontend 3 files / 19 tests re-checked (full
+  suite 64 passed), tsc/oxlint clean. Docs: ADR-027, BROKER_MCP_CONNECTIONS, RSI_CROSS,
+  MODULE_REGISTRY.
+
 ## 2026-12-25 - BROKER-MCP-CONNECTIONS
 
 - Added official read-only broker MCP connections (ADR-027, partially supersedes ADR-026):

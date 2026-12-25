@@ -10,6 +10,7 @@ POST /api/broker/import-csv      upload holdings/trades CSV (no API key needed)
 DELETE /api/broker/auth          clear stored credentials
 """
 
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -131,7 +132,8 @@ def get_broker_holdings():
         return {"holdings": [], "total": 0, "last_synced": None,
                 "message": "No holdings synced yet. Click Sync to pull from broker."}
     enriched = overlay_intelligence(df)
-    records  = enriched.where(enriched.notna(), None).to_dict(orient="records")
+    # to_json/loads normalises NaN → null and numpy scalars → JSON-native types.
+    records  = json.loads(enriched.to_json(orient="records"))
     last_synced = str(df["last_synced"].iloc[0]) if "last_synced" in df.columns else None
     return {
         "holdings":    records,

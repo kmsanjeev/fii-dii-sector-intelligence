@@ -287,13 +287,18 @@ no-broker-MCP / HDFC-rejected points for read-only MCP); operations guide in
   the active MCP connection.
 
 **Verification (2026-12-25)**
-- Backend: `tests/test_broker_mcp.py` **13 passed** (HDFC login→verify→sync→disconnect + expiry
-  reauth; Dhan PKCE/state/callback/refresh/sync + blocked tools; Zerodha Kite PKCE/state/callback/
-  paginated holdings+orders sync/blocked tools+modes/expiry reauth without refresh/session-expired
-  reauth; encrypted-store assertions; normalizers; router + public callback contract); plus
-  `test_broker_security.py` 3, `test_production_auth_enablement.py` 9, `test_auth_governance.py`
-  12, `test_phase3_platform_revamp.py` 5, `test_veda_opencode_nvidia_providers.py` 16 →
-  **58 passed**; `py_compile` clean.
+- Backend: `tests/test_broker_mcp.py` **18 passed** (HDFC login→verify→sync→disconnect + expiry
+  reauth; Dhan PKCE/state/callback/refresh/sync + blocked tools/actions + action-based text
+  holdings/tradebook parsing + UTF-8 SSE decoding + tool-failure/unparseable handling;
+  Zerodha Kite PKCE/state/callback/paginated holdings+orders sync/blocked tools+modes/expiry
+  reauth without refresh/session-expired reauth; encrypted-store assertions; normalizers;
+  router + public callback contract); `tests/test_broker_holdings_portfolio.py` **5 passed**
+  (overlay `confidence_score_12m` tolerance, strict-JSON `/api/broker/holdings`, broker
+  snapshot merge into Portfolio without double counting, snapshot LTP fallback, empty
+  snapshot, NaN-safe `/api/portfolio`); plus `test_broker_security.py` 3,
+  `test_production_auth_enablement.py` 9, `test_auth_governance.py` 12,
+  `test_phase3_platform_revamp.py` 5, `test_veda_opencode_nvidia_providers.py` 16 →
+  **68 passed**; `py_compile` clean.
 - Frontend: **13 files / 64 tests passed** (SettingsPage 8 incl. Dhan MCP connect/OAuth open,
   Zerodha Kite MCP connect/OAuth open + callback banner, HDFC connect+verify, callback banner,
   connected/disconnect); `tsc -p tsconfig.app.json --noEmit` clean; targeted `oxlint` exit 0.
@@ -307,9 +312,30 @@ no-broker-MCP / HDFC-rejected points for read-only MCP); operations guide in
   `/settings?broker=<provider>&mcp=error&reason=oauth_denied`; unsupported provider → 400;
   `/api/broker/providers` shows HDFC Sky 6 capabilities and Kite `MCP_OAUTH_PKCE`; browser
   `/settings` renders all three MCP connect buttons with zero console errors.
-- **Pending operator action:** complete interactive Dhan OAuth / Zerodha Kite OAuth / HDFC Sky
-  login + 2FA in the browser to finish connection and validate post-login holdings/trades sync
-  (not automated; no account credentials handled by the platform).
+
+**Post-login live fixes (2026-12-25 evening — owner connected Dhan + HDFC Sky)**
+- HDFC Sky sync produced 40 holdings with values matching local NSE EOD closes, but Broker
+  `/api/broker/holdings` returned 500 (`overlay_intelligence` expected `confidence_score` while
+  the pipeline emits `confidence_score_12m`) and Portfolio showed 0 positions/₹0 because
+  `portfolio_engine.rebuild()` only read `transactions.csv`. Dhan sync failed
+  (`MCP_UNPARSEABLE_PORTFOLIO`) because Dhan's "agent" tools are action/payload based and
+  return formatted text (plus SSE responses were decoded as ISO-8859-1, mangling `₹`/emoji).
+- Fixes: Dhan action calls (`portfolio_agent_tool action=holdings`,
+  `tradebook_agent_tool action=list`) with read-only action guards, text holdings/trades
+  parsers and local-cache LTP enrichment; UTF-8 SSE decoding; Dhan `❌` text treated as
+  `MCP_TOOL_ERROR`; schema-tolerant overlays + strict-JSON `/api/broker/holdings`;
+  `portfolio_engine.rebuild()` merges `broker_holdings.csv` snapshot positions for symbols not
+  in the transactions ledger using snapshot LTP fallback; `/api/portfolio` NaN-safe strict
+  JSON; trade notes use the real broker prefix.
+- Live verified: `POST /api/broker/sync-trades` (active Dhan) → `DONE`, `holdings_count: 184`,
+  `trades_imported: 0` (~8.9 s); `/api/broker/holdings` 200 (184 rows, 178 with LTP, value
+  ₹35.25L, P&L +₹1.94L); `/api/portfolio` 200 (184 positions, invested ₹33.31L, value ₹35.25L,
+  P&L +₹1.94L / +5.82%, avg bull score 48.7); browser `/broker` and `/portfolio` render the
+  tables (6 Dhan REIT/InvIT holdings absent from local cache are valued at cost with 0 P&L).
+- **Remaining operator action:** HDFC Sky was later disconnected in the runtime store — reconnect
+  from Settings to sync HDFC Sky again; complete Zerodha Kite OAuth and test its sync; Dhan
+  non-empty tradebook text format is parsed best-effort until a trading day with fills is
+  observed.
 
 ---
 
@@ -519,7 +545,8 @@ tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions 
 - [x] Phase 3 slice 1: TTS prefetch lazy-gating + DataControl/Settings/Portfolio functional revamp (auth hardening done separately)
 - [x] Phase 3 slice 2: broker MCP/REST evaluation decision (ADR-026) + production auth preflight/runbook/config hardening
 - [x] Broker MCP addendum (ADR-027): Dhan MCP OAuth-PKCE + Zerodha Kite MCP OAuth-PKCE + HDFC Sky MCP Login/2FA read-only connections; encrypted auth store, allowlists (Kite tool+mode guards), sync engine/fabric/UI integration
-- [ ] External operator follow-ups: interactive Dhan/Zerodha Kite/HDFC Sky MCP browser login/2FA + post-login sync check; Dhan Data API entitlement activation (REST/intraday); production deployment env/HTTPS auth enablement
+- [x] Broker MCP live-sync fixes: Dhan action-based text parsing + UTF-8 SSE + local LTP enrichment; overlay `confidence_score_12m` 500 fix; Portfolio broker-snapshot merge + NaN-safe JSON; live Dhan 184-holding sync and browser tables verified
+- [ ] External operator follow-ups: reconnect HDFC Sky for a fresh live sync (disconnected in runtime store); complete Zerodha Kite OAuth + post-login sync check; Dhan Data API entitlement activation (REST/intraday); production deployment env/HTTPS auth enablement
 
 ---
 

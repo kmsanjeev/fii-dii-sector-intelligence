@@ -12,6 +12,8 @@ POST   /api/portfolio/import            -- Phase PF-1: bulk-import transactions 
 """
 
 import io
+import json
+import math
 from typing import Annotated
 
 import pandas as pd
@@ -58,15 +60,33 @@ class ActionResponse(BaseModel):
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
+def _json_safe(value):
+    """Recursively convert numpy/NaN values into strict-JSON-safe Python types."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if hasattr(value, "item") and not isinstance(value, (str, bytes, int, float, bool)):
+        try:
+            return _json_safe(value.item())
+        except Exception:  # noqa: BLE001
+            return value
+    return value
+
+
 @router.get("")
 def get_portfolio():
     intel     = load_intelligence()
     analytics = compute_analytics(intel)
+    # to_json/loads normalises NaN → null and numpy scalars → JSON-native types
+    # (intelligence CSV gaps like missing ML scores would otherwise 500 here).
     positions = (
-        intel.where(pd.notnull(intel), None).to_dict(orient="records")
+        json.loads(intel.to_json(orient="records"))
         if not intel.empty else []
     )
-    return {"analytics": analytics, "positions": positions}
+    return {"analytics": _json_safe(analytics), "positions": positions}
 
 
 @router.get("/governed")

@@ -10,6 +10,7 @@ Derived (rebuilt on every transaction + daily pipeline):
   data/portfolio/portfolio_intelligence.csv
 """
 
+import re
 import shutil
 from datetime import date
 from pathlib import Path
@@ -29,10 +30,11 @@ logger = get_logger(__name__)
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 
-PORTFOLIO_DIR    = cfg.DATA_DIR / "portfolio"
-TRANSACTIONS_CSV = PORTFOLIO_DIR / "transactions.csv"
-POSITIONS_CSV    = PORTFOLIO_DIR / "positions.csv"
-INTEL_CSV        = PORTFOLIO_DIR / "portfolio_intelligence.csv"
+PORTFOLIO_DIR        = cfg.DATA_DIR / "portfolio"
+TRANSACTIONS_CSV     = PORTFOLIO_DIR / "transactions.csv"
+BROKER_HOLDINGS_CSV  = PORTFOLIO_DIR / "broker_holdings.csv"
+POSITIONS_CSV        = PORTFOLIO_DIR / "positions.csv"
+INTEL_CSV            = PORTFOLIO_DIR / "portfolio_intelligence.csv"
 
 # Intelligence sources (read-only -- G-D-01)
 BULL_RUN_CSV   = cfg.INTELLIGENCE_DIR / "bull_run_probability.csv"
@@ -229,6 +231,82 @@ def compute_positions(txns: pd.DataFrame) -> pd.DataFrame:
     return df.round({"avg_cost": 4, "invested": 2})
 
 
+# ── Broker-synced holdings snapshot ──────────────────────────────────────────
+
+def load_broker_snapshot() -> pd.DataFrame:
+    """Read the broker-synced holdings snapshot (broker_holdings.csv), if any."""
+    if not BROKER_HOLDINGS_CSV.exists():
+        return pd.DataFrame()
+    try:
+        df = pd.read_csv(BROKER_HOLDINGS_CSV)
+    except Exception as exc:  # noqa: BLE001 - snapshot is optional for portfolio views
+        logger.warning("[Portfolio] Broker holdings snapshot unreadable: %s", type(exc).__name__)
+        return pd.DataFrame()
+    if df.empty or "symbol" not in df.columns or "qty" not in df.columns:
+        return pd.DataFrame()
+    df = df.copy()
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+    for col in ("qty", "avg_cost", "ltp", "current_value"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.dropna(subset=["symbol", "qty"])
+    df = df[df["symbol"].str.len() > 0]
+    return df.drop_duplicates("symbol", keep="first")
+
+
+def broker_snapshot_positions(txn_symbols: set[str]) -> pd.DataFrame:
+    """Positions from the broker snapshot for symbols not governed by transactions.
+
+    The transaction ledger stays authoritative for any symbol it mentions; the
+    broker snapshot fills in the rest (e.g. a freshly synced broker portfolio
+    with an empty transactions.csv) so Portfolio totals/positions reflect synced
+    broker holdings instead of showing zero.
+    """
+    snap = load_broker_snapshot()
+    if snap.empty:
+        return pd.DataFrame(columns=POSITION_COLS)
+    rows: list[dict] = []
+    for _, r in snap.iterrows():
+        symbol = str(r["symbol"])
+        if symbol in txn_symbols:
+            continue
+        qty = float(r.get("qty") or 0.0)
+        if not np.isfinite(qty) or qty <= 0:
+            continue
+        avg_cost = float(r.get("avg_cost") or 0.0)
+        if not np.isfinite(avg_cost) or avg_cost <= 0:
+            continue
+        synced_raw = str(r.get("last_synced") or "").strip()
+        match = re.match(r"^(\d{4}-\d{2}-\d{2})", synced_raw)
+        synced_date = match.group(1) if match else date.today().isoformat()
+        rows.append({
+            "symbol":           symbol,
+            "qty":              qty,
+            "avg_cost":         round(avg_cost, 4),
+            "invested":         round(qty * avg_cost, 2),
+            "first_bought":     synced_date,
+            "last_action_date": synced_date,
+        })
+    if not rows:
+        return pd.DataFrame(columns=POSITION_COLS)
+    return pd.DataFrame(rows, columns=POSITION_COLS)
+
+
+def _broker_ltp_map() -> dict[str, float]:
+    snap = load_broker_snapshot()
+    if snap.empty or "ltp" not in snap.columns:
+        return {}
+    out: dict[str, float] = {}
+    for _, r in snap.iterrows():
+        try:
+            value = float(r.get("ltp"))
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(value) and value > 0:
+            out[str(r["symbol"])] = value
+    return out
+
+
 # ── Pricing ───────────────────────────────────────────────────────────────────
 
 def _get_ltp(symbol: str) -> float | None:
@@ -254,11 +332,19 @@ def overlay_intelligence(positions: pd.DataFrame) -> pd.DataFrame:
         return positions.copy()
 
     df = positions.copy()
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
     for col in ("qty", "avg_cost", "invested"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Current prices
-    ltps            = {sym: _get_ltp(sym) for sym in df["symbol"]}
+    # Current prices: broker-synced LTP first (freshest broker snapshot), then
+    # the local EOD parquet cache for transaction-only symbols.
+    broker_ltps = _broker_ltp_map()
+    ltps: dict[str, float | None] = {}
+    for sym in df["symbol"]:
+        value = broker_ltps.get(sym)
+        if value is None:
+            value = _get_ltp(sym)
+        ltps[sym] = value
     df["ltp"]           = df["symbol"].map(ltps)
     df["current_value"] = df["qty"] * df["ltp"]
     df["unrealized_pnl"] = df["current_value"] - df["invested"]
@@ -404,14 +490,29 @@ def compute_analytics(intel: pd.DataFrame) -> dict:
 # ── Rebuild ───────────────────────────────────────────────────────────────────
 
 def rebuild() -> bool:
-    """Full rebuild: transactions -> positions -> intelligence. Called after every mutation."""
+    """Full rebuild: transactions + broker snapshot -> positions -> intelligence.
+
+    Called after every transaction mutation and every broker sync. Transaction
+    ledger positions win; broker-synced holdings fill symbols not covered by
+    the ledger so synced holdings appear on the Portfolio page.
+    """
     _ensure_dir()
     txns      = load_transactions()
     positions = compute_positions(txns)
+    txn_symbols = set(txns["symbol"].astype(str).str.upper()) if not txns.empty else set()
+    broker_positions = broker_snapshot_positions(txn_symbols)
+    if not broker_positions.empty:
+        if positions.empty:
+            positions = broker_positions[POSITION_COLS]
+        else:
+            positions = pd.concat([positions, broker_positions], ignore_index=True)[POSITION_COLS]
     _atomic_save(positions, POSITIONS_CSV)
     intel = overlay_intelligence(positions)
     _atomic_save(intel, INTEL_CSV)
-    logger.info("[Portfolio] Rebuilt: %d active positions", len(positions))
+    logger.info(
+        "[Portfolio] Rebuilt: %d active positions (%d from broker snapshot)",
+        len(positions), len(broker_positions),
+    )
     return True
 
 
