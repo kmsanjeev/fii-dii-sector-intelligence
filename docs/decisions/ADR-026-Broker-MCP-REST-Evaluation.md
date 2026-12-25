@@ -1,6 +1,6 @@
 # ADR-026 — Broker MCP/REST Evaluation for RSI Cross Intraday + Portfolio Sync
 
-Status: Accepted
+Status: Accepted — **superseded in part by ADR-027 (2026-12-25)**: read-only broker MCP connections for Dhan, HDFC Sky and Zerodha Kite are now implemented per owner request; ADR-026's entitlement, read-only, no-order and fallback guardrails remain in force.
 Date: 2026-12-25
 Related: ADR-025 (RSI Cross native integration), ADR-013 (broker independence),
 `docs/current-state/veda-market-data-provider-fabric-001/`,

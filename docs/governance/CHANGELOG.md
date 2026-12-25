@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## 2026-12-25 - BROKER-MCP-CONNECTIONS
+
+- Added official read-only broker MCP connections (ADR-027, partially supersedes ADR-026):
+  **Dhan MCP** (`https://mcp.dhan.co/mcp`, OAuth 2.1 + PKCE + dynamic client registration +
+  refresh tokens), **Zerodha Kite MCP** (`https://mcp.kite.trade/mcp`, official hosted Kite
+  MCP v0.4.0: OAuth 2.1 + PKCE + dynamic client registration, scope `default`, resource
+  binding, bearer JWT; no OAuth refresh grant so expiry marks reauth; callback validates
+  `session(mode=status)` authenticated) and **HDFC Sky MCP** (`https://api.hdfcsky.com/mcp`,
+  no transport auth; `Login` tool returns HDFC Sky Open API login URL bound to the same MCP
+  session; browser login + 2FA; verify via read-only `fetchHoldings`).
+- New `engines/broker/mcp_broker.py`: encrypted auth store (`data/portfolio/broker_mcp_auth.json`,
+  Fernet), generic Streamable-HTTP MCP client (JSON/SSE), shared OAuth 2.1 DCR+PKCE flow for
+  Dhan/Kite, tool allowlists (Dhan blocks `trading_agent_tool`/`alerts_agent_tool`; HDFC blocks
+  `createPriceAlert`, `Login` connect-internal only; Zerodha Kite guards tool AND mode —
+  `alerts`/`open_kite_view` blocked, `orders` allows list/history/trades/all_trades only
+  (place/modify/cancel blocked), `gtt` list only, `session` status only), Kite paginated
+  holdings via `portfolio` and trades via `orders(list)`, holdings/trades normalizers,
+  `McpBrokerAdapter`. No orders.
+- `backend/routers/broker.py`: `/api/broker/mcp/status`, `POST /api/broker/mcp/{provider}/connect`
+  (`dhan` / `zerodha-kite` / `hdfc-sky`), `POST /api/broker/mcp/hdfc-sky/verify`,
+  `DELETE /api/broker/mcp/{provider}`, `GET /api/broker/mcp/dhan/callback` and
+  `GET /api/broker/mcp/zerodha-kite/callback` (public + PKCE/state protected).
+- `sync_engine` + fabric: `/api/broker/status` adds `connection_mode`/`mcp_active_provider`/
+  `mcp_connections`; sync prefers active MCP then legacy REST; MCP connections upsert into
+  provider fabric (`mcp-dhan` / `mcp-hdfc-sky` / `mcp-zerodha-kite`); `hdfc-sky` manifest now
+  `PROVIDER_REVIEWED` with 6 capabilities (HOLDINGS, POSITIONS, FUNDS, ORDER_HISTORY, LIVE_LTP,
+  INTRADAY_HISTORY); `zerodha-kite` manifest now `Kite Connect API / Kite MCP` with
+  `MCP_OAUTH_PKCE`.
+- Config: `VEDA_PUBLIC_BASE_URL` (default `http://127.0.0.1:8001`) and
+  `VEDA_FRONTEND_URL` (default `http://localhost:5173`) for OAuth redirect/return.
+- UI: Settings (Dhan MCP OAuth connect + callback banner; Zerodha Kite MCP OAuth connect +
+  callback banner; HDFC Sky MCP login/2FA + Verify login; auto-poll, reconnect/disconnect;
+  legacy Dhan token form removed), BrokerPage + Portfolio sync strip updated for
+  Dhan/Zerodha Kite/HDFC Sky MCP; no manifest-only cards remain for these brokers.
+- Docs: `docs/decisions/ADR-027-Broker-MCP-Connections.md`,
+  `docs/modules/BROKER_MCP_CONNECTIONS.md`, ADR-026 superseded-in-part note, RSI_CROSS,
+  MODULE_REGISTRY.
+- Verified: `tests/test_broker_mcp.py` 13 passed; combined backend 58 passed; frontend
+  13 files / 64 tests passed; tsc + oxlint clean. Live: HDFC connect returned real login URL
+  (api_key/token_id) and pending-session verify returned pending; Dhan connect returned real
+  `mcp.dhan.co/authorize` URL (PKCE S256/state/redirect); Zerodha Kite connect returned real
+  `mcp.kite.trade/authorize` URL from dynamic client registration (PKCE S256/state/resource/
+  scope); Dhan and Kite deny callbacks redirected correctly; `/settings` browser showed all
+  three MCP connect buttons with zero console errors.
+- Pending operator action: complete Dhan OAuth / Zerodha Kite OAuth / HDFC Sky login + 2FA in
+  browser for live connection and post-login sync validation.
+
 ## 2026-12-25 - RSI-CROSS-PHASE3-SLICE2
 
 - Broker MCP/REST evaluation closed with ADR-026: direct REST/WebSocket

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, fetchHealth, getApiErrorDetail } from '../api/client'
 
@@ -15,6 +15,18 @@ type AuthMe = {
   user: { id?: number | string; email?: string; role?: string } | null
 }
 
+type McpConnectionInfo = {
+  provider:        string
+  display_name?:   string
+  connected:       boolean
+  requires_reauth?: boolean
+  connected_at?:   string | null
+  validated_at?:   string | null
+  mode?:           string
+  active?:         boolean
+  last_error?:     string | null
+}
+
 type BrokerStatus = {
   connected:           boolean
   broker:              string | null
@@ -22,6 +34,26 @@ type BrokerStatus = {
   credentials_set_at:  string | null
   holdings_count:      number
   last_synced:         string | null
+  connection_mode?:    string | null
+  mcp_active_provider?: string | null
+  mcp_connections?:    Record<string, McpConnectionInfo>
+}
+
+type McpConnectStart = {
+  provider:    string
+  connected?:  boolean
+  mode?:       string
+  auth_url?:   string
+  expires_in?: number
+  message?:    string
+}
+
+type McpVerifyResult = {
+  provider:       string
+  connected:      boolean
+  pending?:       boolean
+  holdings_count?: number
+  message?:       string
 }
 
 type ProviderManifest = {
@@ -121,16 +153,32 @@ const fetchChatCapabilities = (): Promise<ChatCapabilities> =>
 const fetchPipelineStatus = (): Promise<PipelineStatus> =>
   api.get<PipelineStatus>('/pipeline/status').then(r => r.data)
 
-async function saveAuth(broker: string, client_id: string, access_token: string) {
+async function startMcpConnect(provider: string, force = false): Promise<McpConnectStart> {
   try {
-    return (await api.post('/broker/auth', { broker, client_id, access_token })).data as { valid?: boolean }
+    return (await api.post<McpConnectStart>(
+      `/broker/mcp/${provider}/connect`,
+      undefined,
+      { params: force ? { force: true } : undefined },
+    )).data
   } catch (err) {
-    throw new Error(getApiErrorDetail(err, 'Auth save failed'))
+    throw new Error(getApiErrorDetail(err, `Could not start ${provider} MCP connection`))
   }
 }
 
-async function clearAuth() {
-  return (await api.delete('/broker/auth')).data
+async function verifyHdfcLogin(): Promise<McpVerifyResult> {
+  try {
+    return (await api.post<McpVerifyResult>('/broker/mcp/hdfc-sky/verify')).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'HDFC Sky login verification failed'))
+  }
+}
+
+async function disconnectMcpProvider(provider: string): Promise<void> {
+  try {
+    await api.delete(`/broker/mcp/${provider}`)
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Disconnect failed'))
+  }
 }
 
 async function resolveCapability(capability: string): Promise<Resolution> {
@@ -196,10 +244,6 @@ function Badge({ label, color }: { label: string; color: string }) {
   )
 }
 
-function FieldLabel({ children }: { children: ReactNode }) {
-  return <div style={{ color: '#64748B', fontSize: 10, marginBottom: 4 }}>{children}</div>
-}
-
 function Btn({ onClick, children, disabled = false, color = '#22C55E', type = 'button' }: {
   onClick?: () => void; children: ReactNode; disabled?: boolean; color?: string; type?: 'button' | 'submit'
 }) {
@@ -221,112 +265,204 @@ function hostOf(url?: string): string {
   try { return new URL(url).host } catch { return url }
 }
 
-// ── Dhan connection form ─────────────────────────────────────────────────────
+// ── Broker MCP connection panel (Dhan / Zerodha Kite OAuth, HDFC Sky Login tool) ──
 
-function DhanForm({ status }: { status: BrokerStatus }) {
+type McpProviderId = 'dhan' | 'hdfc-sky' | 'zerodha-kite'
+
+const MCP_PROVIDER_UI: Record<McpProviderId, { label: string; shortName: string; connectLabel: string; badge: string }> = {
+  dhan: { label: 'Dhan MCP', shortName: 'Dhan', connectLabel: 'Connect with Dhan MCP', badge: 'MCP · READ-ONLY' },
+  'hdfc-sky': { label: 'HDFC Sky MCP', shortName: 'HDFC Sky', connectLabel: 'Connect with HDFC Sky MCP', badge: 'MCP · LOGIN + 2FA' },
+  'zerodha-kite': { label: 'Zerodha Kite MCP', shortName: 'Zerodha Kite', connectLabel: 'Connect with Zerodha Kite MCP', badge: 'MCP · READ-ONLY' },
+}
+
+function McpConnectPanel({
+  provider, info, manifest, initialNotice,
+}: {
+  provider: McpProviderId
+  info?: McpConnectionInfo
+  manifest?: ProviderManifest
+  initialNotice?: { text: string; ok: boolean } | null
+}) {
   const qc = useQueryClient()
-  const [clientId,    setClientId]    = useState('')
-  const [accessToken, setAccessToken] = useState('')
-  const [showForm,    setShowForm]    = useState(!status.connected)
-  const [msg,         setMsg]         = useState('')
+  const { label, shortName, connectLabel } = MCP_PROVIDER_UI[provider]
+  const [busy, setBusy] = useState(false)
+  const [pendingMode, setPendingMode] = useState<'oauth' | 'login_link' | null>(null)
+  const [loginUrl, setLoginUrl] = useState('')
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(initialNotice ?? null)
 
-  const authMut = useMutation({
-    mutationFn: () => saveAuth('dhan', clientId, accessToken),
-    onSuccess: d => {
-      setMsg(d.valid ? 'Connected successfully.' : 'Saved -- Dhan ping failed. Check credentials.')
-      setShowForm(false)
-      setClientId('')
-      setAccessToken('')
-      qc.invalidateQueries({ queryKey: ['broker-status'] })
-      qc.invalidateQueries({ queryKey: ['provider-manifests'] })
-    },
-    onError: (e: Error) => setMsg(e.message),
-  })
+  const connected = !!info?.connected
+  const requiresReauth = !!info?.requires_reauth
 
-  const clearMut = useMutation({
-    mutationFn: clearAuth,
-    onSuccess: () => {
-      setShowForm(true)
-      setMsg('')
-      qc.invalidateQueries({ queryKey: ['broker-status'] })
-      qc.invalidateQueries({ queryKey: ['provider-manifests'] })
-    },
-    onError: (e: Error) => setMsg(e.message),
-  })
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['broker-status'] })
+    qc.invalidateQueries({ queryKey: ['provider-manifests'] })
+  }
+
+  useEffect(() => {
+    if (connected && pendingMode) {
+      setPendingMode(null)
+      setLoginUrl('')
+      setMessage({ text: `${label} connected.`, ok: true })
+    }
+  }, [connected, pendingMode, label])
+
+  useEffect(() => {
+    if (!pendingMode) return
+    const timer = window.setInterval(() => {
+      if (pendingMode === 'login_link') {
+        void verifyHdfcLogin().then(res => {
+          if (res.connected) {
+            setPendingMode(null)
+            setLoginUrl('')
+            setMessage({
+              text: `HDFC Sky MCP connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
+              ok: true,
+            })
+            qc.invalidateQueries({ queryKey: ['broker-status'] })
+            qc.invalidateQueries({ queryKey: ['provider-manifests'] })
+          }
+        }).catch(() => { /* keep waiting while the user completes browser login */ })
+      } else {
+        qc.invalidateQueries({ queryKey: ['broker-status'] })
+      }
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [pendingMode, qc])
+
+  async function handleConnect(force = false) {
+    setBusy(true)
+    setMessage(null)
+    try {
+      const res = await startMcpConnect(provider, force)
+      if (res.connected) {
+        setPendingMode(null)
+        setLoginUrl('')
+        setMessage({ text: res.message ?? `${label} is already connected.`, ok: true })
+        invalidate()
+        return
+      }
+      setPendingMode(res.mode === 'login_link' ? 'login_link' : 'oauth')
+      if (res.auth_url) {
+        setLoginUrl(res.auth_url)
+        window.open(res.auth_url, '_blank', 'noopener,noreferrer')
+      }
+      setMessage({ text: res.message ?? `Complete ${shortName} login in the opened tab; this panel updates automatically.`, ok: true })
+    } catch (err) {
+      setMessage({ text: getApiErrorDetail(err, `Could not start ${label} login`), ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleVerify() {
+    setBusy(true)
+    try {
+      const res = await verifyHdfcLogin()
+      if (res.connected) {
+        setPendingMode(null)
+        setLoginUrl('')
+        setMessage({
+          text: `HDFC Sky MCP connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
+          ok: true,
+        })
+        invalidate()
+      } else {
+        setMessage({ text: res.message ?? 'Waiting for HDFC Sky login to complete.', ok: true })
+      }
+    } catch (err) {
+      setMessage({ text: getApiErrorDetail(err, 'HDFC Sky login verification failed'), ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDisconnect() {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await disconnectMcpProvider(provider)
+      setPendingMode(null)
+      setLoginUrl('')
+      setMessage({ text: `${label} disconnected.`, ok: true })
+      invalidate()
+    } catch (err) {
+      setMessage({ text: getApiErrorDetail(err, 'Disconnect failed'), ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <div>
-      {status.connected && (
-        <div style={{ display: 'flex', gap: 20, marginBottom: 14, flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ color: '#64748B', fontSize: 9, letterSpacing: 1 }}>CLIENT ID</div>
-            <div style={{ color: '#E2E8F0', fontSize: 12, fontWeight: 600, marginTop: 2 }}>{status.client_id}</div>
-          </div>
-          <div>
-            <div style={{ color: '#64748B', fontSize: 9, letterSpacing: 1 }}>HOLDINGS</div>
-            <div style={{ color: '#E2E8F0', fontSize: 12, fontWeight: 600, marginTop: 2 }}>{status.holdings_count}</div>
-          </div>
-          <div>
-            <div style={{ color: '#64748B', fontSize: 9, letterSpacing: 1 }}>CREDENTIALS SET</div>
-            <div style={{ color: '#94A3B8', fontSize: 12, marginTop: 2 }}>
-              {status.credentials_set_at?.slice(0, 16) ?? '--'}
-            </div>
-          </div>
-          {status.last_synced && (
-            <div>
-              <div style={{ color: '#64748B', fontSize: 9, letterSpacing: 1 }}>LAST SYNCED</div>
-              <div style={{ color: '#94A3B8', fontSize: 12, marginTop: 2 }}>{status.last_synced}</div>
-            </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ color: '#64748B', fontSize: 10, lineHeight: 1.55 }}>
+        {provider === 'dhan'
+          ? 'Official Dhan MCP (mcp.dhan.co) via OAuth 2.1 + PKCE. Read-only tools only — trading and alerts tools are blocked by the platform.'
+          : provider === 'zerodha-kite'
+            ? 'Official Zerodha Kite MCP (mcp.kite.trade) via OAuth 2.1 + PKCE. Read-only tools only — order placement/modification/cancellation, GTT and alert mutations are blocked. Sessions last up to 7 days; reconnect when expired.'
+            : 'Official HDFC Sky MCP (api.hdfcsky.com). Connect to open the HDFC Sky login + 2FA page; after login the MCP session is verified with read-only fetchHoldings. Order/alert tools are blocked.'}
+      </div>
+
+      {connected && (
+        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 11, alignItems: 'center' }}>
+          <div><span style={{ color: '#64748B' }}>Mode: </span><span style={{ color: '#E2E8F0' }}>read-only MCP</span></div>
+          <div><span style={{ color: '#64748B' }}>Connected: </span><span style={{ color: '#94A3B8' }}>{info?.connected_at?.slice(0, 16) ?? '--'}</span></div>
+          {info?.validated_at && (
+            <div><span style={{ color: '#64748B' }}>Validated: </span><span style={{ color: '#94A3B8' }}>{info.validated_at.slice(0, 16)}</span></div>
+          )}
+          {info?.active && <Badge label="ACTIVE SYNC BROKER" color="#22C55E" />}
+        </div>
+      )}
+      {connected && (manifest?.limitations ?? []).slice(0, 2).map((limitation, index) => (
+        <div key={index} style={{ color: '#F59E0B', fontSize: 10, lineHeight: 1.45 }}>{limitation}</div>
+      ))}
+
+      {requiresReauth && !connected && (
+        <div style={{ color: '#F59E0B', fontSize: 11, lineHeight: 1.5 }}>
+          Session expired — reconnect {label} to resume read-only sync.
+          {info?.last_error ? ` (${info.last_error})` : ''}
+        </div>
+      )}
+
+      {pendingMode && (
+        <div style={{ fontSize: 10, color: '#94A3B8', lineHeight: 1.5 }}>
+          Waiting for {label} login…{' '}
+          {loginUrl && (
+            <a href={loginUrl} target="_blank" rel="noreferrer" style={{ color: '#60A5FA' }}>
+              Reopen login page
+            </a>
           )}
         </div>
       )}
 
-      {showForm && (
-        <div>
-          <div style={{ color: '#64748B', fontSize: 10, marginBottom: 12, lineHeight: 1.5 }}>
-            Client ID = Dhan User ID. Access token: Dhan app &gt; My Profile &gt; Generate Access Token
-            (valid 30 days). Credentials are stored locally in encrypted form; reconnect if the local
-            credential key is intentionally removed.
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-            <div style={{ flex: 1, minWidth: 140 }}>
-              <FieldLabel>Client ID (Dhan User ID)</FieldLabel>
-              <input value={clientId} onChange={e => setClientId(e.target.value)}
-                placeholder="e.g. 1100123456" style={inp} aria-label="Dhan client ID" />
-            </div>
-            <div style={{ flex: 2, minWidth: 220 }}>
-              <FieldLabel>Access Token</FieldLabel>
-              <input type="password" value={accessToken} onChange={e => setAccessToken(e.target.value)}
-                placeholder="Paste Dhan access token" style={inp} aria-label="Dhan access token" />
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <Btn onClick={() => authMut.mutate()} disabled={!clientId || !accessToken || authMut.isPending}>
-              {authMut.isPending ? 'Connecting...' : 'Connect Dhan'}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {connected ? (
+          <>
+            <Btn onClick={() => handleConnect(true)} disabled={busy} color="#64748B">
+              {busy ? 'Working...' : `Reconnect ${shortName} MCP`}
             </Btn>
-            {status.connected && (
-              <Btn onClick={() => setShowForm(false)} color="#64748B">Cancel</Btn>
-            )}
-          </div>
-        </div>
-      )}
-
-      {!showForm && status.connected && (
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Btn onClick={() => setShowForm(true)} color="#64748B">Update Token</Btn>
-          <Btn onClick={() => clearMut.mutate()} color="#EF4444" disabled={clearMut.isPending}>
-            {clearMut.isPending ? 'Disconnecting...' : 'Disconnect'}
+            <Btn onClick={handleDisconnect} disabled={busy} color="#EF4444">
+              Disconnect
+            </Btn>
+          </>
+        ) : (
+          <Btn onClick={() => handleConnect(requiresReauth)} disabled={busy || pendingMode !== null}>
+            {busy ? 'Starting...' : connectLabel}
           </Btn>
-        </div>
-      )}
+        )}
+        {pendingMode === 'login_link' && (
+          <Btn onClick={handleVerify} disabled={busy} color="#60A5FA">
+            {busy ? 'Verifying...' : 'Verify login'}
+          </Btn>
+        )}
+        {pendingMode === 'oauth' && (
+          <Btn onClick={() => qc.invalidateQueries({ queryKey: ['broker-status'] })} color="#60A5FA">
+            Refresh status
+          </Btn>
+        )}
+      </div>
 
-      {msg && (
-        <div style={{
-          color: msg.toLowerCase().includes('success') || msg.toLowerCase().includes('connected') ? '#22C55E' : '#F59E0B',
-          fontSize: 11, marginTop: 10,
-        }}>
-          {msg}
-        </div>
+      {message && (
+        <div style={{ color: message.ok ? '#22C55E' : '#F59E0B', fontSize: 11 }}>{message.text}</div>
       )}
     </div>
   )
@@ -392,7 +528,10 @@ function BrokerCard({
 function providerStatusLabel(provider: ProviderManifest, brokerStatus: BrokerStatus | undefined, connections: ProviderConnection[]): {
   label: string; color: string; detail: string
 } {
-  const connection = connections.find(c => c.provider_id === provider.provider_id)
+  const providerConnections = connections.filter(c => c.provider_id === provider.provider_id)
+  const connection = providerConnections.find(c =>
+    c.connection_state === 'CONNECTED' && (c.health === 'HEALTHY' || c.entitlement_state === 'ENTITLED'),
+  ) ?? providerConnections[0]
   const connected =
     (provider.provider_id === brokerStatus?.broker && !!brokerStatus?.connected) ||
     connection?.connection_state === 'CONNECTED'
@@ -431,6 +570,24 @@ function providerStatusLabel(provider: ProviderManifest, brokerStatus: BrokerSta
   return { label: 'NOT CONFIGURED', color: '#64748B', detail: provider.limitations?.[0] ?? 'no connection configured' }
 }
 
+const CALLBACK_PROVIDER_LABELS: Record<string, string> = {
+  dhan: 'Dhan MCP',
+  'zerodha-kite': 'Zerodha Kite MCP',
+}
+
+function readBrokerCallbackNotice(): { provider: McpProviderId; text: string; ok: boolean } | null {
+  if (typeof window === 'undefined') return null
+  const params = new URLSearchParams(window.location.search)
+  const provider = params.get('broker') ?? ''
+  const label = CALLBACK_PROVIDER_LABELS[provider]
+  if (!label) return null
+  const status = params.get('mcp')
+  if (!status) return null
+  if (status === 'connected') return { provider: provider as McpProviderId, text: `${label} connected.`, ok: true }
+  const reason = (params.get('reason') ?? 'error').replace(/_/g, ' ')
+  return { provider: provider as McpProviderId, text: `${label} connection failed (${reason}).`, ok: false }
+}
+
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export function SettingsPage() {
@@ -457,12 +614,22 @@ export function SettingsPage() {
   })
 
   const [capability, setCapability] = useState('LIVE_LTP')
+  const [callbackNotice] = useState(() => readBrokerCallbackNotice())
   const resolveMutation = useMutation({ mutationFn: () => resolveCapability(capability) })
 
   const manifests = providerData?.providers ?? []
   const connections = providerData?.connections ?? []
   const brokerManifests = manifests.filter(p => p.provider_type === 'BROKER')
-  const dhanConnected = !!brokerStatus?.connected && brokerStatus.broker === 'dhan'
+  const mcpConnections = brokerStatus?.mcp_connections ?? {}
+  const dhanInfo = mcpConnections.dhan
+  const hdfcInfo = mcpConnections['hdfc-sky']
+  const kiteInfo = mcpConnections['zerodha-kite']
+  const dhanManifest = manifests.find(p => p.provider_id === 'dhan')
+  const hdfcManifest = manifests.find(p => p.provider_id === 'hdfc-sky')
+  const kiteManifest = manifests.find(p => p.provider_id === 'zerodha-kite')
+  const dhanConnected = !!dhanInfo?.connected
+  const hdfcConnected = !!hdfcInfo?.connected
+  const kiteConnected = !!kiteInfo?.connected
 
   const capabilityOptions = Array.from(new Set([
     ...manifests.flatMap(p => p.capabilities ?? []),
@@ -520,20 +687,57 @@ export function SettingsPage() {
       <section>
         <SectionHead
           title="BROKER CONNECTIONS"
-          note="Live read-only sync · ORDER_EXECUTE is prohibited by platform policy"
+          note="Read-only broker MCP connections · ORDER_EXECUTE is prohibited by platform policy"
         />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {brokerStatus && (
-            <BrokerCard
-              name="Dhan"
-              logo="D"
-              status={dhanConnected ? 'CONNECTED' : 'DISCONNECTED'}
-              defaultOpen={!dhanConnected}
-            >
-              {brokerStatus && <DhanForm status={brokerStatus} />}
-            </BrokerCard>
-          )}
-          {brokerManifests.filter(p => p.provider_id !== 'dhan').map(provider => (
+          <BrokerCard
+            name="Dhan"
+            logo="D"
+            status={dhanConnected ? 'CONNECTED' : 'DISCONNECTED'}
+            badge={dhanInfo?.requires_reauth
+              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
+              : <Badge label={MCP_PROVIDER_UI.dhan.badge} color="#60A5FA" />}
+            defaultOpen={!dhanConnected}
+          >
+            <McpConnectPanel
+              provider="dhan"
+              info={dhanInfo}
+              manifest={dhanManifest}
+              initialNotice={callbackNotice?.provider === 'dhan' ? callbackNotice : null}
+            />
+          </BrokerCard>
+          <BrokerCard
+            name="Zerodha Kite"
+            logo="Z"
+            status={kiteConnected ? 'CONNECTED' : 'DISCONNECTED'}
+            badge={kiteInfo?.requires_reauth
+              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
+              : <Badge label={MCP_PROVIDER_UI['zerodha-kite'].badge} color="#60A5FA" />}
+            defaultOpen={!kiteConnected}
+          >
+            <McpConnectPanel
+              provider="zerodha-kite"
+              info={kiteInfo}
+              manifest={kiteManifest}
+              initialNotice={callbackNotice?.provider === 'zerodha-kite' ? callbackNotice : null}
+            />
+          </BrokerCard>
+          <BrokerCard
+            name="HDFC Sky"
+            logo="H"
+            status={hdfcConnected ? 'CONNECTED' : 'DISCONNECTED'}
+            badge={hdfcInfo?.requires_reauth
+              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
+              : <Badge label={MCP_PROVIDER_UI['hdfc-sky'].badge} color="#60A5FA" />}
+            defaultOpen={!hdfcConnected}
+          >
+            <McpConnectPanel
+              provider="hdfc-sky"
+              info={hdfcInfo}
+              manifest={hdfcManifest}
+            />
+          </BrokerCard>
+          {brokerManifests.filter(p => !(p.provider_id in MCP_PROVIDER_UI)).map(provider => (
             <BrokerCard
               key={provider.provider_id}
               name={provider.display_name}

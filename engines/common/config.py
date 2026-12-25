@@ -224,6 +224,12 @@ VEDA_CORS_ORIGINS = _env_str(
     "VEDA_CORS_ORIGINS",
     "http://localhost:3000,http://localhost:5173,http://localhost:5174",
 )
+# Broker MCP OAuth: backend public base URL used to build the Dhan redirect URI,
+# and the frontend URL the browser is sent back to after OAuth completes.
+# Production deployments behind a tunnel/reverse proxy should set both to their
+# public HTTPS origins (the redirect URI must match the registered OAuth client).
+VEDA_PUBLIC_BASE_URL = _env_str("VEDA_PUBLIC_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
+VEDA_FRONTEND_URL = _env_str("VEDA_FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
 
 def parse_cors_origins(raw: str | None = None) -> list[str]:

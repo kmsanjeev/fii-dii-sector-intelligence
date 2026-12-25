@@ -1824,7 +1824,7 @@ Platform - Research
 
 ## Status
 
-PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25; external operator follow-ups listed below)
+PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING + BROKER MCP ADDENDUM COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25; external operator follow-ups listed below)
 
 ---
 
@@ -1839,10 +1839,14 @@ lazy-gating + DataControl dynamic 44-stage status/no mount kill/RSI Cross
 data-quality card + Settings live provider health/config + Portfolio
 broker-sync strip + Phase 3 slice 2: ADR-026 broker evaluation decision
 (Dhan-first REST/WebSocket entitlement-gated, no broker MCP) + production auth
-preflight/runbook/config hardening; 51 RSI backend / 66 CA regression / 12
-auth-governance / 9 production-auth / 59 frontend tests; operator follow-ups:
-Dhan Data API activation + credential lifecycle unification, production
-deployment env/HTTPS auth enablement)
+preflight/runbook/config hardening + broker MCP addendum (ADR-027: Dhan MCP
+OAuth 2.1 PKCE + Zerodha Kite MCP OAuth 2.1 PKCE + HDFC Sky MCP Login/2FA
+read-only connections, encrypted auth store, allowlists incl. Kite tool+mode
+guards, sync engine/fabric/UI integration); 51 RSI backend / 66 CA
+regression / 12 auth-governance / 9 production-auth / 13 broker-mcp /
+64 frontend tests; operator follow-ups: interactive Dhan/Zerodha Kite/HDFC
+Sky MCP browser login + 2FA + post-login sync check, Dhan Data API activation
+(REST/intraday), production deployment env/HTTPS auth enablement)
 
 ---
 
@@ -2031,10 +2035,26 @@ runbook/config in `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md` +
 `backend/auth/preflight.py`, token-expiry/config-API guards, `/ws/live` auth,
 `VEDA_CORS_ORIGINS`; 9 production-auth tests).
 
-External operator follow-ups: (1) activate Dhan Data API plan and rerun RX1
-validation; (2) unify Dhan keyring/`broker_auth.json` credential lifecycle
-before promoting broker portfolio sync; (3) set production deployment
-env/HTTPS per the auth runbook (local stays auth-disabled).
+Broker MCP addendum (2026-12-25, post-Phase 3, ADR-027): DONE — Dhan MCP
+OAuth 2.1 PKCE + refresh, Zerodha Kite MCP OAuth 2.1 PKCE (official
+`mcp.kite.trade`, no refresh grant, tool+mode guards blocking order/GTT/alert/
+session-logout modes) and HDFC Sky MCP Login tool/2FA read-only broker
+connections; encrypted `data/portfolio/broker_mcp_auth.json`; allowlists block
+Dhan trading/alerts tools, HDFC createPriceAlert, Kite alerts/open_kite_view
+and mutating modes; sync engine prefers active MCP connection; provider fabric
+adds `mcp-dhan`/`mcp-hdfc-sky`/`mcp-zerodha-kite`, HDFC Sky is
+`PROVIDER_REVIEWED` with 6 capabilities and Kite adds `MCP_OAUTH_PKCE`;
+Settings/Broker/Portfolio UI flows; `VEDA_PUBLIC_BASE_URL` +
+`VEDA_FRONTEND_URL`; 13 broker-mcp tests, 64 frontend tests; live connect URLs
+verified (HDFC login URL + pending verify, Dhan authorize PKCE URL, Kite
+authorize PKCE URL).
+
+External operator follow-ups: (1) interactive Dhan/Zerodha Kite/HDFC Sky MCP
+browser login + 2FA to complete connection and validate post-login
+holdings/trades sync; (2) activate Dhan Data API plan and rerun RX1 validation;
+(3) set production deployment env/HTTPS (including
+`VEDA_PUBLIC_BASE_URL`/`VEDA_FRONTEND_URL`) per the auth runbook (local stays
+auth-disabled).
 
 Existing fabric docs: `docs/current-state/veda-market-data-provider-fabric-001/`
 and `docs/current-state/veda-market-intraday-provider-access-validation-rx1/`.

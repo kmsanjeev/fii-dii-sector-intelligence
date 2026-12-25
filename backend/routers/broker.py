@@ -16,8 +16,11 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
+from engines.broker import mcp_broker
+from engines.common.logger import get_logger
 from engines.broker.sync_engine import (
     save_credentials,
     get_status,
@@ -31,6 +34,7 @@ from engines.broker.sync_engine import (
 )
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
+logger = get_logger(__name__)
 
 
 # ── Request models ─────────────────────────────────────────────────────────────
@@ -206,3 +210,101 @@ def clear_broker_auth():
     if BROKER_AUTH.exists():
         BROKER_AUTH.unlink()
     return {"status": "CLEARED"}
+
+
+# ── Broker MCP connections (Dhan / Zerodha Kite OAuth, HDFC Sky Login tool) ──
+
+@router.get("/mcp/status")
+def broker_mcp_status():
+    """Return secret-free MCP connection status for Dhan, HDFC Sky and Zerodha Kite."""
+    return mcp_broker.get_status_summary()
+
+
+@router.post("/mcp/{provider}/connect")
+def broker_mcp_connect(provider: str, force: bool = False):
+    """Start a broker MCP connection.
+
+    Dhan and Zerodha Kite return ``auth_url`` for OAuth 2.1 (PKCE) in the
+    browser; HDFC Sky returns ``auth_url`` from its MCP ``Login`` tool (HDFC Sky
+    login + 2FA).
+    """
+    try:
+        key = mcp_broker.validate_provider(provider)
+        if key == "dhan":
+            return mcp_broker.begin_dhan_connect(force=force)
+        if key == "zerodha-kite":
+            return mcp_broker.begin_kite_connect(force=force)
+        return mcp_broker.begin_hdfc_connect(force=force)
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/mcp/hdfc-sky/verify")
+def broker_mcp_hdfc_verify():
+    """Check whether the pending HDFC Sky browser login has completed.
+
+    Uses the pending MCP session to call the read-only ``fetchHoldings`` tool;
+    on success the session id is stored encrypted and the provider becomes the
+    active read-only broker connection.
+    """
+    try:
+        return mcp_broker.verify_hdfc_connection()
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.delete("/mcp/{provider}")
+def broker_mcp_disconnect(provider: str):
+    """Disconnect / forget stored MCP auth for one broker provider."""
+    try:
+        return mcp_broker.disconnect_provider(provider)
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def _oauth_callback_redirect(provider: str, complete, code: str, state: str, error: str, error_description: str) -> RedirectResponse:
+    """Shared OAuth browser redirect handling (public; protected by PKCE + state)."""
+    frontend = mcp_broker.get_frontend_url()
+    label = mcp_broker.PROVIDER_LABELS.get(provider, provider)
+    if error:
+        logger.warning("[Broker] %s OAuth denied: %s", label, mcp_broker._sanitize_error(error_description or error))
+        return RedirectResponse(
+            url=f"{frontend}/settings?broker={provider}&mcp=error&reason=oauth_denied",
+            status_code=302,
+        )
+    try:
+        complete(code, state)
+    except mcp_broker.MCPBrokerError as exc:
+        logger.warning("[Broker] %s callback failed: %s", label, exc.code)
+        return RedirectResponse(
+            url=f"{frontend}/settings?broker={provider}&mcp=error&reason={exc.code.lower()}",
+            status_code=302,
+        )
+    return RedirectResponse(
+        url=f"{frontend}/settings?broker={provider}&mcp=connected",
+        status_code=302,
+    )
+
+
+@router.get("/mcp/dhan/callback")
+def broker_mcp_dhan_callback(
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    error_description: str = "",
+):
+    """OAuth redirect endpoint for Dhan MCP (public; protected by PKCE + state)."""
+    return _oauth_callback_redirect("dhan", mcp_broker.complete_dhan_callback, code, state, error, error_description)
+
+
+@router.get("/mcp/zerodha-kite/callback")
+def broker_mcp_kite_callback(
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    error_description: str = "",
+):
+    """OAuth redirect endpoint for Zerodha Kite MCP (public; protected by PKCE + state)."""
+    return _oauth_callback_redirect(
+        "zerodha-kite", mcp_broker.complete_kite_callback, code, state, error, error_description,
+    )

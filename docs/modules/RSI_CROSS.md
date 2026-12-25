@@ -19,7 +19,7 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
+PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING + BROKER MCP CONNECTIONS COMPLETE - 2026-12-25
 
 | Phase | Scope | Status |
 |-------|-------|--------|
@@ -30,7 +30,8 @@ PHASES 0-3 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
 | Auth hardening | Axios-only API access (67 raw fetch removed), AuthGate, 401 interceptor, logout revocation, authenticated SSE, public auth bootstrap | DONE (2026-12-25) |
 | Phase 3 slice 1 | TTS prefetch lazy-gating; DataControl full-stage status + mount fix + RSI Cross data-quality card; Settings live provider health/config; Portfolio broker-sync strip | DONE (2026-12-25) |
 | Phase 3 slice 2 / spike | Broker MCP/REST evaluation decision (ADR-026: Dhan-first REST/WebSocket entitlement-gated, no broker MCP, Zerodha fallback, HDFC Sky rejected, CSV/local/NSE MCP retained); production auth runbook/config hardening (preflight CLI, WS auth, config guards, configurable CORS) | DONE (2026-12-25) |
-| External operator follow-ups | Dhan Data API entitlement activation + Dhan credential lifecycle unification; production deployment env/HTTPS auth enablement | OPERATOR ACTION |
+| Broker MCP addendum | Dhan MCP (OAuth 2.1 + PKCE + dynamic client registration), Zerodha Kite MCP (OAuth 2.1 + PKCE + DCR, no refresh grant, tool+mode guards) and HDFC Sky MCP (Login tool + 2FA, session verify) read-only broker connections; encrypted MCP auth store; sync engine + provider fabric + Settings/Broker/Portfolio integration (ADR-027; supersedes ADR-026's no-broker-MCP / HDFC-rejected points) | DONE (2026-12-25) |
+| External operator follow-ups | Interactive broker login/2FA per account (Dhan OAuth, Zerodha Kite OAuth, HDFC Sky login + 2FA) to complete live MCP connection + post-login sync check; Dhan Data API entitlement activation (REST/intraday validation); production deployment env/HTTPS auth enablement (`VEDA_PUBLIC_BASE_URL` / `VEDA_FRONTEND_URL` for MCP OAuth) | OPERATOR ACTION |
 
 ---
 
@@ -228,6 +229,87 @@ evaluation for intraday + portfolio.
 **Verification (Slice 2)**
 - `tests/test_production_auth_enablement.py`: **9 passed** (preflight read-only/failure/weak-password/existing-admin, production config-API guards, token-expiry bounds, CORS parser, WS auth allow/deny); `tests/test_auth_governance.py`: **12 passed**; `py_compile` clean.
 - Preflight CLI local: `ready: true`, `existing_users: 2`, exit 0, `auth_config.json` unchanged + DB mtime unchanged; production + auth-disabled: `ready: false`, policy error, exit 1, no DB mutation.
+
+---
+
+# Broker MCP Connections — Post-Phase 3 Addendum (2026-12-25)
+
+Owner request: add HDFC Sky in broker and connect brokers through **HDFC Sky MCP** and **Dhan MCP**,
+then extend the same read-only MCP connection to **Zerodha Kite** (official hosted Kite MCP).
+Decision recorded in `docs/decisions/ADR-027-Broker-MCP-Connections.md` (supersedes ADR-026's
+no-broker-MCP / HDFC-rejected points for read-only MCP); operations guide in
+`docs/modules/BROKER_MCP_CONNECTIONS.md`.
+
+**Backend**
+- New `engines/broker/mcp_broker.py`: encrypted MCP auth store (`data/portfolio/broker_mcp_auth.json`,
+  Fernet via existing broker key / `VEDA_BROKER_CREDENTIAL_SECRET`), minimal Streamable-HTTP MCP
+  client (JSON + SSE), shared **OAuth 2.1** flow (dynamic client registration → `/authorize` PKCE
+  S256 + state → public callback → token exchange) for **Dhan** (refresh tokens supported) and
+  **Zerodha Kite MCP** (`https://mcp.kite.trade/mcp`, scope `default`, no OAuth refresh grant —
+  expiry marks reauth; callback validates `session(mode=status)` authenticated), **HDFC Sky MCP**
+  (no transport auth; `Login` tool returns HDFC Sky Open API login URL with `api_key`/`token_id`,
+  same `mcp-session-id` becomes authorised after browser login + 2FA; `verify` calls read-only
+  `fetchHoldings`), holdings/trade normalizers, `McpBrokerAdapter`.
+- Read-only allowlists enforced before network calls: Dhan allows `portfolio_agent_tool`,
+  `orderbook_agent_tool`, `tradebook_agent_tool`, `margin_agent_tool`, `market_data_agent_tool`,
+  `historical_data_agent_tool`, `search_agent_tool`; blocks `trading_agent_tool` and
+  `alerts_agent_tool`. HDFC Sky allows `fetchHoldings`, `fetchPositions`, `fetchOrders`,
+  `fetchMargin`, `fetchLTP`, `getCandleData`, `search`, research/quant tools; blocks
+  `createPriceAlert`; `Login` is connect-internal only. Zerodha Kite guards tool **and** `mode`:
+  `portfolio` (profile/margins/holdings/positions), `orders` (list/history/trades/all_trades only),
+  `gtt` (list only), `market` (read modes), `mutual_funds` (holdings), `session` (status only),
+  `help` (key only); blocks `alerts`, `open_kite_view`, and order/GTT/session-logout modes.
+- `backend/routers/broker.py`: `GET /api/broker/mcp/status`, `POST /api/broker/mcp/{provider}/connect`
+  (`dhan` / `zerodha-kite` / `hdfc-sky`), `POST /api/broker/mcp/hdfc-sky/verify`,
+  `DELETE /api/broker/mcp/{provider}`, `GET /api/broker/mcp/dhan/callback` and
+  `GET /api/broker/mcp/zerodha-kite/callback` (both added to auth `_PUBLIC`, protected by
+  single-use state + PKCE); OAuth callbacks redirect to `/settings?broker=<provider>&mcp=...`.
+- `engines/broker/sync_engine.py`: `/api/broker/status` adds `connection_mode`
+  (`mcp`/`rest`), `mcp_active_provider`, `mcp_connections`; sync/trades prefer the active MCP
+  connection and fall back to legacy REST credentials only when no MCP connection is active;
+  provider fabric upserts `mcp-dhan`/`mcp-hdfc-sky`/`mcp-zerodha-kite` connections; `hdfc-sky`
+  manifest is `PROVIDER_REVIEWED` with 6 documented-unvalidated capabilities (`HOLDINGS`,
+  `POSITIONS`, `FUNDS`, `ORDER_HISTORY`, `LIVE_LTP`, `INTRADAY_HISTORY`); `zerodha-kite` manifest
+  is `Kite Connect API / Kite MCP` with `MCP_OAUTH_PKCE` added; Kite sync uses paginated
+  `portfolio(mode=holdings, type=full)` and `orders(mode=list)`; `ORDER_EXECUTE` remains
+  unresolvable.
+- Config: `VEDA_PUBLIC_BASE_URL` (default `http://127.0.0.1:8001`, OAuth redirect URIs for
+  Dhan/Kite) and `VEDA_FRONTEND_URL` (default `http://localhost:5173`, OAuth return redirect).
+
+**Frontend**
+- Settings broker connections: Dhan card (`Connect with Dhan MCP` OAuth flow, callback banner,
+  auto-refresh, reconnect/disconnect), Zerodha Kite card (`Connect with Zerodha Kite MCP` OAuth
+  flow, callback banner, auto-refresh, reconnect/disconnect) and HDFC Sky card (`Connect with
+  HDFC Sky MCP` opens login/2FA page, `Verify login` + 4s auto-poll, reconnect/disconnect); old
+  Dhan REST token form removed; manifest-only list no longer needed (all three brokers have MCP
+  cards; unknown future broker manifests still fall back to a card). Broker page and Portfolio
+  sync strip copy updated for Dhan/Zerodha Kite/HDFC Sky MCP; existing sync buttons work through
+  the active MCP connection.
+
+**Verification (2026-12-25)**
+- Backend: `tests/test_broker_mcp.py` **13 passed** (HDFC login→verify→sync→disconnect + expiry
+  reauth; Dhan PKCE/state/callback/refresh/sync + blocked tools; Zerodha Kite PKCE/state/callback/
+  paginated holdings+orders sync/blocked tools+modes/expiry reauth without refresh/session-expired
+  reauth; encrypted-store assertions; normalizers; router + public callback contract); plus
+  `test_broker_security.py` 3, `test_production_auth_enablement.py` 9, `test_auth_governance.py`
+  12, `test_phase3_platform_revamp.py` 5, `test_veda_opencode_nvidia_providers.py` 16 →
+  **58 passed**; `py_compile` clean.
+- Frontend: **13 files / 64 tests passed** (SettingsPage 8 incl. Dhan MCP connect/OAuth open,
+  Zerodha Kite MCP connect/OAuth open + callback banner, HDFC connect+verify, callback banner,
+  connected/disconnect); `tsc -p tsconfig.app.json --noEmit` clean; targeted `oxlint` exit 0.
+- Live on 8001 after restart: `POST /api/broker/mcp/hdfc-sky/connect` → 200 real
+  `developer.hdfcsky.com/oapi/v1/login` URL (`api_key` + `token_id` present); verify before login
+  → `{connected:false,pending:true}` on real MCP session; `POST /api/broker/mcp/dhan/connect` →
+  200 real `mcp.dhan.co/authorize` URL with PKCE `S256`, state and redirect URI; Zerodha Kite
+  `POST /api/broker/mcp/zerodha-kite/connect` → 200 real `mcp.kite.trade/authorize` URL from
+  dynamic client registration (PKCE `S256`, state, `resource=https://mcp.kite.trade/mcp`,
+  `scope=default`); Dhan/Kite deny callbacks → 302
+  `/settings?broker=<provider>&mcp=error&reason=oauth_denied`; unsupported provider → 400;
+  `/api/broker/providers` shows HDFC Sky 6 capabilities and Kite `MCP_OAUTH_PKCE`; browser
+  `/settings` renders all three MCP connect buttons with zero console errors.
+- **Pending operator action:** complete interactive Dhan OAuth / Zerodha Kite OAuth / HDFC Sky
+  login + 2FA in the browser to finish connection and validate post-login holdings/trades sync
+  (not automated; no account credentials handled by the platform).
 
 ---
 
@@ -436,7 +518,8 @@ tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions 
 - [x] Auth hardening: axios-only API client (67 raw fetch removed), AuthGate, 401 interceptor, logout token revocation, authenticated SSE; public `/api/auth/me` + `/api/auth/logout`; 12 auth backend + 47 frontend tests
 - [x] Phase 3 slice 1: TTS prefetch lazy-gating + DataControl/Settings/Portfolio functional revamp (auth hardening done separately)
 - [x] Phase 3 slice 2: broker MCP/REST evaluation decision (ADR-026) + production auth preflight/runbook/config hardening
-- [ ] External operator follow-ups: Dhan Data API entitlement activation + credential lifecycle unification; production deployment env/HTTPS auth enablement
+- [x] Broker MCP addendum (ADR-027): Dhan MCP OAuth-PKCE + Zerodha Kite MCP OAuth-PKCE + HDFC Sky MCP Login/2FA read-only connections; encrypted auth store, allowlists (Kite tool+mode guards), sync engine/fabric/UI integration
+- [ ] External operator follow-ups: interactive Dhan/Zerodha Kite/HDFC Sky MCP browser login/2FA + post-login sync check; Dhan Data API entitlement activation (REST/intraday); production deployment env/HTTPS auth enablement
 
 ---
 

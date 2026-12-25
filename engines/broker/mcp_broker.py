@@ -1,0 +1,1487 @@
+"""Read-only broker MCP connections for Dhan, HDFC Sky and Zerodha Kite.
+
+Three official broker-hosted MCP servers are supported:
+
+- Dhan MCP (https://mcp.dhan.co/mcp): OAuth 2.1 authorization-code + PKCE with
+  dynamic client registration. Tokens are stored encrypted locally and
+  refreshed when near expiry.
+- Zerodha Kite MCP (https://mcp.kite.trade/mcp): official hosted Kite MCP
+  using OAuth 2.1 authorization-code + PKCE with dynamic client registration.
+  Grants last up to seven days and there is no OAuth refresh grant, so an
+  expired grant requires signing in again.
+- HDFC Sky MCP (https://api.hdfcsky.com/mcp): the server has no transport auth;
+  its ``Login`` tool returns an HDFC Sky Open API login URL (client-id /
+  mobile/email + 2FA). After browser login, the same MCP session id becomes
+  authenticated. The session id is stored encrypted locally.
+
+Security / scope guardrails:
+- Read-only tool allowlist only. Dhan ``trading_agent_tool`` / ``alerts_agent_tool``,
+  HDFC Sky ``createPriceAlert`` and Zerodha Kite ``alerts``/``open_kite_view``
+  are never exposed; Kite tool modes are guarded as well (``orders`` refuses
+  place/modify/cancel; ``gtt`` allows ``list`` only; ``session`` allows
+  ``status`` only). HDFC ``Login`` is used only during the connect flow. No
+  order placement calls exist in this module.
+- Credentials/tokens/session ids/login URLs live only in the encrypted file
+  ``data/portfolio/broker_mcp_auth.json`` (same Fernet key as broker auth) and
+  are never logged or returned by status APIs.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlencode
+
+import requests
+
+from engines.common import config as cfg
+from engines.common.logger import get_logger
+from engines.broker.base import BrokerAdapter, Holding, Position, Trade
+from engines.providers.fabric import Capability
+
+logger = get_logger(__name__)
+
+# ── Provider endpoints / constants ────────────────────────────────────────────
+
+DHAN_MCP_URL = "https://mcp.dhan.co/mcp"
+DHAN_OAUTH_AUTHORIZE = "https://mcp.dhan.co/authorize"
+DHAN_OAUTH_TOKEN = "https://mcp.dhan.co/token"
+DHAN_OAUTH_REGISTER = "https://mcp.dhan.co/register"
+
+KITE_MCP_URL = "https://mcp.kite.trade/mcp"
+KITE_OAUTH_AUTHORIZE = "https://mcp.kite.trade/authorize"
+KITE_OAUTH_TOKEN = "https://mcp.kite.trade/token"
+KITE_OAUTH_REGISTER = "https://mcp.kite.trade/register"
+
+HDFC_MCP_URL = "https://api.hdfcsky.com/mcp"
+# Same User-Agent the official HDFC Sky MCP plugin sends.
+HDFC_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+)
+HDFC_LOGIN_URL_RE = re.compile(r"https://developer\.hdfcsky\.com/oapi/v1/login\?[^\s,\"']+")
+
+MCP_PROTOCOL_VERSION = "2025-03-26"
+MCP_HTTP_TIMEOUT_S = 45
+PENDING_TTL_S = 15 * 60
+TOKEN_REFRESH_MARGIN_S = 90
+
+SUPPORTED_PROVIDERS = ("dhan", "hdfc-sky", "zerodha-kite")
+PROVIDER_LABELS = {
+    "dhan": "Dhan MCP",
+    "hdfc-sky": "HDFC Sky MCP",
+    "zerodha-kite": "Zerodha Kite MCP",
+}
+
+# OAuth 2.1 (PKCE + dynamic client registration) configuration for the
+# authorization-code providers. Redirect URI is ``<public base>/api/broker/mcp/
+# <provider>/callback``.
+OAUTH_PROVIDERS: dict[str, dict] = {
+    "dhan": {
+        "label": "Dhan",
+        "mcp_url": DHAN_MCP_URL,
+        "authorize_url": DHAN_OAUTH_AUTHORIZE,
+        "token_url": DHAN_OAUTH_TOKEN,
+        "register_url": DHAN_OAUTH_REGISTER,
+        "scope": None,
+        "registration_payload": {
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        },
+        "supports_refresh": True,
+        "expires_in_default": 3600,
+        "connect_message": "Open the Dhan OAuth page, finish login/consent, then return here.",
+    },
+    "zerodha-kite": {
+        "label": "Zerodha Kite",
+        "mcp_url": KITE_MCP_URL,
+        "authorize_url": KITE_OAUTH_AUTHORIZE,
+        "token_url": KITE_OAUTH_TOKEN,
+        "register_url": KITE_OAUTH_REGISTER,
+        "scope": "default",
+        "registration_payload": {},
+        "supports_refresh": False,
+        "expires_in_default": 3600,
+        "connect_message": "Open the Zerodha Kite OAuth page, finish consent and Kite login, then return here.",
+    },
+}
+
+# Dhan MCP read-only tools (trading_agent_tool and alerts_agent_tool are
+# intentionally excluded: they can place/modify/cancel orders or create alerts
+# that place orders).
+DHAN_READ_ONLY_TOOLS = frozenset({
+    "portfolio_agent_tool",
+    "orderbook_agent_tool",
+    "tradebook_agent_tool",
+    "margin_agent_tool",
+    "market_data_agent_tool",
+    "historical_data_agent_tool",
+    "search_agent_tool",
+})
+DHAN_BLOCKED_TOOLS = frozenset({"trading_agent_tool", "alerts_agent_tool"})
+
+# HDFC Sky MCP read-only tools. "Login" is only used internally while starting
+# a connection; "createPriceAlert" is mutating and blocked.
+HDFC_READ_ONLY_TOOLS = frozenset({
+    "fetchHoldings", "fetchPositions", "fetchOrders", "fetchMargin", "fetchLTP",
+    "getCandleData", "search", "fetchPopularStocks", "fetchPriceAlerts",
+    "getQuantScore", "getResearchAddedToday", "getResearchCallDetails",
+    "getResearchCategory", "getResearchClosedCalls", "getResearchOpenCalls",
+    "getResearchOverview",
+})
+HDFC_BLOCKED_TOOLS = frozenset({"createPriceAlert"})
+
+# Zerodha Kite MCP (v0.4.0) groups operations into tools with a ``mode``
+# argument. Both the tool AND the mode must be read-only: "orders" allows only
+# list/history/trades/all_trades, "gtt" allows only list, "session" allows only
+# status. "alerts" (can create alert-to-order baskets) and the UI view launcher
+# are blocked entirely.
+KITE_ALLOWED_TOOL_MODES: dict[str, frozenset[str]] = {
+    "portfolio": frozenset({"profile", "margins", "holdings", "positions"}),
+    "orders": frozenset({"list", "history", "trades", "all_trades"}),
+    "gtt": frozenset({"list"}),
+    "market": frozenset({"quote", "ltp", "ohlc", "historical", "search", "option_chain"}),
+    "mutual_funds": frozenset({"holdings"}),
+    "session": frozenset({"status"}),
+    "help": frozenset(),
+}
+KITE_READ_ONLY_TOOLS = frozenset(KITE_ALLOWED_TOOL_MODES)
+KITE_BLOCKED_TOOLS = frozenset({"alerts", "open_kite_view"})
+KITE_BLOCKED_MODES: dict[str, frozenset[str]] = {
+    "orders": frozenset({"place", "modify", "cancel", "approval_status", "permissions"}),
+    "gtt": frozenset({"place", "modify", "delete"}),
+    "session": frozenset({"logout"}),
+}
+
+DHAN_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.TRADES, Capability.ORDER_HISTORY,
+})
+HDFC_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.ORDER_HISTORY,
+})
+KITE_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.TRADES, Capability.ORDER_HISTORY,
+})
+
+
+# ── Errors ────────────────────────────────────────────────────────────────────
+
+class MCPBrokerError(RuntimeError):
+    def __init__(self, message: str, *, code: str = "MCP_BROKER_ERROR", status_code: int = 502):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+class MCPAuthError(MCPBrokerError):
+    def __init__(self, message: str, *, code: str = "MCP_AUTH_REQUIRED", status_code: int = 401):
+        super().__init__(message, code=code, status_code=status_code)
+
+
+# ── Small helpers ─────────────────────────────────────────────────────────────
+
+def _now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _public_base_url() -> str:
+    return os.getenv("VEDA_PUBLIC_BASE_URL", cfg.VEDA_PUBLIC_BASE_URL).rstrip("/")
+
+
+def get_frontend_url() -> str:
+    return os.getenv("VEDA_FRONTEND_URL", cfg.VEDA_FRONTEND_URL).rstrip("/")
+
+
+def oauth_redirect_uri(provider: str) -> str:
+    return f"{_public_base_url()}/api/broker/mcp/{provider}/callback"
+
+
+def dhan_redirect_uri() -> str:
+    return oauth_redirect_uri("dhan")
+
+
+def _sanitize_error(text: Any, limit: int = 200) -> str:
+    value = str(text or "")
+    value = re.sub(r"https?://[^\s\"']+", "<url>", value)
+    value = re.sub(r"(?i)(bearer|token|secret|api_key)=?[A-Za-z0-9_\-\.]+", "<redacted>", value)
+    return " ".join(value.split())[:limit]
+
+
+def allowed_tools(provider: str) -> frozenset[str]:
+    if provider == "dhan":
+        return DHAN_READ_ONLY_TOOLS
+    if provider == "hdfc-sky":
+        return HDFC_READ_ONLY_TOOLS
+    if provider == "zerodha-kite":
+        return KITE_READ_ONLY_TOOLS
+    return frozenset()
+
+
+def provider_capabilities(provider: str) -> frozenset[Capability]:
+    if provider == "dhan":
+        return DHAN_MCP_FABRIC_CAPABILITIES
+    if provider == "hdfc-sky":
+        return HDFC_MCP_FABRIC_CAPABILITIES
+    if provider == "zerodha-kite":
+        return KITE_MCP_FABRIC_CAPABILITIES
+    return frozenset()
+
+
+def validate_provider(provider: str) -> str:
+    key = str(provider or "").strip().lower()
+    if key not in SUPPORTED_PROVIDERS:
+        raise MCPBrokerError(
+            f"Unsupported broker MCP provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}",
+            code="MCP_UNSUPPORTED_PROVIDER",
+            status_code=400,
+        )
+    return key
+
+
+# ── Encrypted local auth store ────────────────────────────────────────────────
+
+def _auth_path() -> Path:
+    # Late import avoids a module-level cycle with sync_engine and lets tests
+    # patch sync_engine.PORTFOLIO_DIR / BROKER_KEY like the existing broker tests.
+    from engines.broker import sync_engine
+
+    return sync_engine.PORTFOLIO_DIR / "broker_mcp_auth.json"
+
+
+def _empty_store() -> dict:
+    return {
+        "version": 1,
+        "connections": {},
+        "pending": {},
+        "clients": {},
+        "active_provider": None,
+    }
+
+
+def _normalize_store(raw: Any) -> dict:
+    store = _empty_store()
+    if isinstance(raw, dict):
+        for key in ("connections", "pending", "clients"):
+            if isinstance(raw.get(key), dict):
+                store[key] = raw[key]
+        if raw.get("active_provider") in SUPPORTED_PROVIDERS:
+            store["active_provider"] = raw["active_provider"]
+    return store
+
+
+def _load_store() -> dict:
+    path = _auth_path()
+    if not path.exists():
+        return _empty_store()
+    try:
+        from engines.broker import sync_engine
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        cipher = payload.get("ciphertext") if isinstance(payload, dict) else None
+        if not cipher:
+            return _empty_store()
+        raw = sync_engine._get_fernet().decrypt(str(cipher).encode("utf-8"))
+        return _normalize_store(json.loads(raw.decode("utf-8")))
+    except Exception as exc:  # noqa: BLE001 - never log encrypted payload/tokens
+        logger.warning("[MCPBroker] Stored MCP auth unavailable (%s); reconnect required", type(exc).__name__)
+        return _empty_store()
+
+
+def _save_store(store: dict) -> None:
+    from engines.broker import sync_engine
+
+    path = _auth_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    normalized = _normalize_store(store)
+    # Drop expired pending flows before persisting.
+    now = time.time()
+    for provider in list(normalized["pending"].keys()):
+        try:
+            created = float((normalized["pending"].get(provider) or {}).get("created_at") or 0)
+        except (TypeError, ValueError):
+            created = 0
+        if now - created > PENDING_TTL_S:
+            normalized["pending"].pop(provider, None)
+    cipher = sync_engine._get_fernet().encrypt(
+        json.dumps(normalized, separators=(",", ":"), default=str).encode("utf-8")
+    ).decode("utf-8")
+    payload = {"version": 1, "updated_at": _now_iso(), "ciphertext": cipher}
+    tmp = path.with_suffix(".tmp.json")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _public_connection_summary(provider: str, conn: Optional[dict]) -> dict:
+    conn = conn or {}
+    connected = bool(conn.get("connected")) and not bool(conn.get("requires_reauth"))
+    return {
+        "provider": provider,
+        "display_name": PROVIDER_LABELS.get(provider, provider),
+        "connected": connected,
+        "requires_reauth": bool(conn.get("requires_reauth")),
+        "connected_at": conn.get("connected_at"),
+        "validated_at": conn.get("validated_at"),
+        "mode": "mcp",
+        "active": False,
+        "last_error": _sanitize_error(conn.get("last_error")) if conn.get("last_error") else None,
+    }
+
+
+def get_status_summary() -> dict:
+    """Public, secret-free connection status for all MCP broker providers."""
+    store = _load_store()
+    connections = store.get("connections") or {}
+    providers = {
+        pid: _public_connection_summary(pid, connections.get(pid))
+        for pid in SUPPORTED_PROVIDERS
+    }
+    connected_ids = [pid for pid, info in providers.items() if info["connected"]]
+    active = store.get("active_provider")
+    if active not in connected_ids:
+        active = connected_ids[0] if connected_ids else None
+    for pid, info in providers.items():
+        info["active"] = pid == active
+    return {"providers": providers, "active_provider": active}
+
+
+def get_active_connection() -> Optional[dict]:
+    """Decrypted connection dict for the active connected provider, or None."""
+    store = _load_store()
+    connections = store.get("connections") or {}
+    candidates = [
+        pid for pid in SUPPORTED_PROVIDERS
+        if (connections.get(pid) or {}).get("connected")
+        and not (connections.get(pid) or {}).get("requires_reauth")
+    ]
+    active = store.get("active_provider")
+    if active not in candidates:
+        active = candidates[0] if candidates else None
+    if not active:
+        return None
+    conn = dict(connections.get(active) or {})
+    conn["provider"] = active
+    return conn
+
+
+def _require_connection(provider: str, *, allow_reauth: bool = False) -> dict:
+    store = _load_store()
+    conn = (store.get("connections") or {}).get(provider)
+    if not conn or (not conn.get("connected") and not allow_reauth):
+        raise MCPAuthError(
+            f"{PROVIDER_LABELS.get(provider, provider)} is not connected; connect it in Settings.",
+            code="MCP_NOT_CONNECTED",
+            status_code=409,
+        )
+    if conn.get("requires_reauth") and not allow_reauth:
+        raise MCPAuthError(
+            f"{PROVIDER_LABELS.get(provider, provider)} session expired; reconnect it in Settings.",
+            code="MCP_REAUTH_REQUIRED",
+            status_code=401,
+        )
+    out = dict(conn)
+    out["provider"] = provider
+    return out
+
+
+def _mark_reauth(provider: str, message: str) -> None:
+    store = _load_store()
+    conn = (store.get("connections") or {}).get(provider)
+    if not conn:
+        return
+    conn["connected"] = False
+    conn["requires_reauth"] = True
+    conn["last_error"] = _sanitize_error(message)
+    if store.get("active_provider") == provider:
+        remaining = [
+            pid for pid in SUPPORTED_PROVIDERS
+            if (store.get("connections", {}).get(pid) or {}).get("connected")
+            and not (store.get("connections", {}).get(pid) or {}).get("requires_reauth")
+        ]
+        store["active_provider"] = remaining[0] if remaining else None
+    _save_store(store)
+
+
+def disconnect_provider(provider: str) -> dict:
+    provider = validate_provider(provider)
+    store = _load_store()
+    store.get("connections", {}).pop(provider, None)
+    store.get("pending", {}).pop(provider, None)
+    if store.get("active_provider") == provider:
+        remaining = [
+            pid for pid in SUPPORTED_PROVIDERS
+            if (store.get("connections", {}).get(pid) or {}).get("connected")
+            and not (store.get("connections", {}).get(pid) or {}).get("requires_reauth")
+        ]
+        store["active_provider"] = remaining[0] if remaining else None
+    _save_store(store)
+    return {"provider": provider, "status": "DISCONNECTED", **get_status_summary()}
+
+
+# ── Generic MCP Streamable HTTP client ───────────────────────────────────────
+
+class MCPHttpClient:
+    """Minimal JSON-RPC 2.0 MCP client over Streamable HTTP (JSON or SSE)."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        headers: Optional[dict[str, str]] = None,
+        session_id: Optional[str] = None,
+        initialized: bool = False,
+        timeout_s: int = MCP_HTTP_TIMEOUT_S,
+    ):
+        self.url = url
+        self._base_headers = dict(headers or {})
+        self.session_id = session_id
+        self._initialized = initialized
+        self.timeout_s = timeout_s
+        self.server_info: dict = {}
+        self._next_id = 100
+
+    def _next_request_id(self) -> int:
+        self._next_id += 1
+        return self._next_id
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **self._base_headers,
+        }
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        return headers
+
+    def _post(self, payload: dict, *, expect_response: bool = True) -> dict:
+        request_id = payload.get("id")
+        try:
+            resp = requests.post(
+                self.url,
+                json=payload,
+                headers=self._headers(),
+                timeout=(8, self.timeout_s),
+                stream=True,
+            )
+        except requests.RequestException as exc:
+            raise MCPBrokerError(
+                f"MCP request failed ({type(exc).__name__})", code="MCP_NETWORK_ERROR"
+            ) from exc
+        try:
+            sid = resp.headers.get("mcp-session-id") or resp.headers.get("Mcp-Session-Id")
+            if sid and request_id == "init":
+                self.session_id = sid
+            if resp.status_code in (401, 403):
+                raise MCPAuthError("MCP authorization required; reconnect the broker MCP.", code="MCP_AUTH_REQUIRED")
+            if resp.status_code >= 400:
+                raise MCPBrokerError(
+                    f"MCP HTTP {resp.status_code}", code="MCP_HTTP_ERROR", status_code=502
+                )
+            if not expect_response:
+                return {}
+            msg = self._read_jsonrpc(resp, request_id)
+            if "error" in msg:
+                err = msg.get("error") or {}
+                message = err.get("message") if isinstance(err, dict) else str(err)
+                raise MCPBrokerError(f"MCP error: {_sanitize_error(message)}", code="MCP_RPC_ERROR")
+            return msg
+        finally:
+            resp.close()
+
+    @staticmethod
+    def _read_jsonrpc(resp: requests.Response, request_id: Any) -> dict:
+        content_type = (resp.headers.get("content-type") or "").lower()
+        if "text/event-stream" in content_type:
+            for raw_line in resp.iter_lines(decode_unicode=True):
+                if not raw_line:
+                    continue
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                try:
+                    msg = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(msg, dict) and request_id is not None and msg.get("id") == request_id:
+                    return msg
+            raise MCPBrokerError("MCP event stream ended without a response", code="MCP_EMPTY_RESPONSE")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise MCPBrokerError("MCP returned a non-JSON response", code="MCP_BAD_RESPONSE") from exc
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict) and item.get("id") == request_id:
+                    return item
+            raise MCPBrokerError("MCP response did not include the requested id", code="MCP_BAD_RESPONSE")
+        if not isinstance(data, dict):
+            raise MCPBrokerError("MCP returned an unexpected response", code="MCP_BAD_RESPONSE")
+        return data
+
+    def initialize(self) -> "MCPHttpClient":
+        if self.session_id and self._initialized:
+            return self
+        msg = self._post({
+            "jsonrpc": "2.0",
+            "id": "init",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "fii-dii-sector-intelligence", "version": "1.0"},
+            },
+        })
+        if "result" not in msg:
+            raise MCPBrokerError("MCP initialize failed", code="MCP_INIT_FAILED")
+        self.server_info = (msg.get("result") or {}).get("serverInfo") or {}
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, expect_response=False)
+        self._initialized = True
+        return self
+
+    def list_tools(self) -> list[dict]:
+        self.initialize()
+        msg = self._post({
+            "jsonrpc": "2.0",
+            "id": self._next_request_id(),
+            "method": "tools/list",
+            "params": {},
+        })
+        tools = (msg.get("result") or {}).get("tools") or []
+        return [t for t in tools if isinstance(t, dict)]
+
+    def call_tool(self, name: str, arguments: Optional[dict] = None) -> dict:
+        self.initialize()
+        msg = self._post({
+            "jsonrpc": "2.0",
+            "id": self._next_request_id(),
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments or {}},
+        })
+        return msg.get("result") or {}
+
+
+def result_text(result: Optional[dict]) -> str:
+    parts: list[str] = []
+    for item in (result or {}).get("content") or []:
+        if isinstance(item, dict) and item.get("type") == "text":
+            parts.append(str(item.get("text") or ""))
+    return "\n".join(parts)
+
+
+def result_is_error(result: Optional[dict]) -> bool:
+    return bool((result or {}).get("isError"))
+
+
+def result_payload(result: Optional[dict]) -> Any:
+    """Return structuredContent when present, else extract JSON from text content."""
+    structured = (result or {}).get("structuredContent")
+    if isinstance(structured, (dict, list)):
+        return structured
+    return parse_json_payload(result_text(result))
+
+
+def parse_json_payload(text: str) -> Any:
+    """Extract the first JSON value from tool text (handles fences/prose)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(raw):
+        if ch in "[{":
+            try:
+                value, _ = decoder.raw_decode(raw[idx:])
+                return value
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+# ── OAuth 2.1 providers (PKCE + dynamic client registration) ─────────────────
+# Used by Dhan MCP and Zerodha Kite MCP.
+
+def _oauth_conf(provider: str) -> dict:
+    try:
+        return OAUTH_PROVIDERS[provider]
+    except KeyError as exc:
+        raise MCPBrokerError(
+            f"Unsupported OAuth broker MCP provider '{provider}'.",
+            code="MCP_UNSUPPORTED_PROVIDER",
+            status_code=400,
+        ) from exc
+
+
+def _register_oauth_client(provider: str, store: dict) -> dict:
+    conf = _oauth_conf(provider)
+    label = conf["label"]
+    redirect_uri = oauth_redirect_uri(provider)
+    cached = (store.get("clients") or {}).get(provider) or {}
+    if cached.get("client_id") and cached.get("redirect_uri") == redirect_uri:
+        return cached
+    payload = {
+        "client_name": "FII-DII Sector Intelligence",
+        "redirect_uris": [redirect_uri],
+        **conf["registration_payload"],
+    }
+    try:
+        resp = requests.post(
+            conf["register_url"],
+            json=payload,
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            timeout=(8, 30),
+        )
+    except requests.RequestException as exc:
+        raise MCPBrokerError(
+            f"{label} MCP client registration failed ({type(exc).__name__})", code="MCP_REGISTER_FAILED"
+        ) from exc
+    if resp.status_code not in (200, 201):
+        raise MCPBrokerError(
+            f"{label} MCP client registration failed (HTTP {resp.status_code})", code="MCP_REGISTER_FAILED"
+        )
+    try:
+        client_id = str((resp.json() or {}).get("client_id") or "")
+    except ValueError:
+        client_id = ""
+    if not client_id:
+        raise MCPBrokerError(f"{label} MCP registration did not return a client_id", code="MCP_REGISTER_FAILED")
+    client = {"client_id": client_id, "redirect_uri": redirect_uri, "registered_at": _now_iso()}
+    store.setdefault("clients", {})[provider] = client
+    return client
+
+
+def _register_dhan_client(store: dict) -> dict:
+    return _register_oauth_client("dhan", store)
+
+
+def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
+    conf = _oauth_conf(provider)
+    store = _load_store()
+    existing = (store.get("connections") or {}).get(provider) or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not force:
+        return {
+            "provider": provider, "connected": True, "mode": "oauth",
+            "message": f"{PROVIDER_LABELS[provider]} is already connected.",
+        }
+    client = _register_oauth_client(provider, store)
+    state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(64)
+    code_challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    params = {
+        "response_type": "code",
+        "client_id": client["client_id"],
+        "redirect_uri": client["redirect_uri"],
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "resource": conf["mcp_url"],
+    }
+    if conf.get("scope"):
+        params["scope"] = conf["scope"]
+    auth_url = f"{conf['authorize_url']}?{urlencode(params)}"
+    store.setdefault("pending", {})[provider] = {
+        "state": state,
+        "code_verifier": code_verifier,
+        "redirect_uri": client["redirect_uri"],
+        "client_id": client["client_id"],
+        "resource": conf["mcp_url"],
+        "created_at": time.time(),
+    }
+    _save_store(store)
+    return {
+        "provider": provider,
+        "connected": False,
+        "mode": "oauth",
+        "auth_url": auth_url,
+        "expires_in": PENDING_TTL_S,
+        "message": conf["connect_message"],
+    }
+
+
+def begin_dhan_connect(*, force: bool = False) -> dict:
+    return _begin_oauth_connect("dhan", force=force)
+
+
+def begin_kite_connect(*, force: bool = False) -> dict:
+    return _begin_oauth_connect("zerodha-kite", force=force)
+
+
+def _oauth_token_request(provider: str, data: dict) -> dict:
+    conf = _oauth_conf(provider)
+    label = conf["label"]
+    try:
+        resp = requests.post(
+            conf["token_url"],
+            data=data,
+            headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+            timeout=(8, 30),
+        )
+    except requests.RequestException as exc:
+        raise MCPBrokerError(f"{label} token request failed ({type(exc).__name__})", code="MCP_TOKEN_FAILED") from exc
+    if resp.status_code != 200:
+        raise MCPAuthError(
+            f"{label} token exchange failed (HTTP {resp.status_code})",
+            code="MCP_TOKEN_EXCHANGE_FAILED",
+            status_code=502,
+        )
+    try:
+        token = resp.json()
+    except ValueError as exc:
+        raise MCPBrokerError(f"{label} token endpoint returned non-JSON", code="MCP_TOKEN_FAILED") from exc
+    if not isinstance(token, dict) or not token.get("access_token"):
+        raise MCPAuthError(f"{label} token response did not include an access token", code="MCP_TOKEN_EXCHANGE_FAILED")
+    return token
+
+
+def _dhan_token_request(data: dict) -> dict:
+    return _oauth_token_request("dhan", data)
+
+
+def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
+    conf = _oauth_conf(provider)
+    label = conf["label"]
+    store = _load_store()
+    pending = (store.get("pending") or {}).get(provider) or {}
+    if not pending:
+        raise MCPAuthError(
+            f"No pending {label} MCP login; start again from Settings.", code="MCP_STATE_MISSING", status_code=400
+        )
+    try:
+        created = float(pending.get("created_at") or 0)
+    except (TypeError, ValueError):
+        created = 0
+    if time.time() - created > PENDING_TTL_S:
+        store.get("pending", {}).pop(provider, None)
+        _save_store(store)
+        raise MCPAuthError(f"{label} login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
+    if not state or not hmac.compare_digest(str(pending.get("state") or ""), str(state)):
+        raise MCPAuthError(f"Invalid {label} login state.", code="MCP_STATE_INVALID", status_code=400)
+    if not code:
+        raise MCPAuthError(f"{label} login did not return an authorization code.", code="MCP_CODE_MISSING", status_code=400)
+
+    resource = str(pending.get("resource") or conf["mcp_url"])
+    token = _oauth_token_request(provider, {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": pending["redirect_uri"],
+        "client_id": pending["client_id"],
+        "code_verifier": pending["code_verifier"],
+        "resource": resource,
+    })
+    access_token = str(token["access_token"])
+    try:
+        expires_in = int(token.get("expires_in") or conf["expires_in_default"])
+    except (TypeError, ValueError):
+        expires_in = int(conf["expires_in_default"])
+    refresh_token = str(token.get("refresh_token") or "")
+
+    # Validate the token + read-only tool visibility against the MCP server.
+    try:
+        client = MCPHttpClient(conf["mcp_url"], headers={"Authorization": f"Bearer {access_token}"})
+        tools = client.list_tools()
+        if provider == "zerodha-kite":
+            check = client.call_tool("session", {"mode": "status"})
+            check_payload = result_payload(check)
+            if result_is_error(check) or (isinstance(check_payload, dict) and check_payload.get("authenticated") is False):
+                raise MCPAuthError(
+                    f"{label} MCP session is not authenticated.", code="MCP_AUTH_CHECK_FAILED", status_code=502
+                )
+    except MCPAuthError:
+        raise
+    except MCPBrokerError as exc:
+        raise MCPAuthError(
+            f"{label} MCP authorization check failed: {_sanitize_error(exc)}",
+            code="MCP_AUTH_CHECK_FAILED",
+            status_code=502,
+        ) from exc
+
+    connection = {
+        "provider": provider,
+        "mode": "mcp",
+        "connected": True,
+        "connected_at": _now_iso(),
+        "validated_at": _now_iso(),
+        "tool_names": sorted(str(t.get("name")) for t in tools if t.get("name")),
+        "oauth": {
+            "client_id": pending["client_id"],
+            "redirect_uri": pending["redirect_uri"],
+            "resource": resource,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": str(token.get("token_type") or "Bearer"),
+            "expires_at": time.time() + expires_in,
+            "obtained_at": _now_iso(),
+        },
+    }
+    store.setdefault("connections", {})[provider] = connection
+    store.get("pending", {}).pop(provider, None)
+    store["active_provider"] = provider
+    _save_store(store)
+    return _public_connection_summary(provider, connection)
+
+
+def complete_dhan_callback(code: str, state: str) -> dict:
+    return complete_oauth_callback("dhan", code, state)
+
+
+def complete_kite_callback(code: str, state: str) -> dict:
+    return complete_oauth_callback("zerodha-kite", code, state)
+
+
+def _oauth_access_token(provider: str, connection: dict) -> str:
+    conf = _oauth_conf(provider)
+    label = conf["label"]
+    oauth = connection.get("oauth") or {}
+    access = str(oauth.get("access_token") or "")
+    try:
+        expires_at = float(oauth.get("expires_at") or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+    if access and (expires_at <= 0 or expires_at > time.time() + TOKEN_REFRESH_MARGIN_S):
+        return access
+    refresh = str(oauth.get("refresh_token") or "")
+    if not conf["supports_refresh"] or not refresh:
+        _mark_reauth(provider, f"{label} MCP session expired; sign in again")
+        raise MCPAuthError(
+            f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
+        )
+    try:
+        token = _oauth_token_request(provider, {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh,
+            "client_id": str(oauth.get("client_id") or ""),
+            "resource": str(oauth.get("resource") or conf["mcp_url"]),
+        })
+    except MCPBrokerError as exc:
+        _mark_reauth(provider, f"{label} MCP token refresh failed")
+        raise MCPAuthError(
+            f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
+        ) from exc
+
+    store = _load_store()
+    stored = (store.get("connections") or {}).get(provider) or {}
+    stored_oauth = dict(stored.get("oauth") or {})
+    try:
+        expires_in = int(token.get("expires_in") or conf["expires_in_default"])
+    except (TypeError, ValueError):
+        expires_in = int(conf["expires_in_default"])
+    stored_oauth.update({
+        "access_token": str(token["access_token"]),
+        "refresh_token": str(token.get("refresh_token") or refresh),
+        "expires_at": time.time() + expires_in,
+        "obtained_at": _now_iso(),
+    })
+    stored["oauth"] = stored_oauth
+    store.setdefault("connections", {})[provider] = stored
+    _save_store(store)
+    return stored_oauth["access_token"]
+
+
+def _dhan_access_token(connection: dict) -> str:
+    return _oauth_access_token("dhan", connection)
+
+
+def _agent_tool_arguments(spec: Optional[dict], prompt: str) -> dict:
+    schema = (spec or {}).get("inputSchema") or {}
+    props = schema.get("properties") or {}
+    required = schema.get("required") or []
+    if not isinstance(props, dict) or not props:
+        return {}
+    for key in ("query", "prompt", "message", "request", "question", "instruction", "input", "text"):
+        if key in props:
+            return {key: prompt}
+    args: dict[str, Any] = {}
+    for key in required:
+        prop = props.get(key) or {}
+        if isinstance(prop, dict) and prop.get("type") in (None, "string"):
+            args[key] = prompt
+    return args
+
+
+def _oauth_call(
+    provider: str,
+    connection: dict,
+    tool: str,
+    arguments: Optional[dict] = None,
+    *,
+    prompt: Optional[str] = None,
+) -> tuple[dict, str]:
+    conf = _oauth_conf(provider)
+    label = conf["label"]
+    token = _oauth_access_token(provider, connection)
+    client = MCPHttpClient(conf["mcp_url"], headers={"Authorization": f"Bearer {token}"})
+    try:
+        if prompt is not None:
+            tools = client.list_tools()
+            spec = next((t for t in tools if t.get("name") == tool), None)
+            if spec is None:
+                raise MCPBrokerError(
+                    f"{PROVIDER_LABELS[provider]} tool '{tool}' is not available for this connection.",
+                    code="MCP_TOOL_UNAVAILABLE",
+                    status_code=409,
+                )
+            arguments = _agent_tool_arguments(spec, prompt)
+        result = client.call_tool(tool, arguments or {})
+    except MCPAuthError:
+        _mark_reauth(provider, f"{label} MCP authorization failed")
+        raise MCPAuthError(
+            f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
+        )
+    text = result_text(result)
+    if result_is_error(result):
+        low = text.lower()
+        if any(marker in low for marker in (
+            "unauthor", "expired", "token", "authentication", "401", "session", "terminated", "login",
+        )):
+            _mark_reauth(provider, f"{label} MCP authorization failed")
+            raise MCPAuthError(
+                f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
+            )
+        raise MCPBrokerError(
+            f"{PROVIDER_LABELS[provider]} tool '{tool}' failed: {_sanitize_error(text)}",
+            code="MCP_TOOL_ERROR",
+            status_code=502,
+        )
+    return result, text
+
+
+def _dhan_call(connection: dict, tool: str, arguments: Optional[dict] = None, *, prompt: Optional[str] = None) -> tuple[dict, str]:
+    if tool in DHAN_BLOCKED_TOOLS or tool not in DHAN_READ_ONLY_TOOLS:
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403
+        )
+    return _oauth_call("dhan", connection, tool, arguments, prompt=prompt)
+
+
+def _kite_validate_call(tool: str, arguments: Optional[dict] = None) -> dict:
+    """Guard Kite MCP calls by tool AND mode so no mutation mode can be reached."""
+    if tool in KITE_BLOCKED_TOOLS or tool not in KITE_ALLOWED_TOOL_MODES:
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403
+        )
+    allowed_modes = KITE_ALLOWED_TOOL_MODES[tool]
+    args = dict(arguments or {})
+    if allowed_modes:
+        mode = str(args.get("mode") or "").strip().lower()
+        if mode not in allowed_modes:
+            raise MCPBrokerError(
+                f"Tool '{tool}' mode '{mode or '<missing>'}' is not allowed for read-only broker access.",
+                code="MCP_TOOL_BLOCKED",
+                status_code=403,
+            )
+        args["mode"] = mode
+        return args
+    # "help" has no mode; only accept an optional key path.
+    return {k: v for k, v in args.items() if k == "key"}
+
+
+def _kite_call(connection: dict, tool: str, arguments: Optional[dict] = None) -> tuple[dict, str]:
+    safe_args = _kite_validate_call(tool, arguments)
+    return _oauth_call("zerodha-kite", connection, tool, safe_args)
+
+
+# ── HDFC Sky MCP (Login tool + session-bound MCP session) ────────────────────
+
+def _hdfc_client(session_id: Optional[str] = None, *, initialized: bool = False) -> MCPHttpClient:
+    return MCPHttpClient(
+        HDFC_MCP_URL,
+        headers={"User-Agent": HDFC_USER_AGENT},
+        session_id=session_id,
+        initialized=initialized,
+    )
+
+
+def begin_hdfc_connect(*, force: bool = False) -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("hdfc-sky") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not force:
+        return {
+            "provider": "hdfc-sky", "connected": True, "mode": "login_link",
+            "message": "HDFC Sky MCP is already connected.",
+        }
+    client = _hdfc_client()
+    client.initialize()
+    if not client.session_id:
+        raise MCPBrokerError("HDFC Sky MCP did not return a session id", code="MCP_SESSION_MISSING")
+    try:
+        tool_names = sorted(str(t.get("name")) for t in client.list_tools() if t.get("name"))
+    except MCPBrokerError:
+        tool_names = []
+    try:
+        result = client.call_tool("Login", {})
+    except MCPAuthError:
+        raise
+    except MCPBrokerError as exc:
+        raise MCPBrokerError(
+            f"HDFC Sky login could not be started: {_sanitize_error(exc)}", code="MCP_HDFC_LOGIN_FAILED"
+        ) from exc
+    text = result_text(result)
+    match = HDFC_LOGIN_URL_RE.search(text)
+    if not match:
+        raise MCPBrokerError(
+            f"HDFC Sky login URL was not returned: {_sanitize_error(text)}", code="MCP_HDFC_LOGIN_FAILED"
+        )
+    login_url = match.group(0).rstrip(").,;")
+    store.setdefault("pending", {})["hdfc-sky"] = {
+        "session_id": client.session_id,
+        "login_url": login_url,
+        "tool_names": tool_names,
+        "created_at": time.time(),
+    }
+    _save_store(store)
+    return {
+        "provider": "hdfc-sky",
+        "connected": False,
+        "mode": "login_link",
+        "auth_url": login_url,
+        "expires_in": PENDING_TTL_S,
+        "message": "Open the HDFC Sky login link, complete 2FA, then click Verify login.",
+    }
+
+
+def verify_hdfc_connection() -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("hdfc-sky") or {}
+    pending = (store.get("pending") or {}).get("hdfc-sky") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not pending:
+        return _public_connection_summary("hdfc-sky", existing)
+    if not pending:
+        raise MCPBrokerError(
+            "No pending HDFC Sky login; start the connection from Settings.",
+            code="MCP_NO_PENDING_LOGIN", status_code=400,
+        )
+    try:
+        created = float(pending.get("created_at") or 0)
+    except (TypeError, ValueError):
+        created = 0
+    if time.time() - created > PENDING_TTL_S:
+        store.get("pending", {}).pop("hdfc-sky", None)
+        _save_store(store)
+        raise MCPAuthError("HDFC Sky login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
+
+    session_id = str(pending.get("session_id") or "")
+    client = _hdfc_client(session_id=session_id, initialized=True)
+    try:
+        result = client.call_tool("fetchHoldings", {})
+    except MCPAuthError:
+        return {
+            "provider": "hdfc-sky", "connected": False, "pending": True, "mode": "login_link",
+            "message": "Waiting for HDFC Sky login to complete.",
+        }
+    text = result_text(result)
+    if result_is_error(result):
+        low = text.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor")):
+            return {
+                "provider": "hdfc-sky", "connected": False, "pending": True, "mode": "login_link",
+                "message": "Waiting for HDFC Sky login to complete.",
+            }
+        raise MCPBrokerError(
+            f"HDFC Sky holdings check failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502
+        )
+    holdings = normalize_holdings(parse_json_payload(text))
+    connection = {
+        "provider": "hdfc-sky",
+        "mode": "mcp",
+        "connected": True,
+        "connected_at": _now_iso(),
+        "validated_at": _now_iso(),
+        "session_id": session_id,
+        "tool_names": list(pending.get("tool_names") or []),
+        "last_holdings_count": len(holdings),
+    }
+    store.setdefault("connections", {})["hdfc-sky"] = connection
+    store.get("pending", {}).pop("hdfc-sky", None)
+    store["active_provider"] = "hdfc-sky"
+    _save_store(store)
+    summary = _public_connection_summary("hdfc-sky", connection)
+    summary["holdings_count"] = len(holdings)
+    return summary
+
+
+def _hdfc_call(connection: dict, tool: str, arguments: Optional[dict] = None) -> tuple[dict, str]:
+    if tool in HDFC_BLOCKED_TOOLS or tool not in HDFC_READ_ONLY_TOOLS:
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403
+        )
+    session_id = str(connection.get("session_id") or "")
+    if not session_id:
+        _mark_reauth("hdfc-sky", "HDFC Sky MCP session missing")
+        raise MCPAuthError("HDFC Sky MCP session missing; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
+    client = _hdfc_client(session_id=session_id, initialized=True)
+    try:
+        result = client.call_tool(tool, arguments or {})
+    except MCPAuthError:
+        _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+        raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
+    except MCPBrokerError as exc:
+        if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
+            _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+            raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED") from exc
+        raise
+    text = result_text(result)
+    if result_is_error(result):
+        low = text.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor")):
+            _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+            raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
+        raise MCPBrokerError(
+            f"HDFC Sky MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502
+        )
+    return result, text
+
+
+# ── Payload normalization (holdings / trades) ────────────────────────────────
+
+_SYMBOL_KEYS = (
+    "symbol", "tradingsymbol", "trading_symbol", "scripsymbol", "scrip_symbol",
+    "scripname", "scrip_name", "securityname", "security_name", "stocksymbol",
+    "stock_symbol", "displayname", "companyname", "name",
+)
+_QTY_KEYS = (
+    "qty", "quantity", "totalqty", "total_qty", "holdingqty", "holding_qty",
+    "netqty", "net_qty", "availableqty", "available_qty", "balanceqty", "balance_qty",
+)
+_AVG_KEYS = (
+    "avg_cost", "avgcost", "avg_cost_price", "avgcostprice", "avgprice", "avg_price",
+    "averageprice", "average_price", "buyavg", "buy_avg", "buyavgprice", "buy_avg_price",
+    "costprice", "cost_price", "purchaseprice", "purchase_price", "buyprice", "buy_price",
+)
+_LTP_KEYS = (
+    "ltp", "lastprice", "last_price", "lasttradedprice", "last_traded_price",
+    "ltpprice", "ltp_price", "cmp", "marketprice", "market_price", "closeprice", "close",
+)
+_CUR_KEYS = (
+    "currentvalue", "current_value", "marketvalue", "market_value", "holdingvalue",
+    "holding_value", "currentvaluation", "valuation", "value",
+)
+_PNL_KEYS = (
+    "pnl", "unrealizedpnl", "unrealized_pnl", "unrealisedpnl", "unrealised_pnl",
+    "profitloss", "profit_loss", "profitandloss", "pnlvalue", "pnl_value", "gains",
+)
+_PNL_PCT_KEYS = (
+    "pnlpct", "pnl_pct", "pnlpercent", "pnl_percent", "pnlpercentage",
+    "profitlosspct", "returnpct", "return_pct",
+)
+_ISIN_KEYS = ("isin", "isincode", "isin_code")
+_EXCHANGE_KEYS = ("exchange", "exch", "exchangesegment", "exchange_segment", "segment")
+
+_ACTION_KEYS = ("action", "transactiontype", "transaction_type", "side", "txntype", "buysell", "buy_sell")
+_DATE_KEYS = (
+    "date", "tradedate", "trade_date", "orderdate", "order_date", "ordertimestamp",
+    "order_timestamp", "exchangetime", "exchange_time", "exchangetimestamp",
+    "exchange_timestamp", "filltimestamp", "fill_timestamp", "tradetimestamp",
+    "trade_timestamp", "timestamp", "createdat", "created_at", "orderdatetime",
+    "order_datetime", "filldate", "fill_date",
+)
+_TRADE_QTY_KEYS = (
+    "filledqty", "filled_qty", "filled_quantity", "tradedqty", "traded_qty",
+    "fillqty", "fill_qty", "quantity", "qty",
+)
+_TRADE_PRICE_KEYS = ("tradeprice", "trade_price", "averageprice", "average_price", "avgprice", "avg_price", "fillprice", "fill_price", "price", "orderprice", "order_price")
+_STATUS_KEYS = ("status", "orderstatus", "order_status", "state")
+_ORDER_ID_KEYS = ("orderid", "order_id", "omsorderid", "oms_order_id", "exchangeorderid", "exchange_order_id", "orderno", "order_no", "id")
+
+
+def _to_float(value: Any, default: Optional[float] = 0.0) -> Optional[float]:
+    if value is None:
+        return default
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    text = str(value).strip().replace(",", "").replace("₹", "")
+    if not text or text.lower() in {"nan", "none", "--", "-"}:
+        return default
+    try:
+        return float(text.rstrip("%"))
+    except ValueError:
+        return default
+
+
+def _pick(row: dict, keys: tuple[str, ...]) -> Any:
+    lowered = {str(k).lower(): v for k, v in row.items()}
+    for key in keys:
+        if key in lowered and lowered[key] not in (None, ""):
+            return lowered[key]
+    return None
+
+
+def _flatten_record(record: Any) -> Optional[dict]:
+    """Flatten Open API rows like {"NSE_EQ": {...}} into a flat dict."""
+    if not isinstance(record, dict):
+        return None
+    merged: dict[str, Any] = dict(record)
+    for key, value in list(record.items()):
+        if isinstance(value, dict) and any(f in {str(k).lower() for k in value.keys()} for f in _SYMBOL_KEYS + _QTY_KEYS):
+            for nk, nv in value.items():
+                merged.setdefault(nk, nv)
+            merged.setdefault("exchange", key)
+            merged.pop(key, None)
+    return merged
+
+
+def _records_from_payload(payload: Any, preferred_keys: tuple[str, ...], _depth: int = 0) -> list[dict]:
+    """Best-effort extraction of row dicts from a provider JSON payload."""
+    if payload is None or _depth > 5:
+        return []
+    if isinstance(payload, list):
+        rows: list[dict] = []
+        for item in payload:
+            flat = _flatten_record(item)
+            if flat and any(str(k).lower() in _SYMBOL_KEYS for k in flat.keys()):
+                rows.append(flat)
+            elif isinstance(item, (dict, list)):
+                rows.extend(_records_from_payload(item, preferred_keys, _depth + 1))
+        return rows
+    if not isinstance(payload, dict):
+        return []
+    lowered = {str(k).lower(): k for k in payload.keys()}
+    for wanted in preferred_keys:
+        actual = lowered.get(wanted)
+        if actual is None:
+            continue
+        value = payload.get(actual)
+        if isinstance(value, (list, dict)):
+            rows = _records_from_payload(value, preferred_keys, _depth + 1)
+            if rows:
+                return rows
+    flat = _flatten_record(payload)
+    if flat and any(str(k).lower() in _SYMBOL_KEYS for k in flat.keys()) and _pick(flat, _QTY_KEYS + _ACTION_KEYS + _TRADE_QTY_KEYS) is not None:
+        return [flat]
+    # Symbol-keyed mapping: {"RELIANCE": {qty: 5, ...}, ...}
+    rows = []
+    if payload and all(isinstance(v, dict) for v in payload.values()):
+        for key, value in payload.items():
+            if key.lower() in {"data", "result", "results", "status", "message"}:
+                continue
+            flat_value = _flatten_record(value)
+            if flat_value is not None:
+                flat_value.setdefault("symbol", key)
+                rows.append(flat_value)
+    return rows
+
+
+def _normalize_exchange(raw: Any, default: str = "NSE") -> str:
+    text = str(raw or "").strip().upper()
+    if not text:
+        return default
+    head = text.split("_", 1)[0]
+    mapping = {"NSE": "NSE", "BSE": "BSE", "NFO": "NFO", "BFO": "BFO", "MCX": "MCX", "CDS": "CDS", "NSEFO": "NFO"}
+    return mapping.get(head, mapping.get(text, head))
+
+
+def normalize_holdings(payload: Any) -> list[Holding]:
+    rows = _records_from_payload(payload, ("holdings", "data", "results", "result", "rows", "items"))
+    holdings: list[Holding] = []
+    seen: set[str] = set()
+    for row in rows:
+        symbol = str(_pick(row, _SYMBOL_KEYS) or "").strip().upper()
+        if not symbol or symbol in {"NAN", "NONE"}:
+            continue
+        qty = int(round(_to_float(_pick(row, _QTY_KEYS), 0.0) or 0.0))
+        if qty <= 0 or symbol in seen:
+            continue
+        seen.add(symbol)
+        avg_cost = float(_to_float(_pick(row, _AVG_KEYS), 0.0) or 0.0)
+        ltp = float(_to_float(_pick(row, _LTP_KEYS), 0.0) or 0.0)
+        current_value = float(_to_float(_pick(row, _CUR_KEYS), 0.0) or 0.0)
+        if current_value <= 0 and ltp > 0:
+            current_value = qty * ltp
+        invested = qty * avg_cost
+        pnl = _to_float(_pick(row, _PNL_KEYS), None)
+        if pnl is None:
+            pnl = current_value - invested if (current_value or invested) else 0.0
+        pnl_pct = _to_float(_pick(row, _PNL_PCT_KEYS), None)
+        if pnl_pct is None:
+            pnl_pct = (pnl / invested * 100.0) if invested > 0 else 0.0
+        holdings.append(Holding(
+            symbol=symbol,
+            exchange=_normalize_exchange(_pick(row, _EXCHANGE_KEYS)),
+            isin=str(_pick(row, _ISIN_KEYS) or "").strip().upper(),
+            qty=qty,
+            avg_cost=avg_cost,
+            ltp=ltp,
+            current_value=round(current_value, 2),
+            pnl=round(float(pnl), 2),
+            pnl_pct=round(float(pnl_pct), 2),
+        ))
+    return holdings
+
+
+def normalize_trades(payload: Any, from_date: str = "", to_date: str = "") -> list[Trade]:
+    rows = _records_from_payload(
+        payload,
+        ("trades", "tradebook", "orders", "orderbook", "data", "results", "result", "rows", "items"),
+    )
+    trades: list[Trade] = []
+    today = datetime.now().strftime("%Y-%m-%d")
+    for row in rows:
+        action_raw = str(_pick(row, _ACTION_KEYS) or "").strip().upper()
+        if action_raw in {"B", "BUY", "BOUGHT"}:
+            action = "BUY"
+        elif action_raw in {"S", "SELL", "SOLD"}:
+            action = "SELL"
+        else:
+            continue
+        status = str(_pick(row, _STATUS_KEYS) or "").strip().lower()
+        if status and any(bad in status for bad in ("reject", "cancel", "pending", "open", "fail")):
+            continue
+        symbol = str(_pick(row, _SYMBOL_KEYS) or "").strip().upper()
+        if not symbol:
+            continue
+        qty = int(round(_to_float(_pick(row, _TRADE_QTY_KEYS), 0.0) or 0.0))
+        price = float(_to_float(_pick(row, _TRADE_PRICE_KEYS), 0.0) or 0.0)
+        if qty <= 0 or price <= 0:
+            continue
+        raw_date = str(_pick(row, _DATE_KEYS) or "")
+        match = re.search(r"(\d{4}-\d{2}-\d{2})", raw_date)
+        trade_date = match.group(1) if match else today
+        if from_date and trade_date < from_date:
+            continue
+        if to_date and trade_date > to_date:
+            continue
+        trades.append(Trade(
+            date=trade_date,
+            symbol=symbol,
+            exchange=_normalize_exchange(_pick(row, _EXCHANGE_KEYS)),
+            action=action,
+            qty=qty,
+            price=price,
+            order_id=str(_pick(row, _ORDER_ID_KEYS) or ""),
+        ))
+    return trades
+
+
+def _kite_paginated_rows(connection: dict, tool: str, base_args: dict) -> list[dict]:
+    """Collect read-only Kite MCP rows across pages (``data`` + ``pagination``)."""
+    rows: list[dict] = []
+    start = 0
+    limit = 500
+    for _ in range(50):
+        args = {**base_args, "from": start, "limit": limit}
+        result, _ = _kite_call(connection, tool, args)
+        payload = result_payload(result)
+        batch: list = []
+        pagination: dict = {}
+        if isinstance(payload, dict):
+            if isinstance(payload.get("data"), list):
+                batch = payload["data"]
+            if isinstance(payload.get("pagination"), dict):
+                pagination = payload["pagination"]
+        elif isinstance(payload, list):
+            batch = payload
+        rows.extend(row for row in batch if isinstance(row, dict))
+        if not pagination.get("has_more"):
+            break
+        try:
+            returned = int(pagination.get("returned") or len(batch))
+        except (TypeError, ValueError):
+            returned = len(batch)
+        if returned <= 0:
+            break
+        start += returned
+    return rows
+
+
+# ── BrokerAdapter over an MCP connection ─────────────────────────────────────
+
+class McpBrokerAdapter(BrokerAdapter):
+    """Read-only BrokerAdapter backed by an active MCP connection."""
+
+    def __init__(self, connection: dict):
+        self.provider = validate_provider(str(connection.get("provider") or ""))
+        self._connection = dict(connection)
+
+    def _conn(self) -> dict:
+        conn = _require_connection(self.provider)
+        self._connection = conn
+        return conn
+
+    def ping(self) -> bool:
+        try:
+            conn = self._conn()
+            if self.provider == "hdfc-sky":
+                _hdfc_call(conn, "fetchMargin", {})
+                return True
+            if self.provider == "zerodha-kite":
+                _, text = _kite_call(conn, "session", {"mode": "status"})
+                payload = parse_json_payload(text)
+                return not (isinstance(payload, dict) and payload.get("authenticated") is False)
+            token = _oauth_access_token("dhan", conn)
+            MCPHttpClient(DHAN_MCP_URL, headers={"Authorization": f"Bearer {token}"}).list_tools()
+            return True
+        except MCPBrokerError:
+            return False
+
+    def get_holdings(self) -> list[Holding]:
+        conn = self._conn()
+        if self.provider == "hdfc-sky":
+            _, text = _hdfc_call(conn, "fetchHoldings", {})
+            return normalize_holdings(parse_json_payload(text))
+        if self.provider == "zerodha-kite":
+            rows = _kite_paginated_rows(conn, "portfolio", {"mode": "holdings", "type": "full"})
+            return normalize_holdings(rows)
+        _, text = _dhan_call(
+            conn,
+            "portfolio_agent_tool",
+            prompt=(
+                "Return only my holdings as a JSON array of objects with keys: "
+                "symbol, exchange, isin, qty, avg_cost, ltp, current_value, pnl, pnl_pct. JSON only."
+            ),
+        )
+        payload = parse_json_payload(text)
+        holdings = normalize_holdings(payload)
+        if not holdings and text.strip() and not re.search(r"\bno holdings?\b|\bzero holdings?\b", text, re.I):
+            raise MCPBrokerError(
+                "Dhan MCP portfolio_agent_tool returned non-JSON output; cannot sync holdings automatically.",
+                code="MCP_UNPARSEABLE_PORTFOLIO",
+                status_code=502,
+            )
+        return holdings
+
+    def get_positions(self) -> list[Position]:
+        # Portfolio sync persists holdings only; positions remain broker-side.
+        return []
+
+    def get_trade_history(self, from_date: str, to_date: str) -> list[Trade]:
+        conn = self._conn()
+        if self.provider == "hdfc-sky":
+            _, text = _hdfc_call(conn, "fetchOrders", {"type": "completed"})
+            return normalize_trades(parse_json_payload(text), from_date, to_date)
+        if self.provider == "zerodha-kite":
+            rows = _kite_paginated_rows(conn, "orders", {"mode": "list"})
+            return normalize_trades(rows, from_date, to_date)
+        _, text = _dhan_call(
+            conn,
+            "tradebook_agent_tool",
+            prompt=(
+                f"Return my executed trades from {from_date} to {to_date} as a JSON array with keys: "
+                "date (YYYY-MM-DD), symbol, exchange, action (BUY/SELL), qty, price, order_id. JSON only."
+            ),
+        )
+        return normalize_trades(parse_json_payload(text), from_date, to_date)

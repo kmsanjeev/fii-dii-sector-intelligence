@@ -92,6 +92,32 @@ def get_provider_fabric() -> ProviderFabric:
             ))
         except ValueError:
             logger.warning("[ProviderFabric] Stored provider is not registered: %s", provider_id)
+    try:
+        from engines.broker import mcp_broker
+        from engines.providers.fabric import ProviderConnection
+
+        manifest_ids = {manifest.provider_id for manifest in fabric.manifests()}
+        mcp_summary = mcp_broker.get_status_summary()
+        for provider_id, info in (mcp_summary.get("providers") or {}).items():
+            if not info.get("connected") or provider_id not in manifest_ids:
+                continue
+            try:
+                fabric.upsert_connection(ProviderConnection(
+                    connection_id=f"mcp-{provider_id}",
+                    provider_id=provider_id,
+                    display_name=f"{info.get('display_name') or provider_id} (read-only MCP)",
+                    auth_state="VALID",
+                    connection_state="CONNECTED",
+                    credential_reference="local-encrypted-broker-mcp-auth",
+                    authorized_capabilities=frozenset(mcp_broker.provider_capabilities(provider_id)),
+                    entitlement_state="ENTITLED",
+                    health="HEALTHY",
+                    limitations=("Read-only MCP tool allowlist; order/alert tools are blocked.",),
+                ))
+            except ValueError:
+                logger.warning("[ProviderFabric] MCP provider not registered: %s", provider_id)
+    except Exception as exc:  # noqa: BLE001 - fabric metadata must never break status
+        logger.warning("[Broker] MCP provider-fabric connections unavailable: %s", type(exc).__name__)
     return fabric
 
 
@@ -300,16 +326,35 @@ def run(import_trades: bool = False,
     """
     Full sync: holdings + optional trade history import.
 
+    Prefers the active read-only broker MCP connection (Dhan MCP / Zerodha Kite
+    MCP / HDFC Sky MCP) when one is connected; otherwise falls back to the legacy encrypted REST
+    credential flow (``broker_auth.json``).
+
     Returns:
         dict with keys: broker, holdings_count, trades_imported, status, error
     """
-    creds = load_credentials()
-    if not creds:
-        return {"status": "NO_CREDENTIALS", "error": "No broker credentials saved.", "holdings_count": 0}
-
-    broker = creds.get("broker", "dhan")
+    mcp_broker = None
+    mcp_connection = None
     try:
-        adapter = get_adapter(creds)
+        from engines.broker import mcp_broker as _mcp_broker
+        mcp_broker = _mcp_broker
+        mcp_connection = mcp_broker.get_active_connection()
+    except Exception as exc:  # noqa: BLE001 - never break legacy REST path
+        logger.warning("[Broker] MCP connection lookup failed: %s", type(exc).__name__)
+
+    creds = None
+    if mcp_connection:
+        broker = str(mcp_connection.get("provider") or "dhan")
+        connection_mode = "mcp"
+    else:
+        creds = load_credentials()
+        if not creds:
+            return {"status": "NO_CREDENTIALS", "error": "No broker credentials saved.", "holdings_count": 0}
+        broker = creds.get("broker", "dhan")
+        connection_mode = "rest"
+
+    try:
+        adapter = mcp_broker.McpBrokerAdapter(mcp_connection) if mcp_connection else get_adapter(creds)
         if adapter is None:
             return {"status": "ERROR", "error": "Could not build adapter", "holdings_count": 0}
 
@@ -334,6 +379,7 @@ def run(import_trades: bool = False,
         return {
             "status":          "DONE",
             "broker":          broker,
+            "connection_mode": connection_mode,
             "holdings_count":  len(holdings),
             "trades_imported": trades_imported,
             "error":           "",
@@ -352,9 +398,25 @@ def load_broker_holdings() -> pd.DataFrame:
     return pd.read_csv(BROKER_HOLDINGS)
 
 
+def _mcp_status_summary() -> dict:
+    try:
+        from engines.broker import mcp_broker
+
+        return mcp_broker.get_status_summary()
+    except Exception as exc:  # noqa: BLE001 - MCP status must never break /status
+        logger.warning("[Broker] MCP status unavailable: %s", type(exc).__name__)
+        return {"providers": {}, "active_provider": None}
+
+
 def get_status() -> dict:
     """Return current connection + sync status for the API."""
     creds = load_credentials()
+    mcp_summary = _mcp_status_summary()
+    mcp_providers = mcp_summary.get("providers") or {}
+    active_provider = mcp_summary.get("active_provider")
+    active_mcp = mcp_providers.get(active_provider) if active_provider else None
+    mcp_connected = bool(active_mcp and active_mcp.get("connected"))
+
     holdings_count = 0
     last_synced    = None
 
@@ -367,15 +429,37 @@ def get_status() -> dict:
         except Exception:
             pass
 
+    if mcp_connected:
+        connected = True
+        broker = active_provider
+        connection_mode = "mcp"
+        credentials_set_at = active_mcp.get("connected_at")
+        fabric_mode = "MCP_CONNECTED"
+    elif creds is not None:
+        connected = True
+        broker = creds.get("broker")
+        connection_mode = "rest"
+        credentials_set_at = creds.get("set_at")
+        fabric_mode = "BROKER_CONNECTED"
+    else:
+        connected = False
+        broker = None
+        connection_mode = None
+        credentials_set_at = None
+        fabric_mode = "NO_BROKER"
+
     return {
-        "connected":      creds is not None,
-        "broker":         creds.get("broker") if creds else None,
-        "client_id":      _mask_client_id(str(creds.get("client_id", ""))) if creds else None,
-        "credentials_set_at": creds.get("set_at") if creds else None,
+        "connected":      connected,
+        "broker":         broker,
+        "client_id":      _mask_client_id(str(creds.get("client_id", ""))) if (creds and connection_mode == "rest") else None,
+        "credentials_set_at": credentials_set_at,
         "holdings_count": holdings_count,
         "last_synced":    last_synced,
+        "connection_mode": connection_mode,
+        "mcp_active_provider": active_provider if mcp_connected else None,
+        "mcp_connections": mcp_providers,
         "provider_fabric": {
-            "mode": "BROKER_CONNECTED" if creds else "NO_BROKER",
+            "mode": fabric_mode,
             "providers": [manifest.provider_id for manifest in get_provider_fabric().manifests()],
             "portfolio_import_available": True,
         },

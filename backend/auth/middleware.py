@@ -32,6 +32,10 @@ from backend.auth.store import (
 _PUBLIC = {
     "/", "/health", "/docs", "/openapi.json", "/redoc",
     "/api/auth/login", "/api/auth/me", "/api/auth/logout",
+    # OAuth redirects from Dhan MCP and Zerodha Kite MCP carry no Bearer token;
+    # protected by the single-use PKCE code + state validated in mcp_broker.
+    "/api/broker/mcp/dhan/callback",
+    "/api/broker/mcp/zerodha-kite/callback",
 }
 
 

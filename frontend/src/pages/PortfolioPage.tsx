@@ -243,13 +243,15 @@ function BrokerSyncBar() {
           'Broker connection status unavailable.'
         ) : connected ? (
           <>
-            Broker: <span style={{ color: '#E2E8F0', fontWeight: 700 }}>{broker?.broker?.toUpperCase()}</span>
+            Broker: <span style={{ color: '#E2E8F0', fontWeight: 700 }}>
+              {broker?.broker === 'hdfc-sky' ? 'HDFC SKY' : broker?.broker === 'zerodha-kite' ? 'ZERODHA KITE' : broker?.broker?.toUpperCase()}
+            </span>
             {broker?.client_id ? ` · ${broker.client_id}` : ''}
             {` · ${broker?.holdings_count ?? 0} synced holdings`}
             {broker?.last_synced ? ` · last synced ${broker.last_synced}` : ''}
           </>
         ) : (
-          'No broker connected — sync holdings and trades from Dhan or use CSV import below.'
+          'No broker connected — connect Dhan, Zerodha Kite or HDFC Sky MCP in Settings, or use CSV import below.'
         )}
       </div>
       {msg && (

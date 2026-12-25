@@ -11,6 +11,7 @@ type BrokerStatus = {
   client_id:          string | null
   holdings_count:     number
   last_synced:        string | null
+  connection_mode?:   string | null
 }
 
 type HoldingRow = {
@@ -197,7 +198,7 @@ function SyncPanel({ connected, onSynced }: { connected: boolean; onSynced: () =
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         {/* Live sync */}
         <div>
-          <div style={{ color: '#64748B', fontSize: 10, marginBottom: 6 }}>Live sync via Dhan API</div>
+          <div style={{ color: '#64748B', fontSize: 10, marginBottom: 6 }}>Live read-only sync via active broker MCP (Dhan / Zerodha Kite / HDFC Sky)</div>
           <Btn onClick={() => syncMut.mutate()} disabled={!connected || busy}>
             {syncMut.isPending ? 'Syncing...' : 'Sync Holdings'}
           </Btn>
@@ -396,7 +397,7 @@ export function BrokerPage() {
           BROKER
         </h1>
         <span style={{ color: '#475569', fontSize: 10 }}>
-          Phase 22 -- Dhan read-only adapter. No orders are ever placed.
+          Read-only broker MCP (Dhan / Zerodha Kite / HDFC Sky) + CSV import. No orders are ever placed.
         </span>
       </div>
 
@@ -414,7 +415,7 @@ export function BrokerPage() {
           }} />
           <span style={{ color: status.connected ? '#22C55E' : '#94A3B8', fontWeight: 700, fontSize: 13 }}>
             {status.connected
-              ? `Dhan connected -- ${status.client_id} -- ${status.holdings_count} holdings`
+              ? `${status.broker === 'hdfc-sky' ? 'HDFC Sky' : status.broker === 'zerodha-kite' ? 'Zerodha Kite' : status.broker === 'dhan' ? 'Dhan' : (status.broker ?? 'Broker')} connected${status.connection_mode === 'mcp' ? ' via MCP' : ''} -- ${status.holdings_count} holdings`
               : 'No broker connected'}
           </span>
         </div>
@@ -436,7 +437,7 @@ export function BrokerPage() {
           background: '#141720', border: '1px solid #1E2332', borderRadius: 6,
           padding: 48, textAlign: 'center', color: '#334155', fontSize: 12,
         }}>
-          Click "Sync Holdings" to pull your current portfolio from Dhan.
+          Click "Sync Holdings" to pull your current portfolio from the connected broker.
         </div>
       )}
 
