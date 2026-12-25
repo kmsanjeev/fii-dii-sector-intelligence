@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## 2026-12-25 - RSI-CROSS-PHASE3-SLICE1
+
+- Veda TTS prefetch lazy-gating: removed module-import `/voice/tts` prefetch
+  (two pre-login 401s with auth enabled); prefetch arms only after
+  `refreshCapabilities()` succeeds, skipped when `voice_enabled === false`;
+  language switch prefetches only after bootstrap (`vedaStore.ts`, tests 11).
+- DataControl: `/api/pipeline/status` merges the current 44-stage registry
+  (`STAGES` + `STAGE_SECTIONS`, with `label/section/order`) with the saved run
+  snapshot so `1G_rsi_cross` and all intelligence/risk stages always appear;
+  page renders dynamic sections, dropped the hardcoded 29-stage subset and
+  proxy status mappings, removed mount-time `POST /api/data/kill`, neutral
+  backup-target fallback, added RSI Cross Data Quality card.
+- Settings revamp: new `GET /api/chat/providers` (safe provider chain summary,
+  no secrets); `SettingsPage` now shows live health/auth/pipeline state, actual
+  AI provider chain (OpenCodeGo primary, Nvidia fallback, …), provider fabric
+  table with connection/entitlement states + capability resolver, truthful
+  manifest-only broker cards, Dhan encrypted auth form, Veda capability-policy
+  badges; removed stale Groq/Anthropic/100k-tokens/localhost/10-alert-types
+  hardcoding.
+- Portfolio: broker sync strip using `/api/broker/status` + **Sync Holdings +
+  Trades** (`POST /api/broker/sync-trades`, timeout 0) with portfolio/transaction
+  invalidation; disconnected state links to `/settings` and `/broker`.
+- Verification: backend `tests/test_phase3_platform_revamp.py` 5 passed,
+  `tests/test_auth_governance.py` 12 + Veda provider/chat 25 + RSI Cross 51
+  passed; frontend 13 files / 59 tests passed, tsc clean, targeted oxlint 0;
+  live 8001 `/api/pipeline/status` 44 stages (`1G_rsi_cross` PENDING) and
+  `/api/chat/providers` 10/10 configured primary OpenCodeGo; `/settings`,
+  `/data`, `/portfolio` live browser checks zero console errors.
+- Docs: `docs/modules/RSI_CROSS.md`, `docs/modules/AUTH_HARDENING.md`.
+- Remaining Phase 3: broker MCP/REST evaluation decision; production auth
+  enablement runbook/config.
+
 ## 2026-12-25 - AUTH-LIVE-SMOKE-VERIFIED
 
 - Ran live auth-enabled smoke against backend 8001 + frontend 5173 using

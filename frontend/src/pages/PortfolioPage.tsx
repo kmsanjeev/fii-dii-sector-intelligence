@@ -173,6 +173,115 @@ async function postImportCsv(file: File): Promise<ImportResult> {
   }
 }
 
+type BrokerConnectionStatus = {
+  connected: boolean
+  broker: string | null
+  client_id: string | null
+  holdings_count: number
+  last_synced: string | null
+}
+
+type SyncTradesResult = {
+  status?: string
+  holdings_count?: number
+  trades_imported?: number
+}
+
+async function syncBrokerTrades(): Promise<SyncTradesResult> {
+  try {
+    return (await api.post<SyncTradesResult>(
+      '/broker/sync-trades',
+      { from_date: '', to_date: '' },
+      { timeout: 0 },
+    )).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Broker sync failed'))
+  }
+}
+
+// ── Broker sync strip ─────────────────────────────────────────────────────────
+
+function BrokerSyncBar() {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null)
+  const { data: broker, isLoading, isError } = useQuery<BrokerConnectionStatus>({
+    queryKey: ['broker-status'],
+    queryFn: () => api.get<BrokerConnectionStatus>('/broker/status').then(r => r.data),
+    refetchInterval: 30000,
+    retry: false,
+  })
+
+  const syncMutation = useMutation({
+    mutationFn: syncBrokerTrades,
+    onSuccess: (result) => {
+      setMsg({
+        text: `Synced ${result.holdings_count ?? 0} holdings + ${result.trades_imported ?? 0} trades imported.`,
+        ok: true,
+      })
+      qc.invalidateQueries({ queryKey: ['portfolio'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
+      qc.invalidateQueries({ queryKey: ['broker-status'] })
+    },
+    onError: (err: Error) => setMsg({ text: err.message, ok: false }),
+  })
+
+  const connected = !!broker?.connected
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+      background: '#141720', border: '1px solid #1E2332', borderRadius: 6,
+      padding: '10px 14px', marginBottom: 16,
+    }}>
+      <span style={{
+        width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+        background: connected ? '#22C55E' : '#475569',
+      }} />
+      <div style={{ flex: 1, minWidth: 240, fontSize: 11, color: '#94A3B8' }}>
+        {isLoading ? (
+          'Checking broker connection...'
+        ) : isError ? (
+          'Broker connection status unavailable.'
+        ) : connected ? (
+          <>
+            Broker: <span style={{ color: '#E2E8F0', fontWeight: 700 }}>{broker?.broker?.toUpperCase()}</span>
+            {broker?.client_id ? ` · ${broker.client_id}` : ''}
+            {` · ${broker?.holdings_count ?? 0} synced holdings`}
+            {broker?.last_synced ? ` · last synced ${broker.last_synced}` : ''}
+          </>
+        ) : (
+          'No broker connected — sync holdings and trades from Dhan or use CSV import below.'
+        )}
+      </div>
+      {msg && (
+        <span style={{ fontSize: 10, color: msg.ok ? '#22C55E' : '#EF4444' }}>{msg.text}</span>
+      )}
+      {connected ? (
+        <>
+          <button
+            onClick={() => syncMutation.mutate()}
+            disabled={syncMutation.isPending}
+            style={{
+              padding: '4px 12px', borderRadius: 4, fontSize: 10, fontWeight: 700,
+              border: `1px solid ${syncMutation.isPending ? '#334155' : '#22C55E'}`,
+              background: 'transparent',
+              color: syncMutation.isPending ? '#334155' : '#22C55E',
+              cursor: syncMutation.isPending ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {syncMutation.isPending ? 'Syncing...' : 'Sync Holdings + Trades'}
+          </button>
+          <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker page</a>
+        </>
+      ) : (
+        <>
+          <a href="/settings" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Connect broker</a>
+          <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker / CSV page</a>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── Small reusable UI pieces ──────────────────────────────────────────────────
 
 const LABEL_COLORS: Record<string, string> = {
@@ -361,6 +470,8 @@ export function PortfolioPage() {
           Intelligence overlay updates on every transaction and after each daily pipeline run
         </span>
       </div>
+
+      <BrokerSyncBar />
 
       {/* Summary cards */}
       {a && (

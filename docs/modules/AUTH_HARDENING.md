@@ -101,7 +101,10 @@ admin/trader users; auth was temporarily enabled and then restored.
 - Cleanup verified: temp users/sessions removed (`user_count 2 -> 2`) and
   `data/auth/auth_config.json` restored to `{"enabled": false}`.
 - Minor follow-up: lazy-gate Veda TTS prefetch until after auth is ready to remove
-  the two expected 401 console warnings on the login page.
+  the two expected 401 console warnings on the login page. **DONE 2026-12-25
+  (Phase 3 slice 1):** prefetch now arms only after `refreshCapabilities()`
+  succeeds, and is skipped when `voice_enabled === false`
+  (`vedaStore.ts`, `vedaStore.test.ts` 11 passed).
 
 ## Local vs production
 
@@ -114,8 +117,11 @@ admin/trader users; auth was temporarily enabled and then restored.
 
 ## Remaining follow-ups
 
-- DataControl / Settings / Portfolio functional revamp (provider health/config
-  UI) and broker MCP/REST evaluation remain separate Phase 3 items.
-- Lazy-gate Veda TTS prefetch for an unauth login page (cosmetic 401 console
-  warnings).
+- DataControl / Settings / Portfolio functional revamp slice (provider
+  health/config UI, dynamic pipeline stages, Portfolio broker-sync strip):
+  **DONE 2026-12-25 (Phase 3 slice 1)** — see `docs/modules/RSI_CROSS.md`.
+- Broker MCP/REST evaluation decision and production auth enablement
+  runbook/config remain separate Phase 3 items.
+- [DONE 2026-12-25] Lazy-gate Veda TTS prefetch for an unauth login page
+  (cosmetic 401 console warnings).
 - Legacy pre-existing `/api/health` indicator is now wired via `/api/health`.

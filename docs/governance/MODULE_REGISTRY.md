@@ -1824,19 +1824,22 @@ Platform - Research
 
 ## Status
 
-PHASE 2 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
+PHASE 2 + CA DATA-QUALITY + AUTH HARDENING + PHASE 3 SLICE 1 COMPLETE - 2026-12-25 (Phases 0-1 completed 2026-12-24/25)
 
 ---
 
 ## Completion
 
-92% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
+95% (engine + DuckDB store + NSE MCP live layer + FastAPI API + refresh stage
 + native React workspace + shared lightweight-charts chart with RSI pane +
 saved screens + CA acquisition/parser refresh + legacy pre-2016 split/combo
 backfill rebuilding all platform price history + axios-only auth hardening
-(AuthGate/401/logout/SSE) + 51 RSI backend / 66 CA regression / 12
-auth-governance / 47 frontend tests; Phase 3 DataControl/Settings/Portfolio
-functional revamp + broker MCP spike pending)
+(AuthGate/401/logout/SSE) + Phase 3 slice 1: TTS prefetch lazy-gating +
+DataControl dynamic 44-stage status/no mount kill/RSI Cross data-quality card +
+Settings live provider health/config + Portfolio broker-sync strip; 51 RSI
+backend / 66 CA regression / 12 auth-governance / 59 frontend tests; remaining
+Phase 3: broker MCP/REST evaluation decision + production auth enablement
+runbook/config)
 
 ---
 
@@ -2012,11 +2015,18 @@ Phase 2: DONE (see above).
 Auth hardening: DONE (see above; `docs/modules/AUTH_HARDENING.md`); live
 auth-enabled smoke passed 2026-12-25.
 
-Phase 3: DataControl / Settings / Portfolio functional revamp; production auth
-enablement (deployment config/env + admin bootstrap + HTTPS).
+Phase 3 slice 1: DONE (2026-12-25 — TTS prefetch lazy-gating; DataControl
+dynamic full-stage status + mount-kill removal + RSI Cross data-quality card;
+Settings live provider health/config + safe `/api/chat/providers`; Portfolio
+broker-sync strip; see `docs/modules/RSI_CROSS.md`).
+
+Phase 3 remaining: production auth enablement runbook/config (deployment
+config/env + admin bootstrap + HTTPS; local stays auth-disabled).
 
 Parallel spike: evaluate broker MCP/REST candidates (Dhan, HDFC Sky, Zerodha,
 others) for intraday candles + read-only portfolio sync before selection.
+Existing fabric docs: `docs/current-state/veda-market-data-provider-fabric-001/`
+and `docs/current-state/veda-market-intraday-provider-access-validation-rx1/`.
 
 ---
 

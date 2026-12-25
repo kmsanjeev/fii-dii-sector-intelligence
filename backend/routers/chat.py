@@ -493,6 +493,44 @@ async def chat(req: ChatRequest):
     )
 
 
+@router.get("/chat/providers")
+async def chat_providers():
+    """Return the ordered Veda LLM provider chain without any secret values.
+
+    Used by the Settings page so operators can see which provider/model pairs
+    are configured and which env var enables each one. Keys/tokens are never
+    returned -- only their presence is reported.
+    """
+    try:
+        from engines.ai.chatbot.chat_engine import _CHAT_PROVIDERS
+    except Exception as exc:
+        logger.warning("[ChatRouter] Could not load chat provider chain: %s", exc)
+        return {
+            "providers": [], "configured_count": 0, "total_count": 0,
+            "primary": None, "error": "provider configuration unavailable",
+        }
+
+    providers = []
+    for index, provider in enumerate(_CHAT_PROVIDERS, 1):
+        env_var = str(provider.get("env_var") or "")
+        providers.append({
+            "priority": index,
+            "name": str(provider.get("name") or ""),
+            "model": str(provider.get("model") or ""),
+            "env_var": env_var,
+            "configured": bool(os.getenv(env_var, "").strip()) if env_var else False,
+            "base_url": str(provider.get("base_url") or ""),
+            "auth": "oauth_token_or_api_key" if provider.get("session_header") else "api_key",
+        })
+    configured = [item for item in providers if item["configured"]]
+    return {
+        "providers": providers,
+        "configured_count": len(configured),
+        "total_count": len(providers),
+        "primary": configured[0]["name"] if configured else None,
+    }
+
+
 @router.get("/chat/capabilities", response_model=ChatCapabilities)
 async def chat_capabilities():
     capabilities = {

@@ -18,6 +18,7 @@ from engines.orchestration.daily_refresh import (
     read_status,
     read_log,
     is_running,
+    merge_stage_status,
 )
 
 router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
@@ -59,7 +60,7 @@ def get_status() -> PipelineStatusResponse:
         next_run_ist  = next_run_ist(),
         active_pid    = status.get("active_pid"),
         heartbeat_at  = status.get("heartbeat_at"),
-        stages        = status.get("stages", {}),
+        stages        = merge_stage_status(status.get("stages", {})),
     )
 
 

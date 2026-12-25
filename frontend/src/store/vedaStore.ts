@@ -275,6 +275,10 @@ let wakeUsed = false
 let greetingUrl: string | null = null
 let fillerUrl: string | null = null
 let audioPrefetchedForLang: string | null = null
+// Greeting/filler TTS prefetch is gated until refreshCapabilities() succeeds.
+// The store module is imported before AuthGate resolves the session; firing
+// /voice/tts at import time produced two 401s on the public /login page.
+let audioPrefetchArmed = false
 let sessionsHydrated = false
 let sessionsHydrationPromise: Promise<void> | null = null
 
@@ -320,6 +324,7 @@ function stopAnalyser() {
 }
 
 function prefetchAudio(lang: string) {
+  if (!audioPrefetchArmed) return
   if (audioPrefetchedForLang === lang) return
   audioPrefetchedForLang = lang
   const prefetch = (text: string, assign: (url: string) => void) =>
@@ -589,6 +594,11 @@ export const useVedaStore = create<VedaState>((set, get) => ({
         try { localStorage.setItem(RESEARCH_MODE_KEY, 'off') } catch { /* ignore */ }
       }
       set(next)
+      // Capabilities are fetched behind AuthGate, so a successful response
+      // means the session/auth bootstrap is ready and prefetching greeting /
+      // filler audio will not race the public login page.
+      audioPrefetchArmed = caps.voice_enabled !== false
+      if (audioPrefetchArmed) prefetchAudio(get().voiceLang)
     } catch {
       // Best-effort. The UI keeps the last known local state if the backend
       // is unavailable during page load.
@@ -941,8 +951,8 @@ export const useVedaStore = create<VedaState>((set, get) => ({
   },
 }))
 
-// Kick off the greeting/filler prefetch for the initial language immediately
-prefetchAudio(useVedaStore.getState().voiceLang)
+// Greeting/filler audio is prefetched lazily from refreshCapabilities() after
+// the authenticated capability bootstrap succeeds (see audioPrefetchArmed).
 
 // ─── Wake-word listener lifecycle (owned by VedaWakeController) ──────────────
 // Exported so exactly one component (mounted once in AppShell) can drive

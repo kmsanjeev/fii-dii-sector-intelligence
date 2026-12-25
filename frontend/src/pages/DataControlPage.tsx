@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, fetchDataStatus, getApiErrorDetail, streamSse } from '../api/client'
+import { fetchRsiCrossStatus } from '../api/rsiCross'
 
 async function killBackend(): Promise<void> {
   try { await api.post('/data/kill') } catch {}
@@ -39,7 +40,9 @@ function StatusBadge({ status }: { status: string }) {
 
 type StageInfo = {
   label:        string
-  status:       string   // RUNNING | DONE | FAILED | TIMEOUT | STOPPED
+  status:       string   // RUNNING | DONE | FAILED | TIMEOUT | STOPPED | PENDING | UNKNOWN
+  section?:     string   // populated by /pipeline/status from STAGE_SECTIONS
+  order?:       number   // display order from the backend stage registry
   started_at?:  string
   finished_at?: string
   duration_s?:  number
@@ -67,87 +70,11 @@ type PipelineStatus = {
   stages:        Record<string, StageInfo>
 }
 
-// ── Section definitions for pipeline grouping ─────────────────────────────────
-
-const PIPELINE_SECTIONS: { id: string; title: string; stages: string[] }[] = [
-  {
-    id: 'acquisition',
-    title: 'Daily Acquisition',
-    stages: [
-      '1A_bhavcopy_equity',
-      '1B_bhavcopy_fno',
-      '1C_corp_actions',
-      '1D_equity_master',
-      '1E_price_adjust',
-      '1F_stock_history',
-      '1G_rsi_cross',
-    ],
-  },
-  {
-    id: 'intelligence',
-    title: 'Intelligence Gathering',
-    stages: [
-      '17_symbol_change',
-      '5A_participant_acquisition',
-      '5B_participant_flow',
-      '5C_participant_intelligence',
-      '6A_sector_capital_flow',
-      '6B_sector_flow_scores',
-      '6C_sector_rotation',
-      '7A_block_bulk_deals',
-      '7C_corp_action_intel',
-      '18A_announcements',
-      '16A_management_sentiment',
-      'A1_technical_indicators',
-      'A2_fno_intelligence',
-      '8A_price_momentum',
-      '8B_bull_run_probability',
-      '12_ml_scorer',
-      'C1_trade_conviction',
-      '13A_document_builder',
-      '13B_faiss_indexer',
-      '13C_bm25_indexer',
-      '20_portfolio',
-      '9_alert_engine',
-    ],
-  },
-]
-
-const STAGE_ORDER = PIPELINE_SECTIONS.flatMap(s => s.stages)
-
-const STAGE_LABELS: Record<string, string> = {
-  '1A_bhavcopy_equity':          'NSE Equity Bhavcopy Download',
-  '1B_bhavcopy_fno':             'NSE F&O Bhavcopy Download',
-  '1C_corp_actions':             'Corporate Actions Update',
-  '1D_equity_master':            'Equity Master Refresh',
-  '1E_price_adjust':             'Price Adjustment (adjusted OHLCV)',
-  '1F_stock_history':            'Stock History Cache (incremental)',
-  '1G_rsi_cross':                'RSI Cross DuckDB Build (incremental)',
-  '17_symbol_change':            'Symbol Change History',
-  '5A_participant_acquisition':  'Participant Acquisition (NSE API)',
-  '5B_participant_flow':         'Participant Flow Scores',
-  '5C_participant_intelligence': 'Participant Intelligence',
-  '6A_sector_capital_flow':      'Sector Capital Flow',
-  '6B_sector_flow_scores':       'Sector Flow Scores',
-  '6C_sector_rotation':          'Sector Rotation Intelligence',
-  '7A_block_bulk_deals':         'Block/Bulk Deals (NSE API)',
-  '7C_corp_action_intel':        'Corporate Action Intelligence',
-  '18A_announcements':           'Corporate Announcements (incremental)',
-  '16A_management_sentiment':    'Management Sentiment (Claude AI)',
-  'A1_technical_indicators':     'Technical Indicators',
-  'A2_fno_intelligence':         'F&O Intelligence (PCR + OI signals)',
-  '8A_price_momentum':           'Price Momentum',
-  '8B_bull_run_probability':     'Bull Run Probability',
-  '12_ml_scorer':                'ML Scorer (inference)',
-  'C1_trade_conviction':         'Trade Conviction Scores',
-  '13A_document_builder':        'RAG Document Builder',
-  '13B_faiss_indexer':           'FAISS Indexer (embedding)',
-  '13C_bm25_indexer':            'BM25 Indexer',
-  '20_portfolio':                'Portfolio Intelligence Rebuild',
-  '9_alert_engine':              'Alert Engine (Telegram push)',
-}
-
-// Map stage IDs to their data-status keys for Records / Coverage columns
+// Stage labels, sections and display order come from /api/pipeline/status
+// (the backend merges the full current STAGES registry with the saved run
+// snapshot), so newly added stages appear without a frontend release. Only
+// the few stage IDs with an exact data-status counterpart are mapped here;
+// unmatched stages show an em dash instead of a misleading proxy dataset.
 const STAGE_STATUS_KEY: Record<string, string> = {
   '1A_bhavcopy_equity':          'bhavcopy_equity',
   '1B_bhavcopy_fno':             'bhavcopy_fno',
@@ -165,8 +92,6 @@ const STAGE_STATUS_KEY: Record<string, string> = {
   'C1_trade_conviction':         'trade_conviction_scores',
   'A1_technical_indicators':     'technical_indicators',
   'A2_fno_intelligence':         'fno_intelligence',
-  '13B_faiss_indexer':           'participant_intelligence',  // proxy — RAG has no direct file
-  '20_portfolio':                'deal_signals',              // proxy — portfolio has no direct file
 }
 
 // Map backfill engine keys to labels/descriptions
@@ -185,8 +110,7 @@ function stageColor(status: string): string {
   if (status === 'DONE')    return '#22C55E'
   if (status === 'RUNNING') return '#F59E0B'
   if (status === 'FAILED' || status === 'TIMEOUT') return '#EF4444'
-  if (status === 'STOPPED') return '#64748B'
-  return '#334155'
+  return '#64748B'
 }
 
 function stateColor(state: string): string {
@@ -297,7 +221,22 @@ function DailyPipelinePanel({
   }
 
   const isRunning  = runRequested || ps?.state === 'RUNNING'
-  const doneCount  = STAGE_ORDER.filter(id => ps?.stages?.[id]?.status === 'DONE').length
+  // /pipeline/status returns every registered stage with section/order/label
+  // metadata (current registry merged with the saved run snapshot).
+  const stageEntries = Object.entries(ps?.stages ?? {})
+    .map(([id, stage]) => ({ id, ...stage }))
+    .sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER))
+  const stageSections: { title: string; stages: Array<{ id: string } & StageInfo> }[] = []
+  for (const entry of stageEntries) {
+    const title = entry.section || 'Pipeline Stages'
+    let section = stageSections.find(s => s.title === title)
+    if (!section) {
+      section = { title, stages: [] }
+      stageSections.push(section)
+    }
+    section.stages.push(entry)
+  }
+  const doneCount = stageEntries.filter(s => s.status === 'DONE').length
 
   return (
     <div style={{
@@ -360,16 +299,14 @@ function DailyPipelinePanel({
       {/* Progress strip — all stages coloured by section */}
       <div style={{ marginBottom: 14 }}>
         <div style={{ display: 'flex', gap: 2 }}>
-          {STAGE_ORDER.map(id => {
-            const s   = ps?.stages?.[id]
-            const col = s ? stageColor(s.status) : (
-              isRunning && id === ps?.current_stage ? '#F59E0B' : '#1E2332'
-            )
+          {stageEntries.map(entry => {
+            const col = stageColor(entry.status)
             return (
-              <div key={id} title={`${STAGE_LABELS[id]}: ${s?.status ?? 'PENDING'}`}
+              <div key={entry.id} title={`${entry.label || entry.id}: ${entry.status}`}
                 style={{
                   flex: 1, height: 8, borderRadius: 2,
-                  backgroundColor: col, opacity: s ? 1 : 0.4,
+                  backgroundColor: col,
+                  opacity: entry.status === 'PENDING' || entry.status === 'UNKNOWN' ? 0.45 : 1,
                   transition: 'background-color 0.4s',
                 }}
               />
@@ -377,15 +314,15 @@ function DailyPipelinePanel({
           })}
         </div>
         <div style={{ fontSize: 9, color: '#64748B', marginTop: 4 }}>
-          {doneCount}/{STAGE_ORDER.length} stages complete
+          {doneCount}/{stageEntries.length} stages complete
         </div>
       </div>
 
       {/* Sectioned stage tables */}
-      {PIPELINE_SECTIONS.map(section => {
-        const sectionDone = section.stages.filter(id => ps?.stages?.[id]?.status === 'DONE').length
+      {stageSections.map(section => {
+        const sectionDone = section.stages.filter(s => s.status === 'DONE').length
         return (
-          <div key={section.id}>
+          <div key={section.title}>
             <SectionLabel label={`${section.title} — ${sectionDone}/${section.stages.length}`} />
             <table style={{ width: '100%', fontSize: 10, borderCollapse: 'collapse', marginBottom: 4 }}>
               <thead>
@@ -399,17 +336,18 @@ function DailyPipelinePanel({
                 </tr>
               </thead>
               <tbody>
-                {section.stages.map(id => {
-                  const s      = ps?.stages?.[id]
+                {section.stages.map(entry => {
+                  const id     = entry.id
+                  const s      = entry
                   const isCurr = isRunning && ps?.current_stage === id
-                  const col    = isCurr ? '#F59E0B' : (s ? stageColor(s.status) : '#334155')
+                  const col    = isCurr ? '#F59E0B' : stageColor(s.status)
                   const dataKey = STAGE_STATUS_KEY[id]
                   const dataInfo = dataKey ? allStatus[dataKey] : undefined
                   return (
                     <tr key={id} style={{ borderBottom: '1px solid #1E233218' }}>
                       <td style={{ padding: '4px 6px', color: col, fontWeight: isCurr ? 700 : 400 }}>
-                        {isCurr ? '> ' : ''}{STAGE_LABELS[id]}
-                        {s?.error ? (
+                        {isCurr ? '> ' : ''}{s.label || id}
+                        {s.error ? (
                           <span style={{ color: '#EF4444', marginLeft: 6, fontSize: 9 }}>
                             {s.error.slice(0, 50)}
                           </span>
@@ -421,7 +359,7 @@ function DailyPipelinePanel({
                           padding: '0 6px', borderRadius: 3,
                           fontSize: 9, fontWeight: 700,
                         }}>
-                          {isCurr ? 'RUNNING' : (s?.status ?? 'PENDING')}
+                          {isCurr ? 'RUNNING' : (s.status ?? 'PENDING')}
                         </span>
                       </td>
                       <td style={{ padding: '4px 6px', color: '#94A3B8', fontSize: 9 }}>
@@ -830,7 +768,7 @@ function BackupPanel() {
         {/* Drive status — three states: unknown / connected / not found */}
         <div style={{ fontSize: 11 }}>
           <span style={{ color: '#64748B' }}>Target: </span>
-          <span style={{ color: '#94A3B8', fontFamily: 'monospace' }}>{status?.target ?? 'F:\\Projects\\fii-dii-backup'}</span>
+          <span style={{ color: '#94A3B8', fontFamily: 'monospace' }}>{status?.target ?? '—'}</span>
           {status === null ? (
             <span style={{
               marginLeft: 8, fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10,
@@ -930,9 +868,12 @@ export function DataControlPage() {
     staleTime: 0,
     refetchOnWindowFocus: false,
   })
-
-  // Kill any stale subprocess from a previous session on page load
-  useEffect(() => { killBackend() }, [])
+  const { data: rsiStatus } = useQuery({
+    queryKey: ['data_control_rsi_cross_status'],
+    queryFn:  fetchRsiCrossStatus,
+    refetchInterval: 60000,
+    retry: false,
+  })
 
   if (isLoading) return (
     <div style={{ color: '#64748B', padding: 40, textAlign: 'center' }}>Scanning data modules...</div>
@@ -1000,6 +941,83 @@ export function DataControlPage() {
           <div>Acquisition: {acqOk}/{acqLen}</div>
           <div>Intelligence: {intOk}/{intLen}</div>
         </div>
+      </div>
+
+      {/* RSI Cross derived data quality (Phase 3 visibility) */}
+      <div style={{
+        backgroundColor: '#141720', border: '1px solid #1E2332',
+        borderRadius: 6, padding: 16, marginBottom: 24,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <h2 style={{ color: '#E2E8F0', fontSize: 12, fontWeight: 700, letterSpacing: 2, margin: 0 }}>
+            RSI CROSS DATA QUALITY
+          </h2>
+          <div style={{ flex: 1 }} />
+          <a href="/rsi-cross" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>
+            Open workspace
+          </a>
+        </div>
+        {rsiStatus ? (
+          <>
+            <div style={{
+              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 10, fontSize: 10, marginBottom: (rsiStatus.suspect_drops?.length ?? 0) > 0 ? 10 : 0,
+            }}>
+              <div>
+                <div style={{ color: '#64748B' }}>LATEST BAR</div>
+                <div style={{ color: '#E2E8F0', fontWeight: 700, marginTop: 2 }}>{rsiStatus.latest_date ?? '—'}</div>
+              </div>
+              <div>
+                <div style={{ color: '#64748B' }}>FUTURES STORE</div>
+                <div style={{ color: '#E2E8F0', fontWeight: 700, marginTop: 2 }}>
+                  {rsiStatus.active_symbols} active · {(rsiStatus.total_bars ?? 0).toLocaleString()} bars
+                </div>
+              </div>
+              <div>
+                <div style={{ color: '#64748B' }}>NIFTY REGIME</div>
+                <div style={{
+                  fontWeight: 700, marginTop: 2,
+                  color: rsiStatus.nifty?.regime?.startsWith('Above') ? '#22C55E'
+                    : rsiStatus.nifty?.regime?.startsWith('Below') ? '#EF4444' : '#64748B',
+                }}>
+                  {rsiStatus.nifty?.regime ?? '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ color: '#64748B' }}>SUSPECT DROPS</div>
+                <div style={{
+                  fontWeight: 700, marginTop: 2,
+                  color: (rsiStatus.suspect_drops?.length ?? 0) > 0 ? '#F59E0B' : '#22C55E',
+                }}>
+                  {(rsiStatus.suspect_drops?.length ?? 0) > 0
+                    ? `${rsiStatus.suspect_drops.length} flagged`
+                    : 'none flagged'}
+                </div>
+              </div>
+              <div>
+                <div style={{ color: '#64748B' }}>BUILD</div>
+                <div style={{ color: '#94A3B8', marginTop: 2 }}>
+                  {rsiStatus.mode ?? '—'} · {rsiStatus.schema_version ?? '—'}
+                </div>
+              </div>
+            </div>
+            {(rsiStatus.suspect_drops?.length ?? 0) > 0 && (
+              <div style={{
+                fontSize: 9, color: '#F59E0B', border: '1px solid #F59E0B33',
+                background: '#F59E0B0D', borderRadius: 4, padding: '6px 10px',
+              }}>
+                {rsiStatus.suspect_drops.slice(0, 4).map(d => (
+                  <span key={`${d.symbol}-${d.date}`} style={{ marginRight: 12 }}>
+                    {d.symbol} {d.date} ({d.return_pct != null ? `${d.return_pct.toFixed(1)}%` : '—'})
+                  </span>
+                ))}
+                {rsiStatus.suspect_drops.length > 4 && <span>+{rsiStatus.suspect_drops.length - 4} more</span>}
+              </div>
+            )}
+          </>
+        ) : (
+          <div style={{ color: '#64748B', fontSize: 11 }}>RSI Cross status unavailable.</div>
+        )}
       </div>
 
       {/* Daily Pipeline — 3 sections: Acquisition + Intelligence + Backfill */}

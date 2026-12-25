@@ -136,6 +136,50 @@ STAGE_SECTIONS = {
                                 "V2_chat_analytics", "9_alert_engine"],
 }
 
+
+def merge_stage_status(saved_stages: dict | None) -> dict:
+    """Return the current stage registry merged with a saved run snapshot.
+
+    ``data/pipeline_status.json`` only contains stages that existed when that
+    run executed.  A stage added later (for example ``1G_rsi_cross``) would be
+    invisible until the next full pipeline run.  Merge the saved snapshot with
+    the current ``STAGES`` / ``STAGE_SECTIONS`` so the API and DataControl
+    always show every registered stage, ordered and grouped for display.
+    """
+    saved = dict(saved_stages or {})
+    order = 0
+    merged: dict[str, dict] = {}
+    for stage_id, _module, label, timeout in STAGES:
+        order += 1
+        entry = dict(saved.get(stage_id) or {})
+        entry["label"] = label
+        entry["status"] = entry.get("status") or "PENDING"
+        entry["timeout_s"] = entry.get("timeout_s") or timeout
+        entry["order"] = order
+        merged[stage_id] = entry
+
+    section_by_id = {
+        stage_id: section
+        for section, stage_ids in STAGE_SECTIONS.items()
+        for stage_id in stage_ids
+    }
+    for stage_id, entry in merged.items():
+        entry["section"] = section_by_id.get(stage_id, "Other")
+
+    # Preserve retired/unknown stages from older snapshots at the end so the
+    # history of a past run stays visible without polluting the active order.
+    for stage_id, raw in saved.items():
+        if stage_id in merged:
+            continue
+        order += 1
+        entry = dict(raw or {})
+        entry["label"] = entry.get("label") or stage_id
+        entry["status"] = entry.get("status") or "UNKNOWN"
+        entry["section"] = "Other"
+        entry["order"] = order
+        merged[stage_id] = entry
+    return merged
+
 # ── Shared state (guarded by _lock) ──────────────────────────────────────────
 
 _lock        = threading.Lock()

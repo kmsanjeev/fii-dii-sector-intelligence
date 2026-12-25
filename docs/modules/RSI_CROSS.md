@@ -19,7 +19,7 @@ reference until feature parity; no old app code or data is imported.
 
 # Status
 
-PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
+PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING + PHASE 3 SLICE 1 COMPLETE - 2026-12-25
 
 | Phase | Scope | Status |
 |-------|-------|--------|
@@ -28,8 +28,9 @@ PHASES 0-2 + CA DATA-QUALITY + AUTH HARDENING COMPLETE - 2026-12-25
 | Phase 2 | Dark React workspace `/rsi-cross`, shared chart + RSI pane, saved screens, CSV export UI, suspect-drop banner | DONE (2026-12-25) |
 | Data-quality | CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 CA refresh, legacy pre-2016 split/combo parser backfill, full rebuilds | DONE (2026-12-25) |
 | Auth hardening | Axios-only API access (67 raw fetch removed), AuthGate, 401 interceptor, logout revocation, authenticated SSE, public auth bootstrap | DONE (2026-12-25) |
-| Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PLANNED |
-| Phase 3 | DataControl / Settings / Portfolio revamp (auth hardening completed separately) | NEXT |
+| Phase 3 slice 1 | TTS prefetch lazy-gating; DataControl full-stage status + mount fix + RSI Cross data-quality card; Settings live provider health/config; Portfolio broker-sync strip | DONE (2026-12-25) |
+| Spike | Broker MCP/REST evaluation (Dhan, HDFC Sky, Zerodha, others) for intraday + portfolio read-only sync | PENDING (provider-fabric docs already recorded under `docs/current-state/veda-market-*`) |
+| Phase 3 remaining | Broker MCP/REST evaluation decision; production auth enablement runbook/config | NEXT |
 
 ---
 
@@ -172,6 +173,36 @@ key warning observed (not from RSI Cross).
 events without a clean NSE ratio; see Data-Quality Refresh below); Phase 3
 DataControl/Settings/Portfolio revamp and auth hardening; broker MCP/REST
 evaluation for intraday + portfolio.
+
+---
+
+# Phase 3 Delivered — Slice 1 (2026-12-25)
+
+**Veda TTS prefetch lazy-gating**
+- Removed module-import `/voice/tts` greeting/filler prefetch from `vedaStore.ts` (the two expected 401s on the public login page when auth is enabled). Prefetch is armed only after `refreshCapabilities()` succeeds and is skipped when `voice_enabled === false`; language switches prefetch only after bootstrap.
+- Tests: `vedaStore.test.ts` 11 passed (lazy before bootstrap, prefetch after capabilities, disabled-voice skip/resume, language switch).
+
+**DataControl**
+- `GET /api/pipeline/status` now merges the current 44-stage registry (`STAGES` + `STAGE_SECTIONS` from `engines/orchestration/daily_refresh.py`) with the saved run snapshot: stages added after the snapshot (e.g. `1G_rsi_cross`) appear as `PENDING` with `label` / `section` / `order` / `timeout_s`; retired saved stages remain at the end under `Other`.
+- DataControl renders all stages and sections dynamically from the API (previously a hardcoded 29-stage subset hid FPI, 7B, WL1, AF, KU, R1–R4, SA1 and V2 stages); removed misleading proxy status mappings for `13B_faiss_indexer` / `20_portfolio`.
+- Removed the mount-time `POST /api/data/kill` that could terminate a running engine just by opening DataControl; backup target fallback no longer shows a hardcoded drive path; added an **RSI Cross Data Quality** card (latest bar, active symbols/bars, Nifty regime, suspect drops, build mode/schema, workspace link).
+
+**Settings functional revamp**
+- New `GET /api/chat/providers` returns the ordered Veda provider chain (name, model, env var name, base URL, configured flag, auth mode, primary) without any secret values.
+- `SettingsPage` now uses live queries: `/api/health`, `/api/auth/me`, `/api/broker/status`, `/api/broker/providers`, `/api/chat/providers`, `/api/chat/capabilities`, `/api/pipeline/status`.
+- Replaced stale hardcoded content (Groq `llama-3.3-70b-versatile`, 100k tokens/day, Anthropic sentiment, localhost:8001, “10 alert types”, static “API ONLINE”) with actual platform/session/auth state, live provider chain (OpenCodeGo primary → Nvidia → …), provider-fabric table with connection/entitlement states, a capability resolver (`POST /api/broker/providers/resolve`), manifest-only broker cards (Zerodha Kite / HDFC Sky shown as manifest-only instead of “Coming soon”), Dhan encrypted auth flow, Veda capability-policy badges, pipeline schedule and environment-managed alert note. No secrets are returned or displayed.
+
+**Portfolio**
+- Added a broker sync strip driven by `/api/broker/status`: shows connected broker/client/holdings/last-sync; when connected, **Sync Holdings + Trades** calls `POST /api/broker/sync-trades` and invalidates portfolio/transactions queries; when disconnected, links to `/settings` and `/broker` while CSV import remains in-page.
+
+**Verification**
+- Backend: `tests/test_phase3_platform_revamp.py` **5 passed**; `tests/test_auth_governance.py` 12 + Veda provider/chat tests 25 + RSI Cross **51 passed**; `py_compile` clean.
+- Frontend: **13 files / 59 tests passed** (`SettingsPage.test.tsx` 3, `DataControlPage.test.tsx` 3, `PortfolioPage.test.tsx` 2, `vedaStore.test.ts` 11, plus existing suites); `tsc -p tsconfig.app.json --noEmit` clean; targeted `oxlint` on changed files exit 0. (Repo-wide `npm run lint` still scans `node_modules.pre-npm-ci-*` and exits 1 — pre-existing.)
+- Live on 8001 after backend restart: `/api/pipeline/status` → 200, **44 stages**, `1G_rsi_cross` = `PENDING` (`Daily Acquisition`, order 7); `/api/chat/providers` → 200, **10/10 configured**, primary `OpenCodeGo`; `/settings`, `/data`, `/portfolio` rendered real data in the browser with **zero console errors** and confirmed content (OpenCodeGo/DhanHQ/fabric, RSI Cross Data Quality card, 1G stage, Event Calendar stage, Portfolio sync bar).
+
+**Remaining Phase 3**
+- Broker MCP/REST evaluation decision (existing docs `docs/current-state/veda-market-data-provider-fabric-001/` and `...intraday-provider-access-validation-rx1/` already record Dhan-only implemented, Zerodha/HDFC Sky manifest-only, and Dhan entitlement-blocked status; produce the RSI Cross intraday + read-only portfolio spike decision).
+- Production auth enablement runbook/config (auth config/env, admin bootstrap, HTTPS/tunnel, smoke checks; local config stays `enabled: false`).
 
 ---
 
@@ -378,7 +409,8 @@ tests/test_corporate_actions_refresh.py  # 66 CA acquisition/parser regressions 
 - [x] Data-quality refresh: CA acquisition Brotli/fail-loud fix, non-equity bonus parser fix, 2026 refresh, full rebuilds; suspects 14 -> 12
 - [x] Legacy pre-2016 CA parser backfill: 243 splits + 18 bonus+split + 4 hidden dividend+split rows corrected; adjustable 1,161 -> 1,408; full rebuilds done
 - [x] Auth hardening: axios-only API client (67 raw fetch removed), AuthGate, 401 interceptor, logout token revocation, authenticated SSE; public `/api/auth/me` + `/api/auth/logout`; 12 auth backend + 47 frontend tests
-- [ ] Phase 3: DataControl/Settings/Portfolio functional revamp (auth hardening done)
+- [x] Phase 3 slice 1: TTS prefetch lazy-gating + DataControl/Settings/Portfolio functional revamp (auth hardening done separately)
+- [ ] Phase 3 remaining: broker MCP/REST evaluation decision; production auth enablement runbook/config
 
 ---
 
