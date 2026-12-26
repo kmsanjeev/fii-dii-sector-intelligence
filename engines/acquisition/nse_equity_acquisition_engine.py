@@ -20,13 +20,15 @@ missing_dates_report.csv
 integrity_report.csv
 """
 
+import argparse
 import asyncio
-from datetime import date
-from io import StringIO
+from datetime import date, datetime
+from io import BytesIO, StringIO
 from pathlib import Path
 from nselib import capital_market
 
 import sys
+import zipfile
 
 import aiohttp
 import os
@@ -42,6 +44,7 @@ from engines.common.config import (
     NSE_HOLIDAY_FILE,
     NSE_EQUITY_START_YEAR,
     NSE_EQUITY_VALIDATION_YEARS,
+    EQUITY_MASTER_DIR,
     MIN_CONCURRENCY,
     MAX_CONCURRENCY,
     WRITE_CSV,
@@ -125,6 +128,21 @@ def compute_validation_range():
     return start, today
 
 
+UDIFF_COLUMN_MAP = {
+    "TCKRSYMB": "SYMBOL",
+    "SCTYSRS": "SERIES",
+    "OPNPRIC": "OPEN_PRICE",
+    "HGHPRIC": "HIGH_PRICE",
+    "LWPRIC": "LOW_PRICE",
+    "CLSPRIC": "CLOSE_PRICE",
+    "LASTPRIC": "LAST_PRICE",
+    "PRVSCLSGPRIC": "PREV_CLOSE",
+    "TTLTRADGVOL": "TTL_TRD_QNTY",
+    "TTLNBOFTXSEXCTD": "NO_OF_TRADES",
+    "TRADDT": "TRADE_DATE",
+}
+
+
 def normalize_columns(df: pd.DataFrame):
 
     df.columns = (
@@ -132,6 +150,16 @@ def normalize_columns(df: pd.DataFrame):
         .str.strip()
         .str.upper()
     )
+
+    # NSE UDiFF reports trade value in rupees; legacy bhavcopy uses lakhs.
+    if (
+        "TTLTRFVAL" in df.columns
+        and "TURNOVER_LACS" not in df.columns
+        and "TOTTRDVAL" not in df.columns
+    ):
+        df["TURNOVER_LACS"] = (
+            pd.to_numeric(df["TTLTRFVAL"], errors="coerce") / 100_000.0
+        )
 
     df.rename(
         columns={
@@ -146,6 +174,7 @@ def normalize_columns(df: pd.DataFrame):
             "PREVCLOSE": "PREV_CLOSE",
             "LAST": "LAST_PRICE",
             "TIMESTAMP": "TRADE_DATE",
+            **UDIFF_COLUMN_MAP,
         },
         inplace=True,
     )
@@ -221,264 +250,309 @@ def is_valid_bhavcopy(
         return False
 
 
-def fetch_from_nselib(
-    trade_date
-):
+_ISIN_LOOKUP_CACHE: dict = {"mtime": None, "map": {}}
 
+
+def _read_symbol_isin(csv_path: Path, symbol_col: str, isin_col: str) -> dict:
+    if not csv_path.exists():
+        return {}
     try:
-
-        df = capital_market.bhav_copy_equities(
-            trade_date.strftime(
-                "%d-%m-%Y"
-            )
-        )
-
-        if df is None:
-            return None
-
-        if len(df) == 0:
-            return None
-
-        df = normalize_columns(df)
-
-        if "SERIES" in df.columns:
-
-            df["SERIES"] = (
-                df["SERIES"]
-                .astype(str)
-                .str.strip()
-            )
-
-            df = df[
-                df["SERIES"] == "EQ"
-            ].copy()
-
-        if df.empty:
-            return None
-
-        df["TRADE_DATE"] = pd.to_datetime(
-            trade_date
-        )
-
-        return enforce_schema(df)
-
+        df = pd.read_csv(csv_path, usecols=[symbol_col, isin_col], dtype=str)
     except Exception:
+        return {}
+    mapping: dict = {}
+    for sym, isin in zip(df[symbol_col], df[isin_col]):
+        s = str(sym or "").strip().upper()
+        i = str(isin or "").strip().upper()
+        if s and s != "NAN" and i and i != "NAN":
+            mapping[s] = i
+    return mapping
 
+
+def _isin_lookup() -> dict:
+    """SYMBOL -> ISIN from official NSE masters (fallback for UDiFF archive gaps).
+
+    ``equity_master.csv`` carries ISIN but can be sparse; the fundamentals master
+    (``company_fundamentals_master.csv``) has ISIN for all active classified names.
+    """
+    try:
+        master = EQUITY_MASTER_DIR / "equity_master.csv"
+        fundamentals = EQUITY_MASTER_DIR / "company_fundamentals_master.csv"
+        stamp = tuple(
+            p.stat().st_mtime if p.exists() else None
+            for p in (master, fundamentals)
+        )
+        if _ISIN_LOOKUP_CACHE["mtime"] == stamp and _ISIN_LOOKUP_CACHE["map"]:
+            return _ISIN_LOOKUP_CACHE["map"]
+        mapping = _read_symbol_isin(fundamentals, "symbol", "isin")
+        mapping.update(_read_symbol_isin(master, "SYMBOL", "ISIN"))
+        _ISIN_LOOKUP_CACHE["mtime"] = stamp
+        _ISIN_LOOKUP_CACHE["map"] = mapping
+        return mapping
+    except Exception:
+        return {}
+
+
+def _finalize_full_schema(df):
+    """Ensure ISIN exists (filling from NSE masters when the UDiFF file is missing)."""
+    if df is None:
+        return None
+    if "ISIN" not in df.columns:
+        lookup = _isin_lookup()
+        if lookup:
+            df = df.copy()
+            df["ISIN"] = (
+                df["SYMBOL"].astype(str).str.strip().str.upper().map(lookup)
+            )
+    else:
+        missing = df["ISIN"].isna() | (df["ISIN"].astype(str).str.strip() == "")
+        if missing.any():
+            lookup = _isin_lookup()
+            if lookup:
+                df = df.copy()
+                mapped = df["SYMBOL"].astype(str).str.strip().str.upper().map(lookup)
+                df.loc[missing, "ISIN"] = mapped.loc[missing]
+    return enforce_schema(df)
+
+
+def _prepare_eq_frame(raw, trade_date):
+    """Normalize a raw NSE equity frame (legacy or UDiFF) and keep EQ series only."""
+    if raw is None or len(raw) == 0:
+        return None
+    df = normalize_columns(raw.copy())
+    if "SERIES" in df.columns:
+        df["SERIES"] = df["SERIES"].astype(str).str.strip().str.upper()
+        df = df[df["SERIES"] == "EQ"].copy()
+    if df.empty:
+        return None
+    df["TRADE_DATE"] = pd.to_datetime(trade_date)
+    return df
+
+
+def _merge_full_bhavcopy(udiff_raw, legacy_raw, trade_date):
+    """Merge UDiFF (ISIN/prev close/turnover/trades) with legacy delivery fields.
+
+    Legacy ``sec_bhavdata_full`` / nselib ``bhav_copy_with_delivery`` carries
+    DELIV_QTY/DELIV_PER/AVG_PRICE but no ISIN; UDiFF carries ISIN plus prev
+    close/turnover/trades but no delivery columns.  Combining both yields the
+    full raw schema required by the pre-plot checkpoint and downstream history.
+    """
+    udiff = _prepare_eq_frame(udiff_raw, trade_date)
+    legacy = _prepare_eq_frame(legacy_raw, trade_date)
+    if udiff is None and legacy is None:
+        return None
+
+    if udiff is not None:
+        for col in ("PREV_CLOSE", "TURNOVER_LACS", "NO_OF_TRADES", "LAST_PRICE"):
+            if col in udiff.columns:
+                udiff[col] = pd.to_numeric(udiff[col], errors="coerce")
+    if legacy is not None:
+        for col in (
+            "PREV_CLOSE", "LAST_PRICE", "AVG_PRICE", "TURNOVER_LACS",
+            "NO_OF_TRADES", "DELIV_QTY", "DELIV_PER",
+        ):
+            if col in legacy.columns:
+                legacy[col] = pd.to_numeric(legacy[col], errors="coerce")
+
+    if legacy is None:
+        return _finalize_full_schema(udiff)
+    if udiff is None:
+        return _finalize_full_schema(legacy)
+
+    add_cols = [
+        c for c in ("ISIN", "PREV_CLOSE", "LAST_PRICE", "TURNOVER_LACS", "NO_OF_TRADES")
+        if c in udiff.columns
+    ]
+    merged = legacy.copy()
+    if add_cols:
+        extra = udiff[["SYMBOL"] + add_cols].drop_duplicates(subset=["SYMBOL"], keep="last")
+        merged = merged.merge(extra, on="SYMBOL", how="left", suffixes=("", "__UDIFF"))
+        for col in add_cols:
+            alt = f"{col}__UDIFF"
+            if alt not in merged.columns:
+                continue
+            if col == "ISIN":
+                if col in merged.columns:
+                    merged[col] = merged[alt].where(merged[alt].notna(), merged[col])
+                else:
+                    merged[col] = merged[alt]
+            elif col not in merged.columns:
+                merged[col] = merged[alt]
+            else:
+                merged[col] = merged[col].where(merged[col].notna(), merged[alt])
+            merged = merged.drop(columns=[alt])
+    return _finalize_full_schema(merged)
+
+
+def fetch_from_nselib(trade_date):
+    """Primary source: nselib UDiFF equities + legacy delivery report merged."""
+    ddmmyyyy = trade_date.strftime("%d-%m-%Y")
+    udiff_raw = None
+    legacy_raw = None
+    try:
+        udiff_raw = capital_market.bhav_copy_equities(ddmmyyyy)
+    except Exception:
+        udiff_raw = None
+    try:
+        legacy_raw = capital_market.bhav_copy_with_delivery(ddmmyyyy)
+    except Exception:
+        legacy_raw = None
+    try:
+        return _merge_full_bhavcopy(udiff_raw, legacy_raw, trade_date)
+    except Exception:
         return None
 
 
-async def fetch_bhavcopy(
-    session: aiohttp.ClientSession,
-    trade_date: date
-):
-
-    filename = (
-        f"sec_bhavdata_full_"
-        f"{trade_date.strftime('%d%m%Y')}.csv"
-    )
-
-    url = f"{BASE_URL}/{filename}"
-
-    async with session.get(
-        url
-    ) as response:
-
-        if response.status != 200:
-            raise FileNotFoundError(
-                trade_date
-            )
-
-        raw = await response.read()
-
-    if len(raw) < 100:
-        raise FileNotFoundError(
-            trade_date
-        )
-
+def _parse_legacy_bhavcopy_text(text, trade_date):
     try:
-
-        text = raw.decode(
-            "utf-8"
-        )
-
-    except UnicodeDecodeError:
-
-        text = raw.decode(
-            "latin-1"
-        )
-
-    try:
-
-        df = pd.read_csv(
-            StringIO(text),
-            engine="c",
-            on_bad_lines="skip"
-        )
-
+        df = pd.read_csv(StringIO(text), engine="c", on_bad_lines="skip")
     except Exception:
+        df = pd.read_csv(StringIO(text), engine="python", on_bad_lines="skip")
+    return _prepare_eq_frame(df, trade_date)
 
-        df = pd.read_csv(
-            StringIO(text),
-            engine="python",
-            on_bad_lines="skip"
-        )
 
-    df = normalize_columns(df)
+async def fetch_legacy_archive(session, trade_date):
+    """Legacy sec_bhavdata_full CSV from NSE archive (PREV_CLOSE/delivery/trades)."""
+    filename = f"sec_bhavdata_full_{trade_date.strftime('%d%m%Y')}.csv"
+    url = f"{BASE_URL}/{filename}"
+    async with session.get(url) as response:
+        if response.status != 200:
+            return None
+        raw = await response.read()
+    if len(raw) < 100:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    try:
+        return _parse_legacy_bhavcopy_text(text, trade_date)
+    except Exception:
+        return None
 
-    if "SERIES" not in df.columns:
-        raise ValueError(
-            "SERIES column missing"
-        )
 
-    df["SERIES"] = (
-        df["SERIES"]
-        .astype(str)
-        .str.strip()
+async def fetch_udiff_archive(session, trade_date):
+    """UDiFF CM bhavcopy zip from NSE archive (ISIN, prev close, turnover, trades)."""
+    ymd = trade_date.strftime("%Y%m%d")
+    url = (
+        "https://nsearchives.nseindia.com/content/cm/"
+        f"BhavCopy_NSE_CM_0_0_0_{ymd}_F_0000.csv.zip"
     )
+    async with session.get(url) as response:
+        if response.status != 200:
+            return None
+        raw = await response.read()
+    if len(raw) < 100:
+        return None
+    try:
+        with zipfile.ZipFile(BytesIO(raw)) as zf:
+            names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+            if not names:
+                return None
+            data = zf.read(names[0])
+    except Exception:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1")
+    try:
+        df = pd.read_csv(StringIO(text), engine="c", on_bad_lines="skip")
+    except Exception:
+        df = pd.read_csv(StringIO(text), engine="python", on_bad_lines="skip")
+    return _prepare_eq_frame(df, trade_date)
 
-    df = df[
-        df["SERIES"] == "EQ"
-    ].copy()
 
-    if df.empty:
-        raise ValueError(
-            "No EQ records found"
-        )
-
-    df["TRADE_DATE"] = pd.to_datetime(
-        trade_date
-    )
-
-    return enforce_schema(df)
+async def fetch_bhavcopy(session, trade_date):
+    """Archive fallback: legacy full CSV + UDiFF zip merged into the full schema."""
+    legacy_raw = None
+    udiff_raw = None
+    try:
+        legacy_raw = await fetch_legacy_archive(session, trade_date)
+    except Exception:
+        legacy_raw = None
+    try:
+        udiff_raw = await fetch_udiff_archive(session, trade_date)
+    except Exception:
+        udiff_raw = None
+    merged = None
+    try:
+        merged = _merge_full_bhavcopy(udiff_raw, legacy_raw, trade_date)
+    except Exception:
+        merged = None
+    if merged is None:
+        raise FileNotFoundError(trade_date)
+    return merged
 
 
 async def process_day(
     semaphore,
     session,
-    trade_date
+    trade_date,
+    force: bool = False,
 ):
-
     async with semaphore:
+        year_dir = ensure_year_dir(trade_date.year)
+        base_name = f"bhavcopy_{trade_date.strftime('%Y%m%d')}"
+        csv_file = year_dir / f"{base_name}.csv"
+        parquet_file = year_dir / f"{base_name}.parquet"
 
-        year_dir = ensure_year_dir(
-            trade_date.year
-        )
-
-        base_name = (
-            f"bhavcopy_"
-            f"{trade_date.strftime('%Y%m%d')}"
-        )
-
-        csv_file = (
-            year_dir /
-            f"{base_name}.csv"
-        )
-
-        parquet_file = (
-            year_dir /
-            f"{base_name}.parquet"
-        )
-
-        # ---------------------------------
         # VALID FILE EXISTS
-        # ---------------------------------
-
-        if (
-            csv_file.exists()
-            and
-            is_valid_bhavcopy(csv_file)
-        ):
-
-            if (
-                not parquet_file.exists()
-            ):
-
+        if not force and csv_file.exists() and is_valid_bhavcopy(csv_file):
+            if not parquet_file.exists():
                 try:
+                    pd.read_csv(csv_file).to_parquet(parquet_file, index=False)
+                except Exception:
+                    pass
+            return "SKIPPED"
 
-                    df = pd.read_csv(
-                        csv_file
-                    )
-
-                    df.to_parquet(
-                        parquet_file,
-                        index=False
-                    )
-
+        # CORRUPT / FORCE-REFRESH FILE
+        for stale in (csv_file, parquet_file):
+            if stale.exists():
+                try:
+                    stale.unlink()
                 except Exception:
                     pass
 
-            return "SKIPPED"
-
-        # ---------------------------------
-        # CORRUPT FILE
-        # ---------------------------------
-
-        if csv_file.exists():
-
-            try:
-                csv_file.unlink()
-            except Exception:
-                pass
-
         try:
+            df = None
+            source = ""
+            if force:
+                # Refresh mode: archive UDiFF + legacy full CSV merge is fast
+                # and guarantees PREV_CLOSE/turnover/trades/delivery/ISIN.
+                try:
+                    df = await fetch_bhavcopy(session, trade_date)
+                    source = "ARCHIVE_FULL"
+                except Exception:
+                    df = fetch_from_nselib(trade_date)
+                    source = "NSELIB"
+            else:
+                # PRIMARY SOURCE: NSELib (UDiFF + delivery merged)
+                df = fetch_from_nselib(trade_date)
+                source = "NSELIB"
+                # FALLBACK: NSE archive (legacy full CSV + UDiFF zip merged)
+                if df is None:
+                    df = await fetch_bhavcopy(session, trade_date)
+                    source = "ARCHIVE"
 
-            # --------------------------------
-            # PRIMARY SOURCE
-            # NSELib
-            # --------------------------------
+            if df is None or len(df) == 0:
+                return "FAILED"
 
-            df = fetch_from_nselib(
-                trade_date
-            )
-
-            source = "NSELIB"
-
-            # --------------------------------
-            # FALLBACK
-            # NSE ARCHIVE
-            # --------------------------------
-
-            if df is None:
-
-                df = await fetch_bhavcopy(
-                    session,
-                    trade_date
-                )
-
-                source = "ARCHIVE"
-
-            logger.info(
-                f"{trade_date} | {source}"
-            )
-
-            df.to_csv(
-                csv_file,
-                index=False
-            )
-
+            logger.info(f"{trade_date} | {source}")
+            df.to_csv(csv_file, index=False)
             try:
-
-                df.to_parquet(
-                    parquet_file,
-                    index=False
-                )
-
+                df.to_parquet(parquet_file, index=False)
             except Exception:
-
-                logger.exception(
-                    "Parquet Write Failed"
-                )
-
+                logger.exception("Parquet Write Failed")
             return "DOWNLOADED"
-
         except Exception:
-
             return "FAILED"
-            
+
 
 async def _download_dates(
     trade_dates,
     year: int = 0,
+    force: bool = False,
 ):
     WORKERS = get_optimal_workers()
     semaphore = asyncio.Semaphore(WORKERS)
@@ -490,7 +564,7 @@ async def _download_dates(
     with progress(total=total, desc=desc) as pbar:
         async with aiohttp.ClientSession(headers=HEADERS) as session:
             tasks = [
-                process_day(semaphore, session, td)
+                process_day(semaphore, session, td, force=force)
                 for td in trade_dates
             ]
             for task in asyncio.as_completed(tasks):
@@ -512,14 +586,15 @@ async def _download_dates(
 
 
 def download_date(
-    trade_date
+    trade_date,
+    force: bool = False,
 ):
     return asyncio.run(
-        _download_dates([trade_date], year=trade_date.year)
+        _download_dates([trade_date], year=trade_date.year, force=force)
     )
 
 
-def download_year(year):
+def download_year(year, force: bool = False):
     logger.info(f"Downloading {year}")
     dates = pd.date_range(
         start=f"{year}-01-01",
@@ -527,8 +602,100 @@ def download_year(year):
         freq="B",
     )
     return asyncio.run(
-        _download_dates([d.date() for d in dates], year=year)
+        _download_dates([d.date() for d in dates], year=year, force=force)
     )
+
+
+def fill_missing_isin_in_year(year: int) -> dict:
+    """Fill missing ISIN in raw bhavcopy files of ``year`` from sibling UDiFF dates.
+
+    A handful of dates (e.g. 2026-01-15, 2026-01-26) have no UDiFF archive zip on
+    NSE, so the merged legacy frame cannot carry ISIN.  ISIN is a static security
+    identifier, so filling it from any other raw date in the same year (plus the
+    official NSE master) is safe.  Rewrites CSV and parquet only when changed.
+    """
+    year_dir = NSE_EQUITY_BHAVCOPY_DIR / str(year)
+    if not year_dir.exists():
+        return {"files_fixed": 0, "rows_filled": 0}
+    csvs = sorted(year_dir.glob("bhavcopy_*.csv"))
+    if not csvs:
+        return {"files_fixed": 0, "rows_filled": 0}
+
+    mapping: dict = {}
+    frames: dict[Path, pd.DataFrame] = {}
+    for path in csvs:
+        try:
+            df = pd.read_csv(path, dtype={"ISIN": str, "SYMBOL": str})
+        except Exception:
+            continue
+        frames[path] = df
+        if "ISIN" in df.columns:
+            valid = df["ISIN"].notna() & (df["ISIN"].astype(str).str.strip() != "")
+            for sym, isin in zip(df.loc[valid, "SYMBOL"], df.loc[valid, "ISIN"]):
+                s = str(sym or "").strip().upper()
+                i = str(isin or "").strip().upper()
+                if s and i and i != "NAN":
+                    mapping.setdefault(s, i)
+    # Do not let the master override a real UDiFF ISIN; only fill gaps.
+    for sym, isin in _isin_lookup().items():
+        mapping.setdefault(sym, isin)
+
+    files_fixed = 0
+    rows_filled = 0
+    for path, df in frames.items():
+        before_cols = list(df.columns)
+        if "ISIN" not in df.columns:
+            df["ISIN"] = pd.NA
+        syms = df["SYMBOL"].astype(str).str.strip().str.upper()
+        current = df["ISIN"]
+        blank = current.isna() | (current.astype(str).str.strip() == "")
+        if not blank.any():
+            continue
+        filled = syms.map(mapping)
+        fill_mask = blank & filled.notna()
+        n = int(fill_mask.sum())
+        if n == 0 and "ISIN" in before_cols:
+            continue
+        df.loc[blank, "ISIN"] = filled.loc[blank]
+        df.to_csv(path, index=False)
+        try:
+            df.to_parquet(path.with_suffix(".parquet"), index=False)
+        except Exception:
+            logger.exception("Parquet write failed after ISIN fill: %s", path.name)
+        files_fixed += 1
+        rows_filled += n
+    print(f"ISIN fill {year}: {files_fixed} files, {rows_filled} rows", flush=True)
+    return {"files_fixed": files_fixed, "rows_filled": rows_filled}
+
+
+def refresh_full_schema(year: int) -> dict:
+    """Re-download every existing raw bhavcopy date of ``year`` with the full schema.
+
+    Used to upgrade compact 8-column archive files (2026) to include
+    PREV_CLOSE, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER and ISIN.
+    """
+    year_dir = NSE_EQUITY_BHAVCOPY_DIR / str(year)
+    dates: list[date] = []
+    if year_dir.exists():
+        for path in sorted(year_dir.glob("bhavcopy_*.csv")):
+            stem = path.stem
+            if stem.startswith("bhavcopy_"):
+                token = stem[len("bhavcopy_"):]
+                if len(token) == 8 and token.isdigit():
+                    try:
+                        dates.append(datetime.strptime(token, "%Y%m%d").date())
+                    except ValueError:
+                        continue
+    if not dates:
+        # No existing files -> treat as regular business-day download for the year.
+        all_dates = pd.date_range(start=f"{year}-01-01", end=f"{year}-12-31", freq="B")
+        dates = [d.date() for d in all_dates]
+    print(f"Refreshing full-schema raw bhavcopy for {len(dates)} dates in {year} ...", flush=True)
+    result = asyncio.run(_download_dates(dates, year=year, force=True))
+    print(f"Refresh {year}: D={result['downloaded']} S={result['skipped']} F={result['failed']}", flush=True)
+    fill = fill_missing_isin_in_year(year)
+    result["isin_fill"] = fill
+    return result
     
 def download_year_range(
     start_year,
@@ -1135,6 +1302,22 @@ def print_summary():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="NSE Equity Bhavcopy Acquisition Engine")
+    parser.add_argument(
+        "--refresh-full-schema",
+        type=int,
+        default=None,
+        metavar="YEAR",
+        help="Re-download raw bhavcopy for YEAR with the full schema (prev close, turnover, trades, delivery, ISIN).",
+    )
+    parser.add_argument(
+        "--fill-isin",
+        type=int,
+        default=None,
+        metavar="YEAR",
+        help="Fill missing ISIN in raw bhavcopy files of YEAR from sibling dates and NSE masters.",
+    )
+    args = parser.parse_args()
 
     print("=" * 60, flush=True)
     print("NSE EQUITY BHAVCOPY ACQUISITION ENGINE", flush=True)
@@ -1148,6 +1331,18 @@ def main():
         refresh_special_sessions()
     except Exception:
         logger.exception("Holiday/special-session refresh failed (non-fatal)")
+
+    if args.refresh_full_schema is not None:
+        refresh_full_schema(args.refresh_full_schema)
+        validate_archive()
+        print_summary()
+        return
+
+    if args.fill_isin is not None:
+        fill_missing_isin_in_year(args.fill_isin)
+        validate_archive()
+        print_summary()
+        return
 
     # Step 1: validate and find missing dates
     validate_archive()

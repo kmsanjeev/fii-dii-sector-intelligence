@@ -127,3 +127,59 @@ def test_run_uses_discovery_and_clears_resolved_recovery_dates(tmp_path, monkeyp
     assert saved["source"].tolist() == ["NSDL"]
     remaining = pd.read_csv(rec_file)
     assert remaining.empty
+
+
+def test_resolve_report_date_maps_month_end_to_nearest_nsdl_report():
+    reports = {"2012-12-30": "u", "2012-12-15": "v", "2013-01-15": "w"}
+    assert fpi.resolve_report_date(date(2012, 12, 31), reports) == date(2012, 12, 30)
+    assert fpi.resolve_report_date(date(2012, 12, 15), reports) == date(2012, 12, 15)
+    assert fpi.resolve_report_date(date(2016, 6, 30), reports) == date(2016, 6, 30)
+
+
+def test_run_maps_legacy_month_end_recovery_to_available_report_date(tmp_path, monkeypatch):
+    out_file = tmp_path / "sector_fpi_fortnightly.csv"
+    rec_file = tmp_path / "fpi_recovery_queue.csv"
+    pd.DataFrame([{
+        "date": "2012-12-15", "sector_raw": "IT", "sector_normalized": "IT",
+        "auc_equity_crore": 1.0, "net_inv_equity_crore": 0.1, "source": "NSDL",
+        "fortnight_label": "December 15, 2012",
+    }]).to_csv(out_file, index=False)
+    pd.DataFrame({"date": ["2012-12-31"]}).to_csv(rec_file, index=False)
+
+    monkeypatch.setattr(fpi, "OUTPUT_FILE", out_file)
+    monkeypatch.setattr(fpi, "RECOVERY_FILE", rec_file)
+    monkeypatch.setattr(fpi.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(
+        fpi, "generate_fortnightly_dates",
+        lambda *_: [date(2012, 12, 15), date(2012, 12, 31)],
+    )
+    monkeypatch.setattr(
+        fpi, "discover_nsdl_reports",
+        lambda session=None: {
+            "2012-12-15": "https://fpi.nsdl.co.in/web/StaticReports/Dec152012.html",
+            "2012-12-30": "https://fpi.nsdl.co.in/web/StaticReports/Dec302012.html",
+        },
+    )
+
+    def fake_fetch_date(self, d, *, session=None, nsdl_reports=None):
+        assert d == date(2012, 12, 30)
+        assert "2012-12-30" in (nsdl_reports or {})
+        return (
+            [{"sector_raw": "Information Technology", "auc_equity_crore": 460864.0, "net_inv_equity_crore": 10449.0}],
+            "NSDL",
+        )
+
+    monkeypatch.setattr(fpi.SectorFPIEngine, "_fetch_date", fake_fetch_date)
+    engine = fpi.SectorFPIEngine()
+    assert engine.run() is True
+    saved = pd.read_csv(out_file)
+    assert sorted(saved["date"].astype(str).unique().tolist()) == ["2012-12-15", "2012-12-30"]
+    dec30 = saved[saved["date"].astype(str) == "2012-12-30"].iloc[0]
+    assert dec30["fortnight_label"] == "December 30, 2012"
+    remaining = pd.read_csv(rec_file)
+    assert remaining.empty
+
+    # A second run treats the mapped date as already covered (no duplicate fetch).
+    engine2 = fpi.SectorFPIEngine()
+    assert engine2.run() is True
+    assert pd.read_csv(out_file)["date"].nunique() == 2

@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## 2026-12-26 - DATA-INTEGRITY-BACKFILL
+
+- **Raw 2026 bhavcopy full schema:** `nse_equity_acquisition_engine` now maps UDiFF column
+  names (`TckrSymb`, `SctySrs`, `OpnPric`…, `TtlTrfVal` rupees → `TURNOVER_LACS` lakhs,
+  `ISIN`) and merges UDiFF rows with legacy `sec_bhavdata_full` /
+  `bhav_copy_with_delivery` delivery fields (`AVG_PRICE`, `DELIV_QTY`, `DELIV_PER`), both in
+  `fetch_from_nselib` and the archive fallback. New CLI:
+  `--refresh-full-schema YEAR` (re-download all existing dates of YEAR with forced refresh;
+  calls the ISIN fill pass) and `--fill-isin YEAR` (backfill missing ISIN from sibling raw
+  dates plus `equity_master.csv` / `company_fundamentals_master.csv`; fixed
+  `PRVSCLSGPRIC` mapping). Ran for 2026: **252/252 files refreshed, 0 failures**; 9 dates
+  without an NSE UDiFF archive zip (2026-01-15, 01-26, 03-03, 03-26, 03-31, 04-03, 04-14,
+  05-01, 05-28) received ISIN from sibling dates/masters (21,919 rows). All 252 files are now
+  16 columns (0 ISIN nulls; only 1 row overall lacks delivery fields).
+- **Adjusted equity + stock history rebuild:** `price_adjustment_engine` incremental
+  rebuilt 2026 (252/252, 0 errors). `stock_history_builder` incremental processed 270
+  adjusted files (2026 + late 2025), wrote 3,075 symbols, total 5,548, manifest now
+  `2025-12-05` → `2026-12-24`. 2026 rows in `stock_history` now carry `prev_close`,
+  `turnover`, `trades`, `isin` (0 nulls in RELIANCE/TCS/20MICRONS/sample checks).
+  **Bug fix:** builder now scans only year-partitioned `adjusted_equity/<YYYY>/` folders and
+  ignores `adjusted_equity/sanity/*_sanity.csv` (raw/unadjusted anomaly extracts that were
+  picked up by the incremental mtime fallback and could override adjusted rows via
+  `keep="last"`).
+- **Heat-map coverage integrity:** `heatmap_engine` now reports `etf_excluded` as the true
+  ETF count in the candidate universe (100, not `universe − loaded`); classification v5's
+  601 SME/other-series/inactive symbols (not present in the EQ-only raw archive) are
+  classified against the latest raw EQ symbol set and reported as
+  `outside_eq_universe_count` instead of failing `history_coverage`; genuinely missing
+  EQ-tradable symbols still WARN with the missing list. Snapshot rebuilt:
+  **12/12 checkpoints PASS**, `history_coverage` PASS (2,788 loaded, 601 excluded),
+  `bhavcopy_schema` PASS.
+- **FPI legacy month-end:** `sector_fpi_engine.resolve_report_date` maps a requested date
+  missing from NSDL's dropdown to the nearest published report within 3 days. `2012-12-31`
+  maps to NSDL's `2012-12-30` report (31 sectors); recovery queue cleared; dataset **353
+  dates**, 2012-04-15 → 2026-12-15.
+- **Checkpoints:** live `engines.common.data_checkpoints` now 6/6 PASS (bulk/block parity,
+  delivery coverage, delivery parity, FPI, NIFTY 50 parity, full raw bhavcopy schema).
+- **Tests:** `tests/test_nse_equity_acquisition_schema.py` (+ merge/fill-ISIN tests),
+  `tests/test_fpi_engine.py` (+ resolve_report_date/month-end alias tests),
+  `tests/test_heatmap_engine.py` (+ true ETF exclusion/outside-EQ and missing-EQ-tradable
+  WARN tests), new `tests/test_stock_history_builder_sanity.py`; targeted run **23 passed**.
+- **Docs:** updated `docs/modules/MARKET_HEATMAP.md`, `docs/decisions/ADR-029-Market-Heatmap-And-Data-Integrity.md`
+  (incl. explicit NIFTY 50 MCP finite look-back + older-cache merge note) and this changelog.
+- **Open:** live owner broker login/sync for new MCP/API providers; broker-MCP intraday
+  chart migration; pre-2026 legacy raw files still lack ISIN (not force-required; 7 compact
+  2025 dates remain in adjusted history).
+
 ## 2026-12-26 - ALL-BROKER-INTEGRATIONS
 
 - **All 12 top Indian broking firms now integrated in Settings** (8 official read-only MCPs +

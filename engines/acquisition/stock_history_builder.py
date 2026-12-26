@@ -206,7 +206,18 @@ class StockHistoryBuilder:
     def run(self) -> bool:
         logger.info("[StockHistoryBuilder] Starting (full=%s)", self.full_rebuild)
 
-        all_files = sorted(BHAVCOPY_DIR.rglob("*.csv")) + sorted(BHAVCOPY_DIR.rglob("*.csv.gz"))
+        # Only read year-partitioned adjusted files.  The sibling ``sanity/``
+        # folder holds anomaly extracts named ``bhavcopy_*_sanity.csv``; reading
+        # them here would let flagged raw rows override adjusted history rows
+        # (they have no parseable row date in the filename, so the incremental
+        # filter would also treat them as "new" via mtime).
+        all_files: list[Path] = []
+        for year_dir in sorted(
+            p for p in BHAVCOPY_DIR.iterdir()
+            if p.is_dir() and p.name.isdigit()
+        ):
+            all_files.extend(sorted(year_dir.rglob("*.csv")))
+            all_files.extend(sorted(year_dir.rglob("*.csv.gz")))
         if not all_files:
             logger.error("[Builder] No bhavcopy files found in %s", BHAVCOPY_DIR)
             print("ERROR: No bhavcopy files found in", BHAVCOPY_DIR)

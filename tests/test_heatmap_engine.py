@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import engines.analytics.heatmap_engine as heatmap_engine
 from engines.analytics.heatmap_engine import HeatmapEngine, UNCLASSIFIED_LABEL
 
 
@@ -160,3 +161,60 @@ def test_heatmap_marks_stale_nifty_source_and_external_checkpoints(tmp_path):
     assert status["nifty50_benchmark"] == "WARN"
     assert status["bulk_block_nse_parity"] == "FAIL"
     assert status["fpi_nsdl_latest"] == "PASS"
+
+
+def _add_symbols(engine, symbols: list[str]) -> None:
+    cls = pd.read_csv(engine.classification_file)
+    extra = pd.DataFrame([
+        {"SYMBOL": s, "COMPANY_NAME": s, "SECTOR": "OTHER", "THEME": "X",
+         "INDUSTRY_NSE": "Misc", "SOURCE": "test", "LAST_UPDATED": "2026-12-24"}
+        for s in symbols
+    ])
+    pd.concat([cls, extra], ignore_index=True).to_csv(engine.classification_file, index=False)
+    uni = pd.read_csv(engine.universe_file)
+    uni = pd.concat([uni, pd.DataFrame({"symbol": symbols})], ignore_index=True)
+    uni.to_csv(engine.universe_file, index=False)
+
+
+def _write_latest_raw(tmp_path: Path, symbols: list[str]) -> Path:
+    raw = tmp_path / "raw_bhavcopy"
+    (raw / "2026").mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"SYMBOL": symbols}).to_csv(raw / "2026" / "bhavcopy_20261224.csv", index=False)
+    return raw
+
+
+def test_heatmap_reports_true_etf_exclusions_and_sme_outside_eq(tmp_path, monkeypatch):
+    engine, _, snapshot_path = _build(tmp_path)
+    # Two ETFs (NIFTYBEES already in universe + GOLDBEES) and one SME symbol
+    # that never trades in the NSE EQ archive (not in latest raw bhavcopy).
+    _add_symbols(engine, ["GOLDBEES", "SME1"])
+    raw = _write_latest_raw(tmp_path, ["AAA", "BBB", "CCC", "DDD", "EEE", "GAP", "NIFTYBEES"])
+    monkeypatch.setattr(heatmap_engine.cfg, "NSE_EQUITY_BHAVCOPY_DIR", raw)
+    assert engine.run() is True
+    snap = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    checks = {c["id"]: c for c in snap["checkpoints"]}
+
+    assert checks["classification_coverage"]["status"] == "PASS"
+    assert checks["classification_coverage"]["details"]["etf_excluded"] == 2
+    assert snap["classification"]["etf_excluded"] == 2
+
+    hc = checks["history_coverage"]
+    assert hc["status"] == "PASS"
+    assert hc["details"]["universe_loaded"] == 6
+    assert hc["details"]["outside_eq_universe_count"] == 1
+    assert hc["details"]["outside_eq_universe_sample"] == ["SME1"]
+    assert hc["details"]["etf_excluded"] == 2
+
+
+def test_heatmap_warns_when_eq_traded_symbol_lacks_history(tmp_path, monkeypatch):
+    engine, _, snapshot_path = _build(tmp_path)
+    _add_symbols(engine, ["NEWCO"])  # in raw EQ bhavcopy but no stock_history parquet
+    raw = _write_latest_raw(tmp_path, ["AAA", "BBB", "CCC", "DDD", "EEE", "GAP", "NEWCO"])
+    monkeypatch.setattr(heatmap_engine.cfg, "NSE_EQUITY_BHAVCOPY_DIR", raw)
+    assert engine.run() is True
+    snap = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    hc = next(c for c in snap["checkpoints"] if c["id"] == "history_coverage")
+    assert hc["status"] == "WARN"
+    assert hc["details"]["missing"] == ["NEWCO"]
+    assert hc["details"]["missing_count"] == 1
+    assert hc["details"]["outside_eq_universe_count"] == 0

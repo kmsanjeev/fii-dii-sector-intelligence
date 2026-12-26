@@ -198,7 +198,7 @@ class HeatmapEngine:
             if s and s != "NAN"
         ]
 
-    def _load_universe(self, classification: dict[str, dict[str, str]], nifty50: list[str]) -> list[str]:
+    def _universe_candidates(self, classification: dict[str, dict[str, str]], nifty50: list[str]) -> set[str]:
         symbols: set[str] = set()
         if self.universe_file.exists():
             try:
@@ -208,7 +208,35 @@ class HeatmapEngine:
                 logger.warning("Could not read universe file %s: %s", self.universe_file, exc)
         symbols.update(classification.keys())
         symbols.update(nifty50)
-        return sorted(s for s in symbols if s and s != "NAN" and not is_etf_symbol(s))
+        return {s for s in symbols if s and s != "NAN"}
+
+    def _load_universe(self, classification: dict[str, dict[str, str]], nifty50: list[str]) -> list[str]:
+        return sorted(s for s in self._universe_candidates(classification, nifty50) if not is_etf_symbol(s))
+
+    def _latest_eq_symbols(self) -> set[str]:
+        """Symbols that traded in the latest raw NSE EQ bhavcopy session.
+
+        Classification includes SME/other-series names (series SM/ST) that never
+        appear in the NSE EQ archive and therefore cannot have EQ history.
+        Those are reported separately instead of failing history coverage.
+        """
+        try:
+            base = Path(cfg.NSE_EQUITY_BHAVCOPY_DIR)
+            if not base.exists():
+                return set()
+            year_dirs = sorted(p for p in base.iterdir() if p.is_dir())
+            for year_dir in reversed(year_dirs):
+                csvs = sorted(year_dir.glob("bhavcopy_*.csv"))
+                if not csvs:
+                    continue
+                df = pd.read_csv(csvs[-1], usecols=["SYMBOL"])
+                return {
+                    str(v).strip().upper() for v in df["SYMBOL"].dropna()
+                    if str(v).strip()
+                }
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Could not read latest raw bhavcopy universe: %s", exc)
+        return set()
 
     def _load_stock(self, symbol: str, window_dates: list[str]) -> dict[str, Any] | None:
         path = self.stock_dir / f"{symbol}.parquet"
@@ -235,8 +263,9 @@ class HeatmapEngine:
         if "ca_info" not in df.columns:
             df["ca_info"] = ""
         df["ca_info"] = df["ca_info"].fillna("").astype(str)
-        # Traded-value proxy: exchange turnover field is not populated in the
-        # current raw bhavcopy schema; close x volume is used and labelled.
+        # Traded value for tile sizing/weighting: close x volume in rupees.
+        # Adjusted history also carries `turnover` (lakhs) from raw bhavcopy,
+        # but close x volume keeps a single consistent unit across all years.
         df["tv"] = df["close"] * df["volume"].fillna(0.0)
         span = (df["high"] - df["low"]).replace(0, np.nan)
         mfm = ((df["close"] - df["low"]) - (df["high"] - df["close"])) / span
@@ -329,16 +358,23 @@ class HeatmapEngine:
 
         classification = self._load_classification()
         nifty50 = [s for s in self._load_nifty_constituents() if not is_etf_symbol(s)]
-        universe = self._load_universe(classification, nifty50)
+        candidates = self._universe_candidates(classification, nifty50)
+        universe = sorted(s for s in candidates if not is_etf_symbol(s))
+        etf_excluded_count = sum(1 for s in candidates if is_etf_symbol(s))
         universe_set = set(universe)
+        eq_traded = self._latest_eq_symbols()
 
         # Per-symbol recent frames (all non-ETF universe + Nifty 50 members).
         frames: dict[str, pd.DataFrame] = {}
         missing_files: list[str] = []
+        outside_eq_universe: list[str] = []
         for sym in sorted(universe_set | set(nifty50)):
             df = self._load_stock(sym, window_dates)
             if df is None:
-                missing_files.append(sym)
+                if eq_traded and sym not in eq_traded:
+                    outside_eq_universe.append(sym)
+                else:
+                    missing_files.append(sym)
             else:
                 frames[sym] = df
         loaded_symbols = [s for s in universe if s in frames]
@@ -691,17 +727,33 @@ class HeatmapEngine:
         if "v5" in cls_source:
             self._checkpoint("classification_coverage", "PASS",
                              f"Classification source {cls_source}: {len(mapped_syms)} mapped, {len(others_syms)} in Others (unclassified).",
-                             {"source": cls_source, "mapped": len(mapped_syms), "others": len(others_syms), "etf_excluded": len(universe) - len(loaded_symbols)})
+                             {"source": cls_source, "mapped": len(mapped_syms), "others": len(others_syms), "etf_excluded": etf_excluded_count})
         else:
             self._checkpoint("classification_coverage", "WARN",
                              f"Classification source {cls_source} predates NSE-industry enrichment; {len(others_syms)} symbols in Others.",
                              {"source": cls_source, "mapped": len(mapped_syms), "others": len(others_syms)})
         if missing_files:
             self._checkpoint("history_coverage", "WARN",
-                             f"{len(missing_files)} symbols have no parquet history file.",
-                             {"missing": missing_files[:25], "missing_count": len(missing_files)})
+                             f"{len(missing_files)} NSE EQ-tradable symbols have no usable recent price history.",
+                             {
+                                 "missing": missing_files[:25],
+                                 "missing_count": len(missing_files),
+                                 "outside_eq_universe_count": len(outside_eq_universe),
+                                 "etf_excluded": etf_excluded_count,
+                             })
         else:
-            self._checkpoint("history_coverage", "PASS", f"All {len(universe)} non-ETF universe symbols loaded.", {"universe": len(universe)})
+            outside_note = (
+                f"; {len(outside_eq_universe)} non-EQ/SME or inactive symbols excluded"
+                if outside_eq_universe else ""
+            )
+            self._checkpoint("history_coverage", "PASS",
+                             f"All NSE EQ-tradable universe symbols loaded ({len(loaded_symbols)}){outside_note}.",
+                             {
+                                 "universe_loaded": len(loaded_symbols),
+                                 "outside_eq_universe_count": len(outside_eq_universe),
+                                 "outside_eq_universe_sample": outside_eq_universe[:25],
+                                 "etf_excluded": etf_excluded_count,
+                             })
         if not nifty50:
             self._checkpoint("nifty50_constituents", "FAIL",
                              "NIFTY 50 constituent list is empty or missing; NIFTY 50 map cannot be plotted.",
@@ -737,7 +789,7 @@ class HeatmapEngine:
                 "source": cls_source,
                 "mapped_symbols": len(mapped_syms),
                 "others_symbols": len(others_syms),
-                "etf_excluded": len(universe) - len(loaded_symbols),
+                "etf_excluded": etf_excluded_count,
                 "others_label": UNCLASSIFIED_LABEL,
             },
             "checkpoints": self.checkpoints,

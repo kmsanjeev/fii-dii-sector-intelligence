@@ -175,6 +175,36 @@ def parse_nsdl_selection_options(html: str) -> dict[str, str]:
     return reports
 
 
+def resolve_report_date(
+    requested: date,
+    reports: dict[str, str],
+    *,
+    max_days: int = 3,
+) -> date:
+    """Return the NSDL report date covering the requested fortnight.
+
+    NSDL labels reports by the fortnight's last published date, which can fall a
+    day before a calendar month-end (e.g. the report for 31-Dec-2012 is
+    published as ``2012-12-30``). If the exact date is absent from the dropdown,
+    the nearest report date within ``max_days`` is used; otherwise the
+    requested date is returned unchanged.
+    """
+    if not reports or str(requested) in reports:
+        return requested
+    best: tuple[int, date] | None = None
+    for iso in reports:
+        try:
+            candidate = date.fromisoformat(str(iso)[:10])
+        except ValueError:
+            continue
+        delta = abs((candidate - requested).days)
+        if delta > max_days:
+            continue
+        if best is None or delta < best[0] or (delta == best[0] and candidate > best[1]):
+            best = (delta, candidate)
+    return best[1] if best else requested
+
+
 def discover_nsdl_reports(session: requests.Session | None = None) -> dict[str, str]:
     """Load NSDL's fortnightly selection page and return ``date -> URL``."""
     sess = session or _new_session()
@@ -456,22 +486,28 @@ class SectorFPIEngine:
             since_date = date.fromisoformat(since)
             all_dates  = [d for d in all_dates if d >= since_date]
 
-        pending_dates = {d for d in all_dates if str(d) not in self.existing_dates}
+        session = _new_session()
+        nsdl_reports = discover_nsdl_reports(session)
+        if nsdl_reports:
+            print(f"[FPI] NSDL dropdown reports available: {len(nsdl_reports)} (latest {max(nsdl_reports)})")
+
+        def _is_known(target: date) -> bool:
+            if str(target) in self.existing_dates:
+                return True
+            mapped = resolve_report_date(target, nsdl_reports)
+            return mapped != target and str(mapped) in self.existing_dates
+
+        pending_dates = {d for d in all_dates if not _is_known(d)}
         # Retry previously failed dates as part of every run (recovery queue).
         for raw in self._load_recovery():
             try:
                 rd = date.fromisoformat(raw)
             except ValueError:
                 continue
-            if str(rd) not in self.existing_dates and (not since or rd >= date.fromisoformat(since)):
+            if not _is_known(rd) and (not since or rd >= date.fromisoformat(since)):
                 pending_dates.add(rd)
         pending = sorted(pending_dates)
         print(f"[FPI] Total fortnightly dates: {len(all_dates)} | Pending: {len(pending)}")
-
-        session = _new_session()
-        nsdl_reports = discover_nsdl_reports(session)
-        if nsdl_reports:
-            print(f"[FPI] NSDL dropdown reports available: {len(nsdl_reports)} (latest {max(nsdl_reports)})")
 
         if not pending:
             print("[FPI] Already up to date -- nothing to fetch")
@@ -479,17 +515,20 @@ class SectorFPIEngine:
 
         new_rows: list = []
         for i, d in enumerate(pending):
-            rows, source = self._fetch_date(d, session=session, nsdl_reports=nsdl_reports)
+            effective = resolve_report_date(d, nsdl_reports)
+            rows, source = self._fetch_date(effective, session=session, nsdl_reports=nsdl_reports)
             if rows:
-                label = f"{MONTHS_FULL[d.month]} {d.day}, {d.year}"
+                label = f"{MONTHS_FULL[effective.month]} {effective.day}, {effective.year}"
                 for r in rows:
-                    r["date"]                = str(d)
+                    r["date"]                = str(effective)
                     r["sector_normalized"]   = normalize_sector(r["sector_raw"])
                     r["source"]              = source
                     r["fortnight_label"]     = label
                 new_rows.extend(rows)
+                self.existing_dates.add(str(effective))
                 self.existing_dates.add(str(d))
-                print(f"  [{i+1:>4}/{len(pending)}] {d}  {source:<5}  {len(rows)} sectors")
+                alias = f" (requested {d})" if effective != d else ""
+                print(f"  [{i+1:>4}/{len(pending)}] {effective}{alias}  {source:<5}  {len(rows)} sectors")
             else:
                 self.recovery.append(str(d))
                 print(f"  [{i+1:>4}/{len(pending)}] {d}  FAIL  -- added to recovery queue")
