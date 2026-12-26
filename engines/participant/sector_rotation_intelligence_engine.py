@@ -196,9 +196,12 @@ class SectorRotationIntelligenceEngine:
     # ------------------------------------------------------------------
     @staticmethod
     def _load_sector_map() -> dict[str, str]:
-        if not CLASSIFICATION_FILE.exists():
+        classification_file = cfg.REFERENCE_DIR / "company_classification_v5.csv"
+        if not classification_file.exists():
+            classification_file = CLASSIFICATION_FILE
+        if not classification_file.exists():
             return {}
-        df = pd.read_csv(CLASSIFICATION_FILE, usecols=["SYMBOL", "SECTOR"])
+        df = pd.read_csv(classification_file, usecols=["SYMBOL", "SECTOR"])
         df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip().str.upper()
         df["SECTOR"] = df["SECTOR"].astype(str).str.strip().str.upper()
         df = df[(df["SYMBOL"] != "") & (df["SECTOR"] != "") & (df["SECTOR"] != "NAN")]
@@ -224,16 +227,37 @@ class SectorRotationIntelligenceEngine:
             if str(value).strip()
         }
 
+    @staticmethod
+    def _official_nifty_daily_returns() -> pd.Series:
+        """Official NIFTY 50 daily % returns from the NSE MCP/nselib cache."""
+        path = cfg.RSI_CROSS_NIFTY_HISTORY
+        if not path.exists():
+            return pd.Series(dtype=float)
+        try:
+            frame = pd.read_parquet(path) if path.suffix.lower() == ".parquet" else pd.read_csv(path)
+            frame = frame.copy()
+            frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+            frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
+            frame = frame.dropna(subset=["date", "close"]).sort_values("date").drop_duplicates("date", keep="last")
+            return frame.set_index("date")["close"].pct_change(fill_method=None).mul(100.0)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[6C] Could not load official NIFTY 50 cache: %s", exc)
+            return pd.Series(dtype=float)
+
     def _build_price_history(
         self, sector_map: dict[str, str], benchmark_symbols: set[str]
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        # Use corporate-action-adjusted bhavcopy so bonus/split ex-dates do not
+        # distort 5D/20D returns or the benchmark (e.g. TECHM 1:1 bonus).
+        source_dir = cfg.ADJUSTED_EQUITY_DIR if cfg.ADJUSTED_EQUITY_DIR.exists() else cfg.NSE_EQUITY_BHAVCOPY_DIR
         candidates = []
-        for path in cfg.NSE_EQUITY_BHAVCOPY_DIR.rglob("*.csv"):
+        for path in source_dir.rglob("*.csv"):
             date = _date_from_file(path)
             if date:
                 candidates.append((date, path))
+        # Include enough history for 20D + rolling prior-rank comparisons.
         candidates = sorted(candidates, key=lambda item: item[0])[
-            -(PRICE_HISTORY_DAYS + 1) :
+            -(max(PRICE_HISTORY_DAYS, 45) + 1) :
         ]
         frames: dict[str, pd.Series] = {}
         for date, path in candidates:
@@ -248,12 +272,21 @@ class SectorRotationIntelligenceEngine:
         sectors = sorted(set(sector_map.values()))
         sector_counts = pd.Series(sector_map).value_counts().to_dict()
         benchmark = sorted(benchmark_symbols & set(prices.columns))
+        official_returns = self._official_nifty_daily_returns()
         rows: list[dict[str, object]] = []
         for date in daily.index:
             day = daily.loc[date]
-            benchmark_values = day.reindex(benchmark)
-            benchmark_usable = int(benchmark_values.notna().sum())
-            benchmark_return = _finite(benchmark_values.mean(), None)
+            official_ret = _finite(official_returns.get(str(date)), None)
+            if official_ret is not None:
+                benchmark_return = official_ret
+                benchmark_usable = 1
+                benchmark_expected = 1
+            else:
+                # Fallback only when the official cache has no row for the date.
+                benchmark_values = day.reindex(benchmark)
+                benchmark_return = _finite(benchmark_values.mean(), None)
+                benchmark_usable = int(benchmark_values.notna().sum())
+                benchmark_expected = len(benchmark_symbols)
             for sector in sectors:
                 symbols = [
                     symbol for symbol, value in sector_map.items() if value == sector
@@ -272,12 +305,12 @@ class SectorRotationIntelligenceEngine:
                         "constituent_coverage_pct": round(usable / expected * 100, 2)
                         if expected
                         else 0.0,
-                        "benchmark_expected": len(benchmark_symbols),
+                        "benchmark_expected": benchmark_expected,
                         "benchmark_usable": benchmark_usable,
                         "benchmark_coverage_pct": round(
-                            benchmark_usable / len(benchmark_symbols) * 100, 2
+                            benchmark_usable / benchmark_expected * 100, 2
                         )
-                        if benchmark_symbols
+                        if benchmark_expected
                         else 0.0,
                     }
                 )
@@ -487,18 +520,27 @@ class SectorRotationIntelligenceEngine:
             .map({value: key for key, value in NSE_TO_PLATFORM.items()})
             .fillna("")
         )
+        # Legacy MW-All-Indices momentum is kept ONLY for traceability; it was
+        # frozen at 2026-06-05 and must never drive live signals.
         current["legacy_index_momentum_score"] = current["sector"].map(legacy_price_map)
-        current["price_momentum_score"] = current["legacy_index_momentum_score"]
+        # Current price momentum = cross-sectional score of the freshly
+        # computed 5D relative return (adjusted prices, official NIFTY 50).
+        price = _cross_sectional_score(pd.to_numeric(current["relative_return_5d"], errors="coerce"))
+        current["price_momentum_score"] = price
         fii = pd.to_numeric(current.get("FII_flow_score"), errors="coerce")
         fpi = pd.to_numeric(current["fpi_score"], errors="coerce")
-        price = pd.to_numeric(current["price_momentum_score"], errors="coerce")
-        current["combined_score"] = (
-            fii.fillna(0) * 0.40
-            + fpi.fillna(0) * 0.35
-            + price.fillna(0).clip(-10, 10) / 10 * 100 * 0.25
-        ).round(2)
+        # Weighted score over AVAILABLE components only (no fillna(0) for
+        # missing FPI mappings): 40% current FII-flow proxy, 35% latest NSDL
+        # fortnight FPI signal, 25% current price momentum.
+        num = fii.fillna(0) * 0.40 + fpi.fillna(0) * 0.35 + price.fillna(0) * 0.25
+        den = (
+            fii.notna().astype(float) * 0.40
+            + fpi.notna().astype(float) * 0.35
+            + price.notna().astype(float) * 0.25
+        )
+        current["combined_score"] = (num / den.where(den > 0)).round(2)
         current["rotation_signal"] = [
-            self._legacy_rotation_signal(flow, score) for flow, score in zip(fpi, price)
+            self._legacy_rotation_signal(flow, score) for flow, score in zip(fii, price)
         ]
         current["capital_flow_alignment"] = [
             "UNKNOWN"
@@ -549,8 +591,8 @@ class SectorRotationIntelligenceEngine:
         )
         current["institutional_context_scope"] = INSTITUTIONAL_CONTEXT_SCOPE
         current["institutional_evidence_type"] = INSTITUTIONAL_EVIDENCE_TYPE
-        current["benchmark"] = "NIFTY 50 equal-weight constituent return proxy"
-        current["taxonomy"] = "company_classification_v4 / platform sector taxonomy"
+        current["benchmark"] = "NIFTY 50 official close history (NSE MCP/nselib cache)"
+        current["taxonomy"] = "company_classification_v5 (or v4) / platform sector taxonomy"
         current["constituent_universe"] = "CURRENT_CONSTITUENT_UNIVERSE"
         current["contract_version"] = SECTOR_CONTRACT_VERSION
         current["legacy_index_as_of"] = legacy_index_date

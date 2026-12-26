@@ -141,11 +141,31 @@ def normalize_columns(df: pd.DataFrame):
             "CLOSE": "CLOSE_PRICE",
             "TOTTRDQTY": "TTL_TRD_QNTY",
             "TOTTRD_QTY": "TTL_TRD_QNTY",
+            "TOTTRDVAL": "TURNOVER_LACS",
+            "TOTALTRADES": "NO_OF_TRADES",
+            "PREVCLOSE": "PREV_CLOSE",
+            "LAST": "LAST_PRICE",
+            "TIMESTAMP": "TRADE_DATE",
         },
         inplace=True,
     )
 
     return df
+
+
+# Optional UDiFF fields preserved when the source carries them.  The previous
+# enforce_schema() kept ONLY the 8 core columns, silently dropping PREV_CLOSE,
+# turnover, trades, delivery and ISIN on every download.
+OPTIONAL_BHAVCOPY_COLUMNS = [
+    "PREV_CLOSE",
+    "LAST_PRICE",
+    "AVG_PRICE",
+    "TURNOVER_LACS",
+    "NO_OF_TRADES",
+    "DELIV_QTY",
+    "DELIV_PER",
+    "ISIN",
+]
 
 
 def enforce_schema(
@@ -164,9 +184,10 @@ def enforce_schema(
             f"Missing columns: {missing}"
         )
 
-    df = df[
-        list(BHAVCOPY_SCHEMA.keys())
-    ].copy()
+    keep = list(BHAVCOPY_SCHEMA.keys()) + [
+        c for c in OPTIONAL_BHAVCOPY_COLUMNS if c in df.columns
+    ]
+    df = df[keep].copy()
 
     return df
 

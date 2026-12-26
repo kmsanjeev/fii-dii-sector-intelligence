@@ -68,3 +68,37 @@ def test_charts_rsi_futures_mode_errors(built_dataset, monkeypatch, tmp_path):
     monkeypatch.setattr(cfg, "RSI_CROSS_DB", tmp_path / "missing.duckdb")
     missing = client.get("/api/charts/ohlcv", params={"symbol": "AAA", "timeframe": "1D", "mode": "rsi_futures"})
     assert missing.status_code == 503 and "not built" in missing.json()["detail"]
+
+
+def test_charts_1m_minute_does_not_collide_with_1M_month(monkeypatch):
+    client = _client()
+    intraday_calls: list[tuple[str, str]] = []
+    cash_calls: list[tuple[str, str]] = []
+
+    def fake_intraday(symbol, timeframe):
+        intraday_calls.append((symbol, timeframe))
+        return [{"time": 1790000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10}]
+
+    def fake_ohlcv(symbol, timeframe):
+        cash_calls.append((symbol, timeframe))
+        return [{"time": "2026-12-24", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10}]
+
+    monkeypatch.setattr(charts, "_fetch_intraday", fake_intraday)
+
+    minute = client.get("/api/charts/ohlcv", params={"symbol": "AAA", "timeframe": "1m"})
+    assert minute.status_code == 200
+    assert minute.json()["timeframe"] == "1m"
+    assert intraday_calls == [("AAA", "1m")]
+
+    alias = client.get("/api/charts/ohlcv", params={"symbol": "AAA", "timeframe": "1MIN"})
+    assert alias.status_code == 200 and alias.json()["timeframe"] == "1m"
+
+    monkeypatch.setattr(charts, "_fetch_ohlcv", fake_ohlcv)
+    month = client.get("/api/charts/ohlcv", params={"symbol": "AAA", "timeframe": "1M"})
+    assert month.status_code == 200 and month.json()["timeframe"] == "1M"
+    assert cash_calls == [("AAA", "1M")]
+
+    # RSI futures mode stays EOD-only and rejects 1-minute explicitly.
+    futures_minute = client.get("/api/charts/ohlcv", params={"symbol": "AAA", "timeframe": "1m", "mode": "rsi_futures"})
+    assert futures_minute.status_code == 400
+    assert "Intraday futures candles are not available" in futures_minute.json()["detail"]

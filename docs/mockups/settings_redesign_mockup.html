@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings redesign concept — top 12 Indian brokers</title>
+<style>
+*{box-sizing:border-box} html,body{margin:0;background:#0A0D14;color:#E2E8F0;font-family:ui-monospace,'Cascadia Code','Fira Code',Consolas,monospace;font-size:11px}
+.page{width:1366px;height:768px;padding:12px 18px 8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.topbar{display:flex;align-items:center;gap:12px}.topbar h1{margin:0;font-size:16px;letter-spacing:2.6px;font-weight:800;color:#F8FAFC}
+.sub{color:#64748B;font-size:9.5px}.jump{margin-left:auto;display:flex;gap:4px;align-items:center}
+.jump button{background:transparent;border:1px solid #1E293B;color:#94A3B8;border-radius:5px;padding:4px 9px;font:inherit;font-size:9.5px;cursor:pointer}.jump button.on{border-color:#3B82F6;color:#93C5FD;background:rgba(59,130,246,.12);font-weight:700}.jump .cnt{color:#F59E0B}
+.kpis{display:grid;grid-template-columns:1fr 1fr 1.35fr 1.2fr;gap:8px}.kpi{background:#10141E;border:1px solid #1E2332;border-radius:7px;padding:8px 11px;display:flex;align-items:center;gap:9px;min-height:50px}
+.dot{width:8px;height:8px;border-radius:50%;background:#22C55E;box-shadow:0 0 0 4px rgba(34,197,94,.12);flex:none}.k-lbl{color:#64748B;font-size:8.5px;letter-spacing:.9px;text-transform:uppercase}.k-val{font-size:12.5px;font-weight:800;margin-top:2px}.k-val small{font-size:8.5px;font-weight:500;color:#64748B}
+.green{color:#22C55E}.amber{color:#F59E0B}.blue{color:#60A5FA}.red{color:#F87171}.muted{color:#64748B}
+.main{display:grid;grid-template-columns:1.02fr 1.98fr;gap:9px;flex:1;min-height:0}.card{background:#10141E;border:1px solid #1E2332;border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;min-height:0}
+.card-head{display:flex;align-items:center;gap:8px;margin-bottom:7px}.card-head h2{margin:0;font-size:10px;letter-spacing:1.5px;color:#94A3B8;font-weight:800}.hint{color:#64748B;font-size:9px}.spacer{margin-left:auto}
+.kv{display:grid;grid-template-columns:98px 1fr;border-top:1px solid #182030}.kv>div{padding:4px 2px;border-bottom:1px solid #182030;font-size:10px}.kv .k{color:#64748B}.kv .v{text-align:right;color:#CBD5E1;font-weight:600}
+.policy{margin-top:7px;border:1px solid #1E293B;background:#0C111A;border-radius:6px;padding:6px 8px}.policy .t{color:#94A3B8;font-weight:700;letter-spacing:1px;font-size:8.5px;margin-bottom:5px}.policy p{margin:0 0 4px;color:#64748B;font-size:8.8px;line-height:1.42}.policy p:last-child{margin-bottom:0}.policy b{color:#94A3B8;font-weight:600}
+.rule{margin-top:auto;border:1px solid #1E3A5F;background:rgba(59,130,246,.06);border-radius:6px;padding:6px 8px;color:#8FA6C4;font-size:8.5px;line-height:1.42}.rule b{color:#93C5FD}
+.filters{display:flex;gap:3px;align-items:center}.f{border:1px solid #263043;background:transparent;color:#94A3B8;border-radius:4px;padding:2px 7px;font:inherit;font-size:8.5px;font-weight:600}.f.on{border-color:#3B82F6;color:#93C5FD;background:rgba(59,130,246,.12)}.search{background:#0A0F18;border:1px solid #263043;border-radius:4px;color:#94A3B8;font:inherit;font-size:9px;padding:3px 7px;width:130px}
+table{width:100%;border-collapse:collapse;font-size:9.5px}th{text-align:left;color:#64748B;font-weight:600;font-size:8px;letter-spacing:.7px;padding:4px 5px;border-bottom:1px solid #1E2332}td{padding:5px 5px;border-bottom:1px solid #182030;vertical-align:middle;white-space:nowrap}
+tr.conn td{background:rgba(34,197,94,.035)}tr.pend td{background:rgba(245,158,11,.035)}tr.na td{color:#7C8BA1}
+.rank{color:#475569;font-weight:700}.bname{font-weight:800;color:#E2E8F0;font-size:10px}.legal{color:#64748B;font-size:8px;margin-top:1px}.clients{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;color:#CBD5E1}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:8px;padding:1px 6px;border-radius:4px;border:1px solid #263043;color:#64748B;background:#0E1420;font-weight:700;letter-spacing:.3px}.pill.g{border-color:#1E4D33;color:#4ADE80;background:rgba(34,197,94,.08)}.pill.a{border-color:#5B4218;color:#F59E0B;background:rgba(245,158,11,.08)}.pill.b{border-color:#1E3A5F;color:#60A5FA;background:rgba(59,130,246,.08)}
+.act{display:flex;gap:4px;justify-content:flex-end}.btn{border:1px solid #263043;background:transparent;color:#94A3B8;border-radius:4px;padding:2px 7px;font:inherit;font-size:8.5px;font-weight:700;white-space:nowrap}.btn.g{border-color:#166534;color:#4ADE80;background:rgba(34,197,94,.08)}.btn.b{border-color:#1E3A5F;color:#60A5FA;background:rgba(59,130,246,.08)}.btn.d{border-color:#7F1D1D;color:#F87171;background:rgba(239,68,68,.08)}.btn.off{border-style:dashed;color:#475569;cursor:not-allowed}
+.bfoot{display:flex;align-items:center;gap:10px;margin-top:6px;padding-top:6px;border-top:1px solid #182030;color:#64748B;font-size:8.5px;white-space:nowrap}.bfoot b{color:#94A3B8;font-weight:600}.bfoot .r{margin-left:auto}
+.foot{display:flex;gap:14px;color:#64748B;font-size:8.5px}.foot .r{margin-left:auto}
+</style></head><body><div class="page">
+<div class="topbar">
+ <div><h1>SETTINGS</h1><div class="sub">Live platform, provider and broker configuration · top 12 Indian broking firms pre-listed A–Z · secrets are never displayed</div></div>
+ <div class="jump"><button class="on">Platform</button><button>Brokers <span class="cnt">2/12</span></button><button>Security &amp; Auth</button><button>Alerts</button><button>System</button></div>
+</div>
+<div class="kpis">
+ <div class="kpi"><div class="dot"></div><div><div class="k-lbl">API Status</div><div class="k-val green">ONLINE</div></div></div>
+ <div class="kpi"><div><div class="k-lbl">Datasets Loaded</div><div class="k-val blue">41 <small>/ 43</small></div></div></div>
+ <div class="kpi"><div><div class="k-lbl">Broker Coverage</div><div class="k-val">12 <small>listed · <span class="green">2 connected</span> · <span class="amber">1 auth pending</span> · <span class="muted">9 not integrated</span></small></div></div></div>
+ <div class="kpi"><div><div class="k-lbl">Daily Pipeline</div><div class="k-val green" style="font-size:11px">DONE <small>25 Dec 15:34 IST · next 28 Dec 18:00</small></div></div></div>
+</div>
+<div class="main">
+ <div class="card">
+  <div class="card-head"><h2>PLATFORM &amp; SESSION</h2><span class="hint">local / dev</span></div>
+  <div class="kv">
+   <div class="k">API transport</div><div class="v">/api · axios · Bearer when auth enabled</div>
+   <div class="k">Authentication</div><div class="v amber">DISABLED (local/dev)</div>
+   <div class="k">Alert delivery</div><div class="v">Env-managed · Telegram bot</div>
+   <div class="k">Secrets</div><div class="v green">never exposed via API</div>
+   <div class="k">Data vault</div><div class="v">encrypted · gitignored</div>
+   <div class="k">Active display</div><div class="v">HDFC Securities (via HDFC Sky)</div>
+  </div>
+  <div class="policy"><div class="t">READ-ONLY &amp; DATA POLICY</div>
+   <p><b>ORDER_EXECUTE is prohibited</b> — broker connections are read-only; trading, modification, cancellation and alert-creation tools are blocked at provider level.</p>
+   <p><b>Raw data is immutable.</b> Tokens and session IDs are encrypted at rest and never returned by status APIs.</p>
+   <p><b>Pre-plot checkpoints</b> gate plotted layers. Failed checks hide the affected view instead of showing stale numbers.</p>
+  </div>
+  <div class="rule"><b>Integration rule:</b> only official read-only provider MCPs are enabled — Dhan, Zerodha Kite and HDFC Sky. Other firms are pre-listed for roadmap visibility; they stay disabled until an official read-only adapter exists (no community wrappers).</div>
+ </div>
+ <div class="card">
+  <div class="card-head"><h2>BROKER CONNECTIONS</h2><span class="hint">All 12 firms · alphabetical A–Z</span><span class="filters"><button class="f on">All 12</button><button class="f">Connected 2</button><button class="f">Ready 1</button><button class="f">Not integrated 9</button></span><span class="spacer"></span><input class="search" placeholder="Search firm / legal entity" /></div>
+  <table><thead><tr><th style="width:3%">#</th><th style="width:34%">BROKER / LEGAL ENTITY</th><th style="width:26%">READ-ONLY INTEGRATION</th><th style="width:12%">STATUS</th><th style="width:25%;text-align:right">ACTION</th></tr></thead><tbody>
+   <tr class="na"><td class="rank">1</td><td><div class="bname">Angel One</div><div class="legal">Angel One Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="conn"><td class="rank">2</td><td><div class="bname">Dhan</div><div class="legal">Raise Securities Pvt. Ltd.</div></td><td><span class="pill b">DHAN MCP · OAUTH 2.1 PKCE</span></td><td><span class="pill g">CONNECTED</span></td><td><div class="act"><button class="btn b">Reconnect</button><button class="btn d">Disconnect</button></div></td></tr>
+   <tr class="na"><td class="rank">3</td><td><div class="bname">Groww</div><div class="legal">Groww Invest Tech Pvt. Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="conn"><td class="rank">4</td><td><div class="bname">HDFC Securities</div><div class="legal">HDFC Securities Ltd.</div></td><td><span class="pill b">HDFC SKY MCP · 2FA</span><div style="font-size:7.5px;color:#64748B;margin-top:2px">Sky platform · separate from InvestRight</div></td><td><span class="pill g">CONNECTED</span></td><td><div class="act"><button class="btn b">Reconnect</button><button class="btn d">Disconnect</button></div></td></tr>
+   <tr class="na"><td class="rank">5</td><td><div class="bname">ICICI Securities</div><div class="legal">ICICI Securities Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">6</td><td><div class="bname">INDmoney</div><div class="legal">Indstocks Pvt. Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">7</td><td><div class="bname">Kotak Securities</div><div class="legal">Kotak Securities Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">8</td><td><div class="bname">Motilal Oswal</div><div class="legal">Motilal Oswal Financial Services Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">9</td><td><div class="bname">Paytm Money</div><div class="legal">Paytm Money Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">10</td><td><div class="bname">SBIcap Securities</div><div class="legal">SBIcap Securities Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="na"><td class="rank">11</td><td><div class="bname">Upstox</div><div class="legal">Upstox Securities Pvt. Ltd.</div></td><td><span class="pill">NO OFFICIAL MCP</span></td><td><span class="pill">NOT INTEGRATED</span></td><td><div class="act"><button class="btn off">Unavailable</button></div></td></tr>
+   <tr class="pend"><td class="rank">12</td><td><div class="bname">Zerodha</div><div class="legal">Zerodha Broking Ltd.</div></td><td><span class="pill b">KITE MCP v0.4.0</span></td><td><span class="pill a">AUTH PENDING</span></td><td><div class="act"><button class="btn g">Connect Kite</button></div></td></tr>
+  </tbody></table>
+  <div class="bfoot"><span><b>2 connected</b> · 240 holdings · 1 open position · last sync 25 Dec 21:40</span><span class="r">Official read-only MCP only · HDFC Sky MCP is separate from HDFC Securities InvestRight API</span></div>
+ </div>
+</div>
+<div class="foot"><span>Concept mockup · <b>Settings redesign v2</b></span><span>Top 12 Indian broking firms pre-listed alphabetically · 2 connected · 1 ready · 9 not integrated</span><span class="r">Theme font: ui-monospace / Cascadia Code</span></div>
+</div>
+<script>document.documentElement.style.zoom = Math.min(1, window.innerWidth / 1366);</script>
+</body></html>

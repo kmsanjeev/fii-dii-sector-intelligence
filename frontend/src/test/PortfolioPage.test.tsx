@@ -93,7 +93,8 @@ describe('PortfolioPage broker sync revamp', () => {
 
     expect(await screen.findByText(/No broker connected/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Connect broker' })).toHaveAttribute('href', '/settings')
-    expect(screen.getByRole('link', { name: 'Broker / CSV page' })).toHaveAttribute('href', '/broker')
+    // Retired Broker page link is gone; broker export CSV upload now lives in Ledger.
+    expect(screen.queryByRole('link', { name: /Broker \/ CSV page/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sync Holdings + Trades' })).not.toBeInTheDocument()
   })
 })

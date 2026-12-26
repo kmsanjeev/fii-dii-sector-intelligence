@@ -25,7 +25,7 @@ const NAV = [
   { path: '/corporate',  label: 'Corporate' },
   { path: '/portfolio',  label: 'Portfolio' },
   { path: '/backtest',   label: 'Backtest' },
-  { path: '/broker',     label: 'Broker' },
+  { path: '/heatmap',    label: 'Heat Map' },
   { path: '/research',   label: 'Research' },
   { path: '/rsi-cross',  label: 'RSI Cross' },
   { path: '/execution',  label: 'Execution' },

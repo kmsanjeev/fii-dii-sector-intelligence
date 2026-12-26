@@ -6,7 +6,7 @@ GET /api/charts/symbols  -- symbol autocomplete list
 GET /api/charts/movers   -- top gainers / losers (live)
 
 Data strategy (hybrid):
-  5M / 15M / 1H  -- intraday candles via yfinance (max available history)
+  1m / 5M / 15M / 1H -- intraday candles via legacy chart provider (max available history)
   1D / 1W / 1M / 3M -- PRIMARY: bhavcopy parquet cache (full history, 1995+)
                         TOP-UP:  nselib live bar for today if cache is stale
                         FALLBACK: nselib 5Y fetch if symbol not in cache
@@ -43,11 +43,23 @@ SECTOR_ROT    = cfg.INTELLIGENCE_DIR / "sector_rotation_intelligence.csv"
 SHP_CSV       = cfg.NSE_DIR / "shareholding" / "quarterly_shp.csv"
 EQUITY_MASTER = cfg.NSE_DIR / "equity_master" / "equity_master.csv"
 
-VALID_TIMEFRAMES = {"5M", "15M", "1H", "1D", "1W", "1M", "3M"}
+VALID_TIMEFRAMES = {"1m", "5M", "15M", "1H", "1D", "1W", "1M", "3M"}
 
-_INTRADAY    = {"5M", "15M", "1H"}
-_YF_INTERVAL = {"5M": "5m", "15M": "15m", "1H": "1h"}
-_YF_PERIOD   = {"5M": "7d", "15M": "60d", "1H": "730d"}
+_INTRADAY    = {"1m", "5M", "15M", "1H"}
+_YF_INTERVAL = {"1m": "1m", "5M": "5m", "15M": "15m", "1H": "1h"}
+_YF_PERIOD   = {"1m": "7d", "5M": "7d", "15M": "60d", "1H": "730d"}
+
+# ``1M`` (uppercase) has always meant 1 Month in persisted URLs.  1-minute is
+# addressed as lowercase ``1m`` (alias ``1MIN``) so existing monthly links keep
+# working unchanged.
+_TIMEFRAME_ALIASES = {"1m": "1m", "1min": "1m", "1MIN": "1m", "1Min": "1m"}
+
+
+def _normalize_timeframe(raw: str) -> str:
+    text = str(raw or "").strip()
+    if text in _TIMEFRAME_ALIASES:
+        return _TIMEFRAME_ALIASES[text]
+    return text.upper()
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +254,12 @@ def _fetch_nselib(symbol: str, years: int = 5) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
-    """Fetch intraday bars via yfinance for 5M / 15M / 1H timeframes."""
+    """Fetch intraday bars for 1m / 5M / 15M / 1H timeframes.
+
+    LEGACY QUERY-TIME SOURCE: yfinance. Official provider replacement
+    (broker MCP market-data / NSE live) is tracked by the chart source gate;
+    until that gate is green, 1m history is limited to ~7 calendar days.
+    """
     try:
         import yfinance as yf
     except ImportError:
@@ -323,8 +340,8 @@ def _fetch_ohlcv(symbol: str, timeframe: str) -> list[dict]:
     """
     Return OHLCV bars for the requested candle timeframe.
 
-    Intraday (5M/15M/1H)  -> yfinance
-    Daily+  (1D/1W/1M/3M) -> bhavcopy parquet cache (primary)
+    Intraday (1m/5M/15M/1H) -> legacy chart provider (yfinance until gate cutover)
+    Daily+  (1D/1W/1M/3M)   -> bhavcopy parquet cache (primary)
                               + nselib live top-up (if today missing)
                               + nselib 5Y fallback (if not in cache)
     """
@@ -490,7 +507,7 @@ def _get_rsi_futures_ohlcv(
 @router.get("/ohlcv")
 def get_ohlcv(
     symbol:    str            = Query(...,   description="NSE equity symbol e.g. RELIANCE"),
-    timeframe: str            = Query("1D", description="5M | 15M | 1H | 1D | 1W | 1M | 3M"),
+    timeframe: str            = Query("1D", description="1m (minute) | 5M | 15M | 1H | 1D | 1W | 1M (month) | 3M"),
     from_date: Optional[str]  = Query(None, description="Start date YYYY-MM-DD (daily+ only)"),
     to_date:   Optional[str]  = Query(None, description="End date YYYY-MM-DD (daily+ only)"),
     mode:      str            = Query("cash", description="cash (default) | rsi_futures"),
@@ -508,7 +525,7 @@ def get_ohlcv(
     from_date / to_date filter daily+ bars by date range (inclusive, YYYY-MM-DD).
     Intraday bars are not filtered (always returns available window).
     """
-    tf = timeframe.upper()
+    tf = _normalize_timeframe(timeframe)
     if tf not in VALID_TIMEFRAMES:
         raise HTTPException(
             status_code=400,

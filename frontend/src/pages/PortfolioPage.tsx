@@ -342,12 +342,11 @@ function BrokerSyncBar() {
             >
               {syncMutation.isPending ? 'Syncing...' : 'Sync Holdings + Trades'}
             </button>
-            <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker page</a>
+            <a href="/settings" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker settings</a>
           </>
         ) : (
           <>
             <a href="/settings" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Connect broker</a>
-            <a href="/broker" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>Broker / CSV page</a>
           </>
         )}
       </div>
@@ -620,8 +619,11 @@ export function PortfolioPage() {
   const [delSym, setDelSym] = useState<string | null>(null)
   const [showTxns, setShowTxns] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const brokerFileRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importErr,    setImportErr]    = useState('')
+  const [brokerMsg,    setBrokerMsg]    = useState('')
+  const [brokerErr,    setBrokerErr]    = useState('')
 
   const mutation = useMutation({
     mutationFn: () => postTransaction(txnAction.toLowerCase() as 'buy' | 'sell', {
@@ -659,6 +661,28 @@ export function PortfolioPage() {
     if (!file) return
     setImportResult(null); setImportErr('')
     importMutation.mutate(file)
+  }
+
+  // Broker export CSV import (formerly on the retired Broker page): first file
+  // is holdings, optional second file is trades export.
+  const handleBrokerImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    if (!files.length) return
+    setBrokerMsg(''); setBrokerErr('')
+    try {
+      const form = new FormData()
+      form.append('holdings_file', files[0])
+      if (files[1]) form.append('trades_file', files[1])
+      const r = await api.post('/broker/import-csv', form, { timeout: 0 })
+      const d = (r.data ?? {}) as { message?: string; holdings_count?: number; trades_count?: number }
+      setBrokerMsg(d.message || `Broker CSV imported (${d.holdings_count ?? 0} holdings, ${d.trades_count ?? 0} trades).`)
+      qc.invalidateQueries({ queryKey: ['portfolio'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
+      qc.invalidateQueries({ queryKey: ['broker_status'] })
+    } catch (err) {
+      setBrokerErr(getApiErrorDetail(err, 'Broker CSV import failed'))
+    }
   }
 
   const downloadTemplate = async () => {
@@ -844,9 +868,6 @@ export function PortfolioPage() {
                 {activeBroker.active && (
                   <span style={{ color: '#22C55E', fontSize: 9, fontWeight: 700 }}>LAST CONNECTED</span>
                 )}
-                <a href="/broker" style={{ marginLeft: 'auto', color: '#60A5FA', fontSize: 9.5, textDecoration: 'none' }}>
-                  Broker page →
-                </a>
               </>
             ) : (
               <>
@@ -915,12 +936,22 @@ export function PortfolioPage() {
 
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportFile} style={{ display: 'none' }} />
+                    <input ref={brokerFileRef} data-testid="broker-csv-input" type="file" accept=".csv" multiple onChange={handleBrokerImport} style={{ display: 'none' }} />
                     <button
                       className="cf-btn" onClick={() => fileInputRef.current?.click()} disabled={importMutation.isPending}
                       style={{ border: '1px solid #3B82F6', color: importMutation.isPending ? '#334155' : '#60A5FA' }}
                     >
                       {importMutation.isPending ? 'Importing...' : 'Import CSV'}
                     </button>
+                    <button
+                      className="cf-btn" data-testid="broker-csv-btn" onClick={() => brokerFileRef.current?.click()}
+                      title="Upload broker export CSV: holdings first, optional trades second"
+                      style={{ border: '1px solid #334155', color: '#94A3B8' }}
+                    >
+                      Broker export CSV
+                    </button>
+                    {brokerMsg && <span style={{ color: '#22C55E', fontSize: 10 }}>{brokerMsg}</span>}
+                    {brokerErr && <span style={{ color: '#EF4444', fontSize: 10 }}>{brokerErr}</span>}
                     <button
                       type="button" onClick={downloadTemplate}
                       style={{

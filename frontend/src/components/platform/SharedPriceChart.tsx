@@ -1,7 +1,7 @@
 /**
  * SharedPriceChart — the platform's in-page lightweight-charts candlestick chart.
  *
- * Extracted from StocksPage (7 timeframes, Reset, Snapshot, OHLCV footer,
+ * Extracted from StocksPage (8 timeframes, Reset, Snapshot, OHLCV footer,
  * crosshair, corporate-action markers) so the Stocks page and the RSI Cross
  * workspace use the exact same chart instead of KLineChart Pro.
  *
@@ -22,10 +22,16 @@ import {
 import { api } from '../../api/client'
 import { T, FIELD_LBL } from '../../styles/tokens'
 
-export type TF = '5M' | '15M' | '1H' | '1D' | '1W' | '1M' | '3M'
-export const INTRADAY = new Set<TF>(['5M', '15M', '1H'])
+// NOTE: '1M' (uppercase) is 1 Month (legacy API token); '1m' (lowercase) is
+// 1 Minute.  UI buttons display mapped labels so the two are never confused.
+export type TF = '1m' | '5M' | '15M' | '1H' | '1D' | '1W' | '1M' | '3M'
+export const INTRADAY = new Set<TF>(['1m', '5M', '15M', '1H'])
 export const TF_DAILY: TF[] = ['1D', '1W', '1M', '3M']
-export const TF_INTRA: TF[] = ['5M', '15M', '1H']
+export const TF_INTRA: TF[] = ['1m', '5M', '15M', '1H']
+export const TF_LABEL: Record<TF, string> = {
+  '1m': '1m', '5M': '5m', '15M': '15m', '1H': '1H',
+  '1D': '1D', '1W': '1W', '1M': '1Mo', '3M': '3M',
+}
 
 export type OhlcvBar = {
   time: string | number
@@ -81,7 +87,7 @@ const P = {
 }
 
 const LABEL: React.CSSProperties = { ...FIELD_LBL }
-const DEFAULT_BARS: Record<TF, number> = { '5M': 200, '15M': 200, '1H': 180, '1D': 180, '1W': 52, '1M': 24, '3M': 16 }
+const DEFAULT_BARS: Record<TF, number> = { '1m': 200, '5M': 200, '15M': 200, '1H': 180, '1D': 180, '1W': 52, '1M': 24, '3M': 16 }
 
 export function toPeriodStart(dateStr: string, tf: TF): string {
   if (tf === '1D' || INTRADAY.has(tf)) return dateStr
@@ -449,12 +455,12 @@ export function SharedPriceChart({
           <>
             <div style={{ display: 'flex', gap: 3 }}>
               {TF_INTRA.map(t_ => (
-                <button key={t_} onClick={() => onTimeframeChange(t_)} style={{
+                <button key={t_} onClick={() => onTimeframeChange(t_)} title={t_ === '1m' ? '1 minute candles' : undefined} style={{
                   padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer',
                   border: `1px solid ${tf === t_ ? P.blue : P.border}`,
                   background: tf === t_ ? P.blue + '22' : 'transparent',
                   color: tf === t_ ? P.blue : P.sub, fontWeight: tf === t_ ? 700 : 400,
-                }}>{t_}</button>
+                }}>{TF_LABEL[t_]}</button>
               ))}
             </div>
             <div style={{ width: 1, height: 16, background: P.border }} />
@@ -462,12 +468,12 @@ export function SharedPriceChart({
         )}
         <div style={{ display: 'flex', gap: 3 }}>
           {TF_DAILY.map(t_ => (
-            <button key={t_} onClick={() => onTimeframeChange(t_)} style={{
+            <button key={t_} onClick={() => onTimeframeChange(t_)} title={t_ === '1M' ? '1 month candles' : undefined} style={{
               padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer',
               border: `1px solid ${tf === t_ ? P.green : P.border}`,
               background: tf === t_ ? P.green + '22' : 'transparent',
               color: tf === t_ ? P.green : P.sub, fontWeight: tf === t_ ? 700 : 400,
-            }}>{t_}</button>
+            }}>{TF_LABEL[t_]}</button>
           ))}
         </div>
         <button onClick={resetChart} title="Reset chart to default view" style={{ padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer', border: `1px solid ${P.border}`, background: 'transparent', color: P.dim, marginLeft: 4 }}>

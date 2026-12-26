@@ -93,19 +93,121 @@ def generate_fortnightly_dates(start: date, end: date) -> list:
 
 # ── URL Builders ──────────────────────────────────────────────────────────────
 
-def _nsdl_urls(d: date) -> list:
-    """NSDL static HTML: two variants (Invest / Inest typo for pre-2018)."""
-    mon  = MONTHS_FULL[d.month]
-    dd   = f"{d.day:02d}"
-    yyyy = d.year
-    base = (
-        "https://www.fpi.nsdl.co.in/web/StaticReports/"
-        "Fortnightly_Sector_wise_FII_Investment_Data/"
+NSDL_SELECTION_URL = "https://fpi.nsdl.co.in/web/Reports/FPI_Fortnightly_Selection.aspx"
+NSDL_HOST = "https://fpi.nsdl.co.in"
+NSDL_STATIC_PREFIX = "/web/StaticReports/Fortnightly_Sector_wise_FII_Investment_Data/"
+_WAF_MARKERS = ("request rejected", "your support id is", "access denied", "web application firewall")
+
+
+def _new_session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update(_BROWSER_HEADERS)
+    return session
+
+
+def _nsdl_absolute_url(value: str) -> str | None:
+    """Resolve NSDL option values such as ``~/StaticReports/...html``.
+
+    NSDL serves the FPI Monitor application under ``https://fpi.nsdl.co.in/web``;
+    ``~/`` is the app-root alias in the ASP.NET page.  The www host rejects
+    direct static-report requests with an HTTP 200 WAF page.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if raw.lower().startswith("http://") or raw.lower().startswith("https://"):
+        return raw.replace("://www.fpi.nsdl.co.in", "://fpi.nsdl.co.in")
+    if raw.startswith("~/"):
+        suffix = raw[2:]
+        if not suffix.startswith("web/"):
+            suffix = "web/" + suffix
+        return f"{NSDL_HOST}/{suffix}"
+    if raw.startswith("/"):
+        return f"{NSDL_HOST}{raw}"
+    return f"{NSDL_HOST}{NSDL_STATIC_PREFIX}{raw}"
+
+
+def _option_label_to_iso(label: str) -> str | None:
+    cleaned = re.sub(r"\s+", " ", str(label or "").replace("\xa0", " ")).strip()
+    if not cleaned:
+        return None
+    for fmt in ("%b %d, %Y", "%B %d, %Y"):
+        try:
+            return pd.to_datetime(cleaned.title(), format=fmt).strftime("%Y-%m-%d")
+        except Exception:
+            continue
+    try:
+        parsed = pd.to_datetime(cleaned, dayfirst=False)
+        return parsed.strftime("%Y-%m-%d") if not pd.isna(parsed) else None
+    except Exception:
+        return None
+
+
+def parse_nsdl_selection_options(html: str) -> dict[str, str]:
+    """Map ISO fortnight date -> absolute NSDL report URL from the dropdown.
+
+    The selection page is the authoritative list of published reports; recent
+    filenames use abbreviated months (``FIIInvestSector_Dec152026.html``)
+    while older ones use full names. Never construct a filename blindly.
+    """
+    if not html or any(marker in html[:8000].lower() for marker in _WAF_MARKERS):
+        return {}
+    select = re.search(
+        r"<select[^>]*name=[\"']ddlfortnighly[\"'][^>]*>(.*?)</select>",
+        html,
+        re.I | re.S,
     )
-    return [
-        f"{base}FIIInvestSector_{mon}{dd}{yyyy}.html",
-        f"{base}FIIInestSector_{mon}{dd}{yyyy}.html",
-    ]
+    if not select:
+        return {}
+    reports: dict[str, str] = {}
+    for match in re.finditer(
+        r"<option[^>]*value=[\"']([^\"']+)[\"'][^>]*>(.*?)</option>",
+        select.group(1),
+        re.I | re.S,
+    ):
+        value, label = match.group(1), re.sub(r"<[^>]+>", " ", match.group(2))
+        if "FIIInvestSector" not in value and "FIIInestSector" not in value:
+            continue
+        iso = _option_label_to_iso(label)
+        url = _nsdl_absolute_url(value)
+        if iso and url:
+            reports[iso] = url
+    return reports
+
+
+def discover_nsdl_reports(session: requests.Session | None = None) -> dict[str, str]:
+    """Load NSDL's fortnightly selection page and return ``date -> URL``."""
+    sess = session or _new_session()
+    try:
+        resp = sess.get(NSDL_SELECTION_URL, timeout=25)
+        if resp.status_code != 200:
+            logger.warning("[FPI] NSDL selection page HTTP %s", resp.status_code)
+            return {}
+        reports = parse_nsdl_selection_options(resp.text)
+        if reports:
+            logger.info("[FPI] NSDL dropdown exposes %d fortnightly reports", len(reports))
+        else:
+            logger.warning("[FPI] NSDL selection page had no usable report options")
+        return reports
+    except Exception as exc:
+        logger.warning("[FPI] NSDL discovery failed: %s", exc)
+        return {}
+
+
+def _nsdl_urls(d: date) -> list:
+    """Fallback NSDL static candidates (host without www; abbreviated + full month).
+
+    Historical reports use several month spellings (e.g. ``June`` vs ``Jul``);
+    the selection dropdown is preferred, these are only fallbacks.
+    """
+    abbr = MONTHS_ABBR[d.month].capitalize()          # Jan, Feb, ..., Dec
+    full = MONTHS_FULL[d.month]                        # January, ..., December
+    names: list = []
+    for token in (abbr, full):
+        url = f"{NSDL_HOST}{NSDL_STATIC_PREFIX}FIIInvestSector_{token}{d.day:02d}{d.year}.html"
+        if url not in names:
+            names.append(url)
+    return names
 
 
 def _cdsl_url(d: date) -> str:
@@ -131,11 +233,21 @@ def _sebi_url(d: date) -> str:
 
 # ── HTTP Fetch ────────────────────────────────────────────────────────────────
 
-def _fetch(url: str, referer: str) -> str | None:
-    """GET url; return decoded HTML or None if blocked/failed."""
+def _is_waf_rejection(html: str) -> bool:
+    head = (html or "")[:8000].lower()
+    return any(marker in head for marker in _WAF_MARKERS)
+
+
+def _fetch(url: str, referer: str, session: requests.Session | None = None) -> str | None:
+    """GET url; return decoded HTML or None if blocked/failed.
+
+    NSDL rejects malformed static-report URLs (wrong host or month spelling)
+    with an HTTP 200 "Request Rejected" WAF page; those are never valid data.
+    """
     hdrs = {**_BROWSER_HEADERS, "Referer": referer}
     try:
-        resp = requests.get(url, headers=hdrs, timeout=25)
+        getter = session or requests
+        resp = getter.get(url, headers=hdrs, timeout=25)
         if resp.status_code != 200:
             return None
         content = resp.content
@@ -146,8 +258,10 @@ def _fetch(url: str, referer: str) -> str | None:
             html = content.decode("utf-16-le", errors="replace")
         else:
             html = content.decode("utf-8", errors="replace")
-        # WAF rejection body is <=300 bytes of boilerplate
-        return html if len(html) > 5_000 else None
+        if len(html) <= 5_000 or _is_waf_rejection(html):
+            logger.debug("Rejected/empty response for %s (%d bytes)", url, len(html))
+            return None
+        return html
     except Exception as exc:
         logger.debug("Fetch failed %s: %s", url, exc)
         return None
@@ -342,8 +456,22 @@ class SectorFPIEngine:
             since_date = date.fromisoformat(since)
             all_dates  = [d for d in all_dates if d >= since_date]
 
-        pending = [d for d in all_dates if str(d) not in self.existing_dates]
+        pending_dates = {d for d in all_dates if str(d) not in self.existing_dates}
+        # Retry previously failed dates as part of every run (recovery queue).
+        for raw in self._load_recovery():
+            try:
+                rd = date.fromisoformat(raw)
+            except ValueError:
+                continue
+            if str(rd) not in self.existing_dates and (not since or rd >= date.fromisoformat(since)):
+                pending_dates.add(rd)
+        pending = sorted(pending_dates)
         print(f"[FPI] Total fortnightly dates: {len(all_dates)} | Pending: {len(pending)}")
+
+        session = _new_session()
+        nsdl_reports = discover_nsdl_reports(session)
+        if nsdl_reports:
+            print(f"[FPI] NSDL dropdown reports available: {len(nsdl_reports)} (latest {max(nsdl_reports)})")
 
         if not pending:
             print("[FPI] Already up to date -- nothing to fetch")
@@ -351,7 +479,7 @@ class SectorFPIEngine:
 
         new_rows: list = []
         for i, d in enumerate(pending):
-            rows, source = self._fetch_date(d)
+            rows, source = self._fetch_date(d, session=session, nsdl_reports=nsdl_reports)
             if rows:
                 label = f"{MONTHS_FULL[d.month]} {d.day}, {d.year}"
                 for r in rows:
@@ -360,6 +488,7 @@ class SectorFPIEngine:
                     r["source"]              = source
                     r["fortnight_label"]     = label
                 new_rows.extend(rows)
+                self.existing_dates.add(str(d))
                 print(f"  [{i+1:>4}/{len(pending)}] {d}  {source:<5}  {len(rows)} sectors")
             else:
                 self.recovery.append(str(d))
@@ -380,21 +509,57 @@ class SectorFPIEngine:
         else:
             print("\n[FPI] No new rows fetched (all failed or already current)")
 
+        # Persist only dates still unresolved (including dates that could not be retried).
+        still_failed = set(self.recovery)
+        for raw in self._load_recovery():
+            if raw not in self.existing_dates and raw not in still_failed:
+                still_failed.add(raw)
+        self.recovery = sorted(still_failed)
+        self._save_recovery()
         if self.recovery:
-            self._save_recovery()
             print(f"[FPI] Recovery queue: {len(self.recovery)} dates failed")
+        else:
+            print("[FPI] Recovery queue cleared")
 
         return True
 
     # ── Source Routing ─────────────────────────────────────────────────────────
 
-    def _fetch_date(self, d: date) -> tuple:
-        """Try NSDL -> CDSL -> SEBI; return (rows, source) or ([], '')."""
+    def _load_recovery(self) -> list:
+        if not RECOVERY_FILE.exists():
+            return []
+        try:
+            df = pd.read_csv(RECOVERY_FILE)
+            if "date" not in df.columns:
+                return []
+            return sorted({str(v)[:10] for v in df["date"].dropna().astype(str)})
+        except Exception as exc:
+            logger.warning("[FPI] Could not read recovery queue: %s", exc)
+            return []
 
-        # 1. NSDL static files (primary; works for 2018-2019 + recent months)
-        nsdl_referer = "https://www.fpi.nsdl.co.in/"
+    def _fetch_date(
+        self,
+        d: date,
+        *,
+        session: requests.Session | None = None,
+        nsdl_reports: dict[str, str] | None = None,
+    ) -> tuple:
+        """Try NSDL -> CDSL -> SEBI; return (rows, source) or ([], '')."""
+        sess = session or _new_session()
+        reports = nsdl_reports or {}
+
+        # 1a. NSDL report URL discovered from the selection dropdown (authoritative)
+        nsdl_candidates: list[str] = []
+        discovered = reports.get(str(d))
+        if discovered:
+            nsdl_candidates.append(discovered)
         for url in _nsdl_urls(d):
-            html = _fetch(url, referer=nsdl_referer)
+            if url not in nsdl_candidates:
+                nsdl_candidates.append(url)
+
+        # 1b. NSDL static files (host without www; correct filename spelling)
+        for url in nsdl_candidates:
+            html = _fetch(url, referer=NSDL_SELECTION_URL, session=sess)
             if html:
                 rows = parse_fpi_table(html)
                 if rows:
@@ -402,7 +567,7 @@ class SectorFPIEngine:
 
         # 2. CDSL fallback (works for 2013 - Jun 2023)
         cdsl_referer = "https://www.cdslindia.com/"
-        html = _fetch(_cdsl_url(d), referer=cdsl_referer)
+        html = _fetch(_cdsl_url(d), referer=cdsl_referer, session=sess)
         if html:
             rows = parse_fpi_table(html)
             if rows:
@@ -411,7 +576,7 @@ class SectorFPIEngine:
         # 3. SEBI fallback (only Apr 2012 - May 2014)
         if d <= date(2014, 5, 31):
             sebi_referer = "https://www.sebi.gov.in/"
-            html = _fetch(_sebi_url(d), referer=sebi_referer)
+            html = _fetch(_sebi_url(d), referer=sebi_referer, session=sess)
             if html:
                 rows = parse_fpi_table(html)
                 if rows:

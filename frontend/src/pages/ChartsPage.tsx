@@ -103,12 +103,17 @@ type SymbolResult = { SYMBOL: string; COMPANY_NAME: string }
 // -- Constants ----------------------------------------------------------------
 
 // Buttons are CANDLE TIMEFRAME selectors, not date-range selectors.
-// Intraday (5M/15M/1H): served by yfinance, max available history.
-// Daily+ (1D/1W/1M/3M): served by nselib daily data, resampled where needed.
-const TIMEFRAMES = ['5M', '15M', '1H', '1D', '1W', '1M', '3M'] as const
+// Intraday (1m/5M/15M/1H): legacy chart provider, max available history.
+// Daily+ (1D/1W/1M/3M): served by local bhavcopy daily data, resampled where needed.
+// NOTE: '1m' is 1 Minute; '1M' is 1 Month (displayed as 1Mo so they never collide).
+const TIMEFRAMES = ['1m', '5M', '15M', '1H', '1D', '1W', '1M', '3M'] as const
 type Timeframe = typeof TIMEFRAMES[number]
 
-const INTRADAY_TF = new Set<Timeframe>(['5M', '15M', '1H'])
+const INTRADAY_TF = new Set<Timeframe>(['1m', '5M', '15M', '1H'])
+const TF_LABEL: Record<Timeframe, string> = {
+  '1m': '1m', '5M': '5m', '15M': '15m', '1H': '1H',
+  '1D': '1D', '1W': '1W', '1M': '1Mo', '3M': '3M',
+}
 
 const COLORS = {
   bg:      '#0A0D14',
@@ -329,7 +334,7 @@ export function ChartsPage() {
 
   // Default bars to show per timeframe so recent data fills the screen on load
   const DEFAULT_BARS: Record<Timeframe, number> = {
-    '5M': 200, '15M': 200, '1H': 180,
+    '1m': 200, '5M': 200, '15M': 200, '1H': 180,
     '1D': 180, '1W': 52, '1M': 24, '3M': 16,
   }
 
@@ -494,10 +499,11 @@ export function ChartsPage() {
           {/* Timeframe selector + Reset */}
           <div style={{ display: 'flex', gap: 4, marginLeft: 'auto', alignItems: 'center' }}>
             {/* Intraday candle timeframes */}
-            {(['5M', '15M', '1H'] as Timeframe[]).map(tf => (
+            {(['1m', '5M', '15M', '1H'] as Timeframe[]).map(tf => (
               <button
                 key={tf}
                 onClick={() => setTimeframe(tf)}
+                title={tf === '1m' ? '1 minute candles' : undefined}
                 style={{
                   padding: '4px 10px', borderRadius: 4, fontSize: 11, cursor: 'pointer',
                   border: `1px solid ${timeframe === tf ? COLORS.blue : COLORS.border}`,
@@ -506,7 +512,7 @@ export function ChartsPage() {
                   fontWeight: timeframe === tf ? 700 : 400,
                 }}
               >
-                {tf}
+                {TF_LABEL[tf]}
               </button>
             ))}
 
@@ -518,6 +524,7 @@ export function ChartsPage() {
               <button
                 key={tf}
                 onClick={() => setTimeframe(tf)}
+                title={tf === '1M' ? '1 month candles' : undefined}
                 style={{
                   padding: '4px 10px', borderRadius: 4, fontSize: 11, cursor: 'pointer',
                   border: `1px solid ${timeframe === tf ? COLORS.green : COLORS.border}`,
@@ -526,7 +533,7 @@ export function ChartsPage() {
                   fontWeight: timeframe === tf ? 700 : 400,
                 }}
               >
-                {tf}
+                {TF_LABEL[tf]}
               </button>
             ))}
 

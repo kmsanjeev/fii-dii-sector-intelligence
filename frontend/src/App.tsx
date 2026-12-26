@@ -13,7 +13,7 @@ import { DataControlPage } from './pages/DataControlPage'
 import { StocksPage } from './pages/StocksPage'
 import { PortfolioPage } from './pages/PortfolioPage'
 import { BacktestPage } from './pages/BacktestPage'
-import { BrokerPage } from './pages/BrokerPage'
+import { HeatMapPage } from './pages/HeatMapPage'
 import { ResearchPage } from './pages/ResearchPage'
 import { ExecutionPage } from './pages/ExecutionPage'
 import { LoginPage } from './pages/LoginPage'
@@ -73,7 +73,9 @@ export default function App() {
                       <Route path="/data" element={<DataControlPage />} />
                       <Route path="/portfolio" element={<PortfolioPage />} />
                       <Route path="/backtest" element={<BacktestPage />} />
-                      <Route path="/broker" element={<BrokerPage />} />
+                      <Route path="/heatmap" element={<HeatMapPage />} />
+                      {/* Broker page retired: its controls live in Portfolio; old links redirect. */}
+                      <Route path="/broker" element={<Navigate to="/portfolio" replace />} />
                       <Route path="/research" element={<ResearchPage />} />
                       <Route path="/rsi-cross" element={<RsiCrossDashboardPage />} />
                       <Route path="/rsi-cross/screener" element={<RsiCrossScreenerPage />} />

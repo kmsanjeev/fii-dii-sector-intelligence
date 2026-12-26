@@ -20,7 +20,7 @@ vi.mock('../pages/DataControlPage', () => ({ DataControlPage: () => <div>Data Co
 vi.mock('../pages/StocksPage', () => ({ StocksPage: () => <div>Stocks Page</div> }))
 vi.mock('../pages/PortfolioPage', () => ({ PortfolioPage: () => <div>Portfolio Page</div> }))
 vi.mock('../pages/BacktestPage', () => ({ BacktestPage: () => <div>Backtest Page</div> }))
-vi.mock('../pages/BrokerPage', () => ({ BrokerPage: () => <div>Broker Page</div> }))
+vi.mock('../pages/HeatMapPage', () => ({ HeatMapPage: () => <div>Heat Map Page</div> }))
 vi.mock('../pages/ResearchPage', () => ({ ResearchPage: () => <div>Research Page</div> }))
 vi.mock('../pages/ExecutionPage', () => ({ ExecutionPage: () => <div>Execution Page</div> }))
 vi.mock('../pages/LoginPage', () => ({ LoginPage: () => <div>Login Page</div> }))
@@ -83,6 +83,20 @@ describe('App router baseline', () => {
 
     expect(screen.getByTestId('app-shell')).toBeInTheDocument()
     expect(screen.getByText('Dashboard Page')).toBeInTheDocument()
+  })
+
+  it('routes /heatmap through the shell', () => {
+    renderRoute('/heatmap')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('Heat Map Page')).toBeInTheDocument()
+  })
+
+  it('redirects the retired /broker route to the portfolio page', () => {
+    renderRoute('/broker')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('Portfolio Page')).toBeInTheDocument()
   })
 
   it('routes /rsi-cross through the shell', () => {

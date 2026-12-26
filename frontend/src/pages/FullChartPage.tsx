@@ -16,17 +16,18 @@ import { api } from '../api/client'
 // ── Periods ───────────────────────────────────────────────────────────────────
 
 const PERIODS: Period[] = [
-  { multiplier: 5,  timespan: 'minute', text: '5M'  },
-  { multiplier: 15, timespan: 'minute', text: '15M' },
+  { multiplier: 1,  timespan: 'minute', text: '1m'  },
+  { multiplier: 5,  timespan: 'minute', text: '5m'  },
+  { multiplier: 15, timespan: 'minute', text: '15m' },
   { multiplier: 60, timespan: 'minute', text: '1H'  },
   { multiplier: 1,  timespan: 'day',    text: '1D'  },
   { multiplier: 1,  timespan: 'week',   text: '1W'  },
-  { multiplier: 1,  timespan: 'month',  text: '1M'  },
+  { multiplier: 1,  timespan: 'month',  text: '1Mo' },
   { multiplier: 3,  timespan: 'month',  text: '3M'  },
 ]
 const TF_TO_PERIOD: Record<string, Period> = {
-  '5M': PERIODS[0], '15M': PERIODS[1], '1H': PERIODS[2],
-  '1D': PERIODS[3], '1W':  PERIODS[4], '1M': PERIODS[5], '3M': PERIODS[6],
+  '1m': PERIODS[0], '5M': PERIODS[1], '15M': PERIODS[2], '1H': PERIODS[3],
+  '1D': PERIODS[4], '1W':  PERIODS[5], '1M': PERIODS[6], '3M': PERIODS[7],
 }
 
 // ── UI palette — TradingView dark ─────────────────────────────────────────────
@@ -50,6 +51,7 @@ const C = {
 // ── Period → TF ───────────────────────────────────────────────────────────────
 
 function periodToTF(p: Period): string {
+  if (p.timespan === 'minute' && p.multiplier === 1)  return '1m'
   if (p.timespan === 'minute' && p.multiplier === 5)  return '5M'
   if (p.timespan === 'minute' && p.multiplier === 15) return '15M'
   if (p.timespan === 'minute' && p.multiplier === 60) return '1H'
@@ -61,7 +63,7 @@ function periodToTF(p: Period): string {
   return '1D'
 }
 
-const INTRADAY_TFS = new Set(['5M', '15M', '1H'])
+const INTRADAY_TFS = new Set(['1m', '5M', '15M', '1H'])
 
 // ── Bar time → Unix ms ────────────────────────────────────────────────────────
 

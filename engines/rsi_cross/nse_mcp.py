@@ -4,6 +4,8 @@ Two official Streamable-HTTP endpoints are used; neither requires login or an AP
 
 * cm-market  ``https://mcp.nseindia.in/cmmkt/mcp``        live quotes (delayed ~1-3 minutes)
 * bhavcopy   ``https://mcp.nseindia.in/bhavcopy/cm/mcp``  end-of-day daily cash history (~5 years)
+  and official NSE index history/snapshot tools (``get_index_history``,
+  ``get_index_snapshot``, ``get_index_performance``).
 
 NSE MCP does **not** expose futures/options or historical intraday candles.  This module
 therefore builds live-updating 1D / 1W / 1M cash candles by merging today's live quote into
@@ -318,6 +320,200 @@ def _default_fetch_history(symbol: str, years: int, timeout_s: float) -> tuple[l
         raise NseMcpError("Could not reach NSE bhavcopy MCP. Check internet connectivity and try again.") from exc
     bars = normalize_history_rows(rows)
     return apply_corporate_actions(bars, actions)
+
+
+# ---------------------------------------------------------------------------
+# Official NSE index history (NSE MCP nse-bhavcopy server)
+# ---------------------------------------------------------------------------
+
+async def _fetch_index_history_chunk_async(
+    index_name: str, months: int, end_date: str, timeout_s: float = 60.0
+) -> dict[str, Any]:
+    """Fetch one <=12-month chunk of an official NSE index history."""
+    ClientSession, streamablehttp_client = _import_mcp()
+
+    async def _run() -> dict[str, Any]:
+        async with streamablehttp_client(BHAVCOPY_ENDPOINT, terminate_on_close=False) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                res = await session.call_tool(
+                    "get_index_history",
+                    {"indexName": index_name, "months": int(months), "endDate": end_date},
+                )
+                text = _text_of(res)
+                try:
+                    payload = json.loads(text)
+                except (TypeError, ValueError) as exc:
+                    raise NseMcpError("NSE MCP returned an invalid index-history response.") from exc
+                if getattr(res, "isError", False) or not isinstance(payload, dict) or payload.get("error"):
+                    error = payload.get("error") if isinstance(payload, dict) else text
+                    raise NseMcpError(f"NSE index history error for {index_name}: {str(error)[:180] or 'unknown error'}")
+                return payload
+
+    return await asyncio.wait_for(_run(), timeout=timeout_s)
+
+
+async def _fetch_index_history_chain_async(
+    index_name: str, start: date, end: date, timeout_s: float = 90.0, max_chunks: int = 12
+) -> list[dict[str, Any]]:
+    """Chain all <=12-month chunks over ONE MCP session (avoids reconnect churn)."""
+    ClientSession, streamablehttp_client = _import_mcp()
+
+    async def _run() -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        cursor = end.isoformat()
+        seen: set[str] = set()
+        chunks = 0
+        async with streamablehttp_client(BHAVCOPY_ENDPOINT, terminate_on_close=False) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                while chunks < max_chunks:
+                    try:
+                        res = await session.call_tool(
+                            "get_index_history",
+                            {"indexName": index_name, "months": 12, "endDate": cursor},
+                        )
+                        text = _text_of(res)
+                        try:
+                            payload = json.loads(text)
+                        except (TypeError, ValueError) as exc:
+                            raise NseMcpError("NSE MCP returned an invalid index-history response.") from exc
+                        if getattr(res, "isError", False) or not isinstance(payload, dict) or payload.get("error"):
+                            error = payload.get("error") if isinstance(payload, dict) else text
+                            raise NseMcpError(f"NSE index history error for {index_name}: {str(error)[:180] or 'unknown error'}")
+                    except Exception as exc:  # noqa: BLE001
+                        # The NSE MCP index cache has a finite look-back (~2024-10
+                        # for Nifty 50).  Older chunks can return "No data";
+                        # keep the chunks already fetched instead of failing.
+                        msg = str(exc).lower()
+                        if rows and ("no data" in msg or "not found" in msg):
+                            break
+                        raise
+                    rows.extend(payload.get("data") or [])
+                    chunks += 1
+                    next_end = str(payload.get("next_end_date") or "")[:10]
+                    from_date = str(payload.get("from_date") or "")[:10]
+                    if not next_end or next_end in seen:
+                        break
+                    try:
+                        next_end_date = date.fromisoformat(next_end)
+                    except ValueError:
+                        break
+                    if from_date and from_date <= start.isoformat():
+                        break
+                    if next_end_date < start or next_end_date >= date.fromisoformat(cursor):
+                        break
+                    seen.add(next_end)
+                    cursor = next_end
+        return rows
+
+    return await asyncio.wait_for(_run(), timeout=timeout_s)
+
+
+def _default_fetch_index_history(index_name: str, start: date, end: date, timeout_s: float) -> list[dict[str, Any]]:
+    try:
+        return asyncio.run(_fetch_index_history_chain_async(index_name, start, end, timeout_s))
+    except NseMcpError:
+        raise
+    except BaseExceptionGroup as exc:  # noqa: F821 - Python 3.11 TaskGroup errors
+        # Unwrap TaskGroup sub-exceptions so the real cause is visible.
+        causes = [f"{type(e).__name__}: {str(e)[:120]}" for e in getattr(exc, "exceptions", [])[:3]]
+        raise NseMcpError(f"NSE MCP index history failed for {index_name}: {'; '.join(causes) or str(exc)[:160]}") from exc
+    except (asyncio.TimeoutError, TimeoutError) as exc:
+        raise NseMcpError(f"Timed out fetching NSE index history for {index_name}.") from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("NSE index history request failed for %s: %s", index_name, exc)
+        raise NseMcpError("Could not reach NSE bhavcopy MCP for index history.") from exc
+
+
+def normalize_index_history_rows(rows: Sequence[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Normalize NSE MCP ``get_index_history`` rows (no silent zero fills)."""
+    out: list[dict[str, Any]] = []
+    for raw in rows or []:
+        if not isinstance(raw, dict):
+            continue
+        day = _parse_date(raw.get("date") or raw.get("Date") or "")
+        if day is None:
+            continue
+        close = _float(raw.get("close"))
+        if close is None or close <= 0:
+            continue
+        out.append({
+            "date": day.isoformat(),
+            "index_name": str(raw.get("indexName") or raw.get("index_name") or "").strip(),
+            "open": _float(raw.get("open")),
+            "high": _float(raw.get("high")),
+            "low": _float(raw.get("low")),
+            "close": close,
+            "points_change": _float(raw.get("pointsChange")),
+            "pct_change": _float(raw.get("pctChange")),
+            "volume": _float(raw.get("volume")),
+            "turnover_cr": _float(raw.get("turnoverCr")),
+            "pe": _float(raw.get("pe")),
+            "pb": _float(raw.get("pb")),
+            "div_yield": _float(raw.get("divYield")),
+        })
+    return out
+
+
+def fetch_nse_mcp_index_history(
+    index_name: str,
+    start_date: str,
+    end_date: str,
+    *,
+    chunk_fetcher: Callable[[str, int, str], dict[str, Any]] | None = None,
+    timeout_s: float = 90.0,
+    max_chunks: int = 12,
+) -> list[dict[str, Any]]:
+    """Fetch daily official NSE index history by chaining MCP chunks.
+
+    ``chunk_fetcher(end_date, months, index_name)`` is injectable for tests.
+    The MCP tool returns up to 12 months per call and exposes ``next_end_date``
+    for older chunks.  Rows are filtered to ``[start_date, end_date]``, deduped
+    by trading date and sorted ascending.
+    """
+    start = date.fromisoformat(str(start_date)[:10])
+    end = date.fromisoformat(str(end_date)[:10])
+    if end < start:
+        raise NseMcpError("Index history end_date precedes start_date.")
+    rows: list[dict[str, Any]] = []
+    if chunk_fetcher is None:
+        # Production: one MCP session chained over 12-month windows.
+        rows = _default_fetch_index_history(index_name, start, end, timeout_s)
+    else:
+        cursor = end.isoformat()
+        seen: set[str] = set()
+        chunks = 0
+        while chunks < max_chunks:
+            payload = chunk_fetcher(cursor, 12, index_name)
+            if not isinstance(payload, dict):
+                raise NseMcpError("NSE MCP returned an invalid index-history payload.")
+            if payload.get("error"):
+                raise NseMcpError(f"NSE index history error for {index_name}: {str(payload.get('error'))[:180]}")
+            rows.extend(payload.get("data") or [])
+            chunks += 1
+            next_end = str(payload.get("next_end_date") or "")[:10]
+            from_date = str(payload.get("from_date") or "")[:10]
+            if not next_end or next_end in seen:
+                break
+            try:
+                next_end_date = date.fromisoformat(next_end)
+            except ValueError:
+                break
+            if from_date and from_date <= start.isoformat():
+                break
+            if next_end_date < start or next_end_date >= date.fromisoformat(cursor):
+                if next_end_date >= date.fromisoformat(cursor):
+                    break
+            seen.add(next_end)
+            cursor = next_end
+
+    by_date: dict[str, dict[str, Any]] = {}
+    for row in normalize_index_history_rows(rows):
+        day = row["date"]
+        if start.isoformat() <= day <= end.isoformat():
+            by_date[day] = row
+    return [by_date[d] for d in sorted(by_date)]
 
 
 # ---------------------------------------------------------------------------

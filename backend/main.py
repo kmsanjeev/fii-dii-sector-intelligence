@@ -32,6 +32,7 @@ from backend.routers import (
     execution,
     fno,
     gochar,
+    heatmap,
     intraday,
     governed_themes,
     kundli,
@@ -109,6 +110,7 @@ async def on_shutdown():
 app.include_router(market.router)
 app.include_router(fno.router)
 app.include_router(sectors.router)
+app.include_router(heatmap.router)
 app.include_router(stocks.router)
 app.include_router(participant.router)
 app.include_router(corporate.router)

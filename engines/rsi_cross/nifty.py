@@ -1,24 +1,27 @@
 """Nifty 50 daily history fetch + SMA(200) regime for RSI Cross.
 
-Sources (tried in order, matching the platform's existing provider stack):
+Sources (tried in order, official NSE only; yfinance is intentionally gone):
   1. injected ``fetcher`` (tests)
-  2. NSE official historical index API via ``nselib.indices.index_data``
-  3. ``yfinance`` ``^NSEI`` fallback
+  2. NSE MCP ``get_index_history`` on the official nse-bhavcopy server
+  3. NSE official historical index API via ``nselib.indices.index_data``
   4. existing local cache ``data/rsi_cross/cache/nifty50_daily.parquet``
 
-The cache is written atomically and is the only file written here.
+The cache and its provenance sidecar (``nifty50_daily.meta.json``) are written
+atomically and are the only files written here.
 """
 
 from __future__ import annotations
 
+import json
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
 
 from .indicators import parse_date, to_float
+from .nse_mcp import NseMcpError, fetch_nse_mcp_index_history
 
 LOG = logging.getLogger("engines.rsi_cross.nifty")
 
@@ -55,7 +58,6 @@ def normalize_nifty_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
         df["date"] = pd.to_datetime(df.iloc[:, 0], errors="coerce").dt.normalize()
     else:
         raise NiftyFetchError("Nifty history has no date column")
-    # yfinance may provide a MultiIndex (field, ticker) after flattening.
     for column in ("open", "high", "low", "close", "volume"):
         if column not in df.columns:
             df[column] = None
@@ -180,29 +182,58 @@ def fetch_nselib_nifty(start_date: str, end_date: str) -> pd.DataFrame:
     return parse_nse_index_chunks(chunks, start=start_date, end=end_date)
 
 
-def fetch_yfinance_nifty(start_date: str, end_date: str) -> pd.DataFrame:
-    """Fetch ^NSEI daily history via yfinance (fallback provider)."""
+def fetch_nse_mcp_nifty(start_date: str, end_date: str) -> pd.DataFrame:
+    """Fetch official Nifty 50 daily history via NSE MCP ``get_index_history``."""
     try:
-        import yfinance as yf
-    except Exception as exc:  # noqa: BLE001
-        raise NiftyFetchError(f"yfinance unavailable: {exc}") from exc
+        rows = fetch_nse_mcp_index_history("Nifty 50", start_date, end_date)
+    except NseMcpError as exc:
+        raise NiftyFetchError(str(exc)) from exc
+    if not rows:
+        raise NiftyFetchError("NSE MCP returned no Nifty 50 rows")
+    frame = pd.DataFrame(rows)
+    return normalize_nifty_frame(frame)
+
+
+def nifty_meta_path(cache_path: Path | str) -> Path:
+    path = Path(cache_path)
+    return path.with_name(path.stem + ".meta.json")
+
+
+def write_nifty_meta(
+    cache_path: Path | str,
+    *,
+    source: str,
+    frame: pd.DataFrame,
+    start_date: str,
+    end_date: str,
+) -> Path:
+    """Persist provenance for the Nifty cache (never contains secrets)."""
+    meta_path = nifty_meta_path(cache_path)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "source": source,
+        "fetched_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "requested_start": start_date,
+        "requested_end": end_date,
+        "first_date": pd.Timestamp(frame["date"].iloc[0]).date().isoformat() if not frame.empty else None,
+        "as_of": pd.Timestamp(frame["date"].iloc[-1]).date().isoformat() if not frame.empty else None,
+        "rows": int(len(frame)),
+    }
+    tmp = meta_path.with_name(meta_path.name + ".tmp")
+    tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    tmp.replace(meta_path)
+    return meta_path
+
+
+def load_nifty_meta(cache_path: Path | str) -> dict[str, Any]:
+    meta_path = nifty_meta_path(cache_path)
+    if not meta_path.exists():
+        return {}
     try:
-        raw = yf.download(
-            "^NSEI",
-            start=start_date,
-            end=(date.fromisoformat(end_date) + timedelta(days=1)).isoformat(),
-            progress=False,
-            auto_adjust=False,
-            threads=False,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise NiftyFetchError(f"yfinance ^NSEI fetch failed: {exc}") from exc
-    if raw is None or len(raw) == 0:
-        raise NiftyFetchError("yfinance returned no ^NSEI rows")
-    if isinstance(raw.columns, pd.MultiIndex):
-        raw.columns = [str(c[0]) for c in raw.columns]
-    raw = raw.reset_index()
-    return normalize_nifty_frame(raw)
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def write_nifty_cache(cache_path: Path | str, frame: pd.DataFrame) -> Path:
@@ -229,7 +260,9 @@ def refresh_nifty_cache(
     """Fetch Nifty 50 history into the cache; on failure reuse existing cache.
 
     Returns ``(frame, source, warnings)`` where source is one of
-    ``provider``, ``nselib``, ``yfinance``, ``cache`` or ``unavailable``.
+    ``provider``, ``nse_mcp``, ``nselib``, ``cache`` or ``unavailable``.
+    yfinance is never used; official NSE MCP is primary and the nselib NSE
+    historical-index endpoint is the fallback.
     """
     path = Path(cache_path)
     warnings: list[str] = []
@@ -241,14 +274,34 @@ def refresh_nifty_cache(
     if fetcher is not None:
         fetchers.append(("provider", fetcher))
     elif allow_network:
-        fetchers.extend([("nselib", fetch_nselib_nifty), ("yfinance", fetch_yfinance_nifty)])
+        fetchers.extend([("nse_mcp", fetch_nse_mcp_nifty), ("nselib", fetch_nselib_nifty)])
 
     for source_name, fn in fetchers:
         try:
             frame = normalize_nifty_frame(fn(start.isoformat(), end.isoformat()))
             if frame.empty:
                 raise NiftyFetchError("provider returned no rows")
+            merged_with_cache = False
+            if source_name == "nse_mcp":
+                # NSE MCP's index cache has a finite look-back; preserve older
+                # cached sessions while overlaying the freshly fetched rows.
+                existing = load_nifty_history(path)
+                if not existing.empty and frame["date"].min() > existing["date"].min():
+                    merged = pd.concat([existing[existing["date"] < frame["date"].min()], frame], ignore_index=True)
+                    frame = normalize_nifty_frame(merged)
+                    merged_with_cache = True
             write_nifty_cache(path, frame)
+            meta_path = write_nifty_meta(
+                path,
+                source=source_name,
+                frame=frame,
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            )
+            if merged_with_cache:
+                meta = load_nifty_meta(path)
+                meta["merged_older_cache"] = True
+                meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
             return frame, source_name, warnings
         except Exception as exc:  # noqa: BLE001
             message = str(exc) or type(exc).__name__
