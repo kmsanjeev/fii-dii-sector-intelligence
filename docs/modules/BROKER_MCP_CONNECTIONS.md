@@ -1,5 +1,11 @@
 # BROKER MCP CONNECTIONS (Dhan MCP + Zerodha Kite MCP + HDFC Sky MCP)
 
+> **Expanded 2026-12-26:** Settings → Brokers now also integrates Groww, Upstox, INDmoney,
+> Kotak Neo and Motilal Oswal via their official read-only MCPs, plus Angel One SmartAPI,
+> ICICI Securities Breeze and Paytm Money Open API via official read-only REST APIs.
+> SBIcap Securities has no public API/MCP and stays CSV-import only. See
+> [`BROKER_INTEGRATIONS_TOP12.md`](BROKER_INTEGRATIONS_TOP12.md) for the full 12-broker matrix.
+
 Status: implemented 2026-12-25 (`feat/broker-mcp-connections`, ADR-027).
 Scope: read-only holdings/trade sync into the existing Portfolio/Broker pipeline.
 No orders, no alert creation, no trading tools.

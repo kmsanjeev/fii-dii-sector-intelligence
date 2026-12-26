@@ -16,11 +16,11 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, Body, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
-from engines.broker import mcp_broker
+from engines.broker import mcp_broker, rest_brokers
 from engines.common.logger import get_logger
 from engines.broker.sync_engine import (
     save_credentials,
@@ -55,6 +55,10 @@ class SyncTradesRequest(BaseModel):
 
 class ProviderResolutionRequest(BaseModel):
     capability: str
+
+
+class McpConnectRequest(BaseModel):
+    ucc: Optional[str] = None
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
@@ -243,39 +247,90 @@ def clear_broker_auth():
 
 @router.get("/mcp/status")
 def broker_mcp_status():
-    """Return secret-free MCP connection status for Dhan, HDFC Sky and Zerodha Kite."""
-    return mcp_broker.get_status_summary()
+    """Return secret-free broker MCP/Open API connection status for all providers."""
+    summary = mcp_broker.get_status_summary()
+    api_summary = rest_brokers.get_status_summary()
+    providers = {**(summary.get("providers") or {}), **(api_summary.get("providers") or {})}
+    active = summary.get("active_provider") or api_summary.get("active_provider")
+    for pid, info in providers.items():
+        info["active"] = bool(info.get("connected")) and pid == active
+    return {"providers": providers, "active_provider": active}
 
 
 @router.post("/mcp/{provider}/connect")
-def broker_mcp_connect(provider: str, force: bool = False):
-    """Start a broker MCP connection.
+def broker_mcp_connect(provider: str, force: bool = False, req: Optional[McpConnectRequest] = None, ucc: str = ""):
+    """Start a broker connection.
 
-    Dhan and Zerodha Kite return ``auth_url`` for OAuth 2.1 (PKCE) in the
-    browser; HDFC Sky returns ``auth_url`` from its MCP ``Login`` tool (HDFC Sky
-    login + 2FA).
+    - OAuth 2.1 + PKCE (Dhan, Zerodha Kite, Groww, Upstox, INDmoney): returns
+      ``auth_url`` for the provider's browser consent page.
+    - Login-link / tool login (HDFC Sky, Kotak Neo, Motilal Oswal): returns
+      ``auth_url`` from the provider's official MCP login tool.
     """
     try:
         key = mcp_broker.validate_provider(provider)
-        if key == "dhan":
-            return mcp_broker.begin_dhan_connect(force=force)
-        if key == "zerodha-kite":
-            return mcp_broker.begin_kite_connect(force=force)
-        return mcp_broker.begin_hdfc_connect(force=force)
+        if key in mcp_broker.OAUTH_PROVIDERS:
+            return mcp_broker._begin_oauth_connect(key, force=force)
+        if key == "hdfc-sky":
+            return mcp_broker.begin_hdfc_connect(force=force)
+        if key == "kotak-neo":
+            code = (req.ucc if req and req.ucc else ucc) or ""
+            return mcp_broker.begin_kotak_connect(code, force=force)
+        if key == "motilal-oswal":
+            return mcp_broker.begin_mosl_connect(force=force)
+        raise mcp_broker.MCPBrokerError(
+            f"Provider '{key}' does not use an MCP connect flow.", code="MCP_UNSUPPORTED_PROVIDER", status_code=400,
+        )
     except mcp_broker.MCPBrokerError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("/mcp/hdfc-sky/verify")
 def broker_mcp_hdfc_verify():
-    """Check whether the pending HDFC Sky browser login has completed.
-
-    Uses the pending MCP session to call the read-only ``fetchHoldings`` tool;
-    on success the session id is stored encrypted and the provider becomes the
-    active read-only broker connection.
-    """
+    """Check whether the pending HDFC Sky browser login has completed."""
     try:
         return mcp_broker.verify_hdfc_connection()
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/mcp/{provider}/verify")
+def broker_mcp_verify(provider: str):
+    """Check whether a pending login-link MCP login (HDFC Sky / Kotak Neo / Motilal Oswal) completed."""
+    try:
+        key = mcp_broker.validate_provider(provider)
+        if key == "hdfc-sky":
+            return mcp_broker.verify_hdfc_connection()
+        if key == "kotak-neo":
+            return mcp_broker.verify_kotak_connection()
+        if key == "motilal-oswal":
+            return mcp_broker.verify_mosl_connection()
+        raise mcp_broker.MCPBrokerError(
+            f"Provider '{key}' does not use a login-link verification flow.",
+            code="MCP_UNSUPPORTED_PROVIDER", status_code=400,
+        )
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/official-api/{provider}/connect")
+def broker_official_api_connect(provider: str, req: dict = Body(default_factory=dict)):
+    """Connect an official read-only Open API broker (Angel One / ICICI Breeze / Paytm Money).
+
+    Secrets are accepted in the request body, validated against the official
+    read-only holdings endpoint, and stored only in encrypted local storage.
+    """
+    try:
+        key = rest_brokers.validate_provider(provider)
+        return rest_brokers.connect_provider(key, req or {})
+    except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.delete("/official-api/{provider}")
+def broker_official_api_disconnect(provider: str):
+    """Disconnect an official Open API broker and forget its stored tokens."""
+    try:
+        return rest_brokers.disconnect_provider(provider)
     except mcp_broker.MCPBrokerError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -334,4 +389,23 @@ def broker_mcp_kite_callback(
     """OAuth redirect endpoint for Zerodha Kite MCP (public; protected by PKCE + state)."""
     return _oauth_callback_redirect(
         "zerodha-kite", mcp_broker.complete_kite_callback, code, state, error, error_description,
+    )
+
+
+@router.get("/mcp/{provider}/callback")
+def broker_mcp_oauth_callback(
+    provider: str,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    error_description: str = "",
+):
+    """OAuth redirect endpoint for Groww / Upstox / INDmoney MCP (public; PKCE + state)."""
+    key = str(provider or "").strip().lower()
+    if key not in ("groww", "upstox", "indmoney"):
+        raise HTTPException(status_code=404, detail="Unknown OAuth broker callback")
+    return _oauth_callback_redirect(
+        key,
+        lambda c, s: mcp_broker.complete_oauth_callback(key, c, s),
+        code, state, error, error_description,
     )

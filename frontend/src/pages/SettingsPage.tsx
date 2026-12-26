@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, fetchHealth, getApiErrorDetail } from '../api/client'
 
@@ -153,23 +153,16 @@ const fetchChatCapabilities = (): Promise<ChatCapabilities> =>
 const fetchPipelineStatus = (): Promise<PipelineStatus> =>
   api.get<PipelineStatus>('/pipeline/status').then(r => r.data)
 
-async function startMcpConnect(provider: string, force = false): Promise<McpConnectStart> {
+async function startMcpConnect(provider: string, force = false, ucc?: string): Promise<McpConnectStart> {
   try {
+    const body = ucc ? { ucc } : undefined
     return (await api.post<McpConnectStart>(
       `/broker/mcp/${provider}/connect`,
-      undefined,
+      body,
       { params: force ? { force: true } : undefined },
     )).data
   } catch (err) {
     throw new Error(getApiErrorDetail(err, `Could not start ${provider} MCP connection`))
-  }
-}
-
-async function verifyHdfcLogin(): Promise<McpVerifyResult> {
-  try {
-    return (await api.post<McpVerifyResult>('/broker/mcp/hdfc-sky/verify')).data
-  } catch (err) {
-    throw new Error(getApiErrorDetail(err, 'HDFC Sky login verification failed'))
   }
 }
 
@@ -225,15 +218,6 @@ function SectionHead({ title, note }: { title: string; note?: string }) {
   )
 }
 
-function StatusDot({ ok }: { ok: boolean }) {
-  return (
-    <span style={{
-      display: 'inline-block', width: 7, height: 7, borderRadius: '50%',
-      background: ok ? '#22C55E' : '#475569', marginRight: 6, flexShrink: 0,
-    }} />
-  )
-}
-
 function Badge({ label, color }: { label: string; color: string }) {
   return (
     <span style={{
@@ -267,12 +251,126 @@ function hostOf(url?: string): string {
 
 // ── Broker MCP connection panel (Dhan / Zerodha Kite OAuth, HDFC Sky Login tool) ──
 
-type McpProviderId = 'dhan' | 'hdfc-sky' | 'zerodha-kite'
+type McpProviderId =
+  | 'dhan' | 'hdfc-sky' | 'zerodha-kite'
+  | 'groww' | 'upstox' | 'indmoney' | 'kotak-neo' | 'motilal-oswal'
+type ApiProviderId = 'angel-one' | 'icici-securities' | 'paytm-money'
+type BrokerProviderId = McpProviderId | ApiProviderId
 
-const MCP_PROVIDER_UI: Record<McpProviderId, { label: string; shortName: string; connectLabel: string; badge: string }> = {
-  dhan: { label: 'Dhan MCP', shortName: 'Dhan', connectLabel: 'Connect with Dhan MCP', badge: 'MCP · READ-ONLY' },
-  'hdfc-sky': { label: 'HDFC Sky MCP', shortName: 'HDFC Sky', connectLabel: 'Connect with HDFC Sky MCP', badge: 'MCP · LOGIN + 2FA' },
-  'zerodha-kite': { label: 'Zerodha Kite MCP', shortName: 'Zerodha Kite', connectLabel: 'Connect with Zerodha Kite MCP', badge: 'MCP · READ-ONLY' },
+const API_PROVIDER_IDS: ApiProviderId[] = ['angel-one', 'icici-securities', 'paytm-money']
+const isApiProvider = (id: BrokerProviderId): id is ApiProviderId =>
+  (API_PROVIDER_IDS as string[]).includes(id)
+
+const MCP_PROVIDER_UI: Record<McpProviderId, {
+  label: string; shortName: string; connectLabel: string; badge: string
+  mode: 'oauth' | 'login_link'; description: string; needsUcc?: boolean
+}> = {
+  dhan: {
+    label: 'Dhan MCP', shortName: 'Dhan', connectLabel: 'Connect with Dhan MCP', badge: 'MCP · READ-ONLY',
+    mode: 'oauth',
+    description: 'Official Dhan MCP (mcp.dhan.co) via OAuth 2.1 + PKCE. Read-only tools only — trading and alerts tools are blocked by the platform.',
+  },
+  'hdfc-sky': {
+    label: 'HDFC Sky MCP', shortName: 'HDFC Sky', connectLabel: 'Connect with HDFC Sky MCP', badge: 'MCP · LOGIN + 2FA',
+    mode: 'login_link',
+    description: 'Official HDFC Sky MCP (api.hdfcsky.com). Connect to open the HDFC Sky login + 2FA page; after login the MCP session is verified with read-only fetchHoldings and stored encrypted.',
+  },
+  'zerodha-kite': {
+    label: 'Zerodha Kite MCP', shortName: 'Zerodha Kite', connectLabel: 'Connect with Zerodha Kite MCP', badge: 'MCP · READ-ONLY',
+    mode: 'oauth',
+    description: 'Official Zerodha Kite MCP (mcp.kite.trade) via OAuth 2.1 + PKCE. Read-only tools only — order placement/modification/cancellation, GTT and alert mutations are blocked by the platform.',
+  },
+  groww: {
+    label: 'Groww MCP', shortName: 'Groww', connectLabel: 'Connect with Groww MCP', badge: 'MCP · OAUTH 2.1',
+    mode: 'oauth',
+    description: 'Official Groww MCP (mcp.groww.in) via OAuth 2.1 + PKCE. Session lasts about a day and returns through the local callback on localhost:52155. Only discovered read-only portfolio tools are called — order/modify tools are blocked.',
+  },
+  upstox: {
+    label: 'Upstox MCP', shortName: 'Upstox', connectLabel: 'Connect with Upstox MCP', badge: 'MCP · READ-ONLY',
+    mode: 'oauth',
+    description: 'Official Upstox MCP (mcp.upstox.com) via OAuth 2.1 + PKCE with refresh tokens. Read-only by design (holdings, positions, funds, orders) and requires daily re-authorization.',
+  },
+  indmoney: {
+    label: 'INDmoney MCP', shortName: 'INDmoney', connectLabel: 'Connect with INDmoney MCP', badge: 'MCP · READ-ONLY',
+    mode: 'oauth',
+    description: 'Official INDmoney MCP (mcp.indmoney.com) via OAuth 2.1 + PKCE with portfolio:read scope. Read-only by design — no trade, transfer or setting-change capability exists.',
+  },
+  'kotak-neo': {
+    label: 'Kotak Neo MCP', shortName: 'Kotak Neo', connectLabel: 'Start Kotak Neo login', badge: 'MCP · QR LOGIN',
+    mode: 'login_link', needsUcc: true,
+    description: 'Official Kotak Neo MCP (neo.kotaksecurities.com). Enter your 5-character UCC, open the login link and scan the QR in the Kotak Neo app (Profile -> Web Login), then verify. The server exposes no order tools.',
+  },
+  'motilal-oswal': {
+    label: 'Motilal Oswal MCP', shortName: 'Motilal Oswal', connectLabel: 'Connect with Motilal Oswal MCP', badge: 'MCP · LOGIN LINK',
+    mode: 'login_link',
+    description: 'Official Motilal Oswal MCP (mcp.motilaloswal.com). Open the login link, sign in, then verify. Strict read-only allowlist — place/modify/cancel/convert tools are blocked by the platform.',
+  },
+}
+
+type ApiField = { key: string; label: string; secret?: boolean; placeholder?: string; maxLength?: number }
+
+const API_PROVIDER_UI: Record<ApiProviderId, {
+  label: string; shortName: string; connectLabel: string; badge: string
+  description: string; portalUrl: string; portalLabel: string; fields: ApiField[]; hint: string
+}> = {
+  'angel-one': {
+    label: 'Angel One SmartAPI', shortName: 'Angel One', connectLabel: 'Connect Angel One SmartAPI', badge: 'SMARTAPI · READ-ONLY',
+    description: 'Angel One has no official MCP server; this uses the official read-only SmartAPI holdings/positions endpoints.',
+    portalUrl: 'https://smartapi.angelone.in/docs', portalLabel: 'SmartAPI docs',
+    fields: [
+      { key: 'api_key', label: 'API key', secret: true, placeholder: 'SmartAPI private key' },
+      { key: 'client_id', label: 'Client code', placeholder: 'e.g. A123456' },
+      { key: 'pin', label: 'PIN', secret: true, placeholder: 'Trading PIN' },
+      { key: 'totp', label: 'TOTP code', placeholder: '6-digit code', maxLength: 6 },
+    ],
+    hint: 'Create an API key + TOTP at smartapi.angelone.in. PIN and TOTP are used once to obtain a daily session and are never stored. Token expires at midnight IST.',
+  },
+  'icici-securities': {
+    label: 'ICICI Securities Breeze', shortName: 'ICICI Securities', connectLabel: 'Connect ICICI Securities Breeze', badge: 'BREEZE API · READ-ONLY',
+    description: 'ICICI Securities has no official MCP server; this uses the official read-only Breeze portfolio endpoints.',
+    portalUrl: 'https://api.icicidirect.com/breezeapi/documents/index.html', portalLabel: 'Breeze docs',
+    fields: [
+      { key: 'app_key', label: 'AppKey', placeholder: 'Breeze AppKey' },
+      { key: 'secret_key', label: 'SecretKey', secret: true, placeholder: 'Breeze SecretKey' },
+      { key: 'session_token', label: 'API session token', secret: true, placeholder: 'API_Session from login redirect' },
+    ],
+    hint: 'Register an app at api.icicidirect.com/apiuser/home, open https://api.icicidirect.com/apiuser/login?api_key=<AppKey>, then paste the API_Session value from the redirect URL. Session expires daily.',
+  },
+  'paytm-money': {
+    label: 'Paytm Money Open API', shortName: 'Paytm Money', connectLabel: 'Connect Paytm Money Open API', badge: 'OPEN API · READ-ONLY',
+    description: 'Paytm Money has no official MCP server; this uses the official read-only Open API holdings/positions endpoints.',
+    portalUrl: 'https://developer.paytmmoney.com/docs/api', portalLabel: 'Open API docs',
+    fields: [
+      { key: 'api_key', label: 'API key', placeholder: 'Paytm Money API key' },
+      { key: 'api_secret', label: 'API secret', secret: true, placeholder: 'API secret key' },
+      { key: 'request_token', label: 'Request token', secret: true, placeholder: 'request_token from redirect URL' },
+    ],
+    hint: 'Create an app at developer.paytmmoney.com, open https://login.paytmmoney.com/merchant-login?apiKey=<API key>, then paste the request_token from the redirect URL. API secret and request token are discarded after exchanging for a daily session.',
+  },
+}
+
+async function verifyMcpLogin(provider: McpProviderId): Promise<McpVerifyResult> {
+  try {
+    return (await api.post<McpVerifyResult>(`/broker/mcp/${provider}/verify`)).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, `${MCP_PROVIDER_UI[provider].label} login verification failed`))
+  }
+}
+
+async function connectOfficialApi(provider: ApiProviderId, creds: Record<string, string>): Promise<McpVerifyResult> {
+  try {
+    return (await api.post<McpVerifyResult>(`/broker/official-api/${provider}/connect`, creds)).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, `Could not connect ${API_PROVIDER_UI[provider].label}`))
+  }
+}
+
+async function disconnectOfficialApi(provider: ApiProviderId): Promise<void> {
+  try {
+    await api.delete(`/broker/official-api/${provider}`)
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Disconnect failed'))
+  }
 }
 
 function McpConnectPanel({
@@ -284,10 +382,12 @@ function McpConnectPanel({
   initialNotice?: { text: string; ok: boolean } | null
 }) {
   const qc = useQueryClient()
-  const { label, shortName, connectLabel } = MCP_PROVIDER_UI[provider]
+  const cfg = MCP_PROVIDER_UI[provider]
+  const { label, shortName, connectLabel } = cfg
   const [busy, setBusy] = useState(false)
   const [pendingMode, setPendingMode] = useState<'oauth' | 'login_link' | null>(null)
   const [loginUrl, setLoginUrl] = useState('')
+  const [ucc, setUcc] = useState('')
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(initialNotice ?? null)
 
   const connected = !!info?.connected
@@ -300,9 +400,9 @@ function McpConnectPanel({
 
   useEffect(() => {
     if (connected && pendingMode) {
+      const wasOAuth = pendingMode === 'oauth'
       setPendingMode(null)
-      setLoginUrl('')
-      setMessage({ text: `${label} connected.`, ok: true })
+      if (wasOAuth) setMessage(prev => prev ?? { text: `${label} connected.`, ok: true })
     }
   }, [connected, pendingMode, label])
 
@@ -310,12 +410,12 @@ function McpConnectPanel({
     if (!pendingMode) return
     const timer = window.setInterval(() => {
       if (pendingMode === 'login_link') {
-        void verifyHdfcLogin().then(res => {
+        void verifyMcpLogin(provider).then(res => {
           if (res.connected) {
             setPendingMode(null)
             setLoginUrl('')
             setMessage({
-              text: `HDFC Sky MCP connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
+              text: `${label} connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
               ok: true,
             })
             qc.invalidateQueries({ queryKey: ['broker-status'] })
@@ -327,13 +427,17 @@ function McpConnectPanel({
       }
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [pendingMode, qc])
+  }, [pendingMode, provider, label, qc])
 
   async function handleConnect(force = false) {
+    if (cfg.needsUcc && ucc.trim().length !== 5) {
+      setMessage({ text: `${label} requires your 5-character UCC / client code.`, ok: false })
+      return
+    }
     setBusy(true)
     setMessage(null)
     try {
-      const res = await startMcpConnect(provider, force)
+      const res = await startMcpConnect(provider, force, cfg.needsUcc ? ucc.trim().toUpperCase() : undefined)
       if (res.connected) {
         setPendingMode(null)
         setLoginUrl('')
@@ -357,20 +461,20 @@ function McpConnectPanel({
   async function handleVerify() {
     setBusy(true)
     try {
-      const res = await verifyHdfcLogin()
+      const res = await verifyMcpLogin(provider)
       if (res.connected) {
         setPendingMode(null)
         setLoginUrl('')
         setMessage({
-          text: `HDFC Sky MCP connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
+          text: `${label} connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
           ok: true,
         })
         invalidate()
       } else {
-        setMessage({ text: res.message ?? 'Waiting for HDFC Sky login to complete.', ok: true })
+        setMessage({ text: res.message ?? `Waiting for ${label} login to complete.`, ok: true })
       }
     } catch (err) {
-      setMessage({ text: getApiErrorDetail(err, 'HDFC Sky login verification failed'), ok: false })
+      setMessage({ text: getApiErrorDetail(err, `${label} login verification failed`), ok: false })
     } finally {
       setBusy(false)
     }
@@ -395,11 +499,7 @@ function McpConnectPanel({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ color: '#64748B', fontSize: 10, lineHeight: 1.55 }}>
-        {provider === 'dhan'
-          ? 'Official Dhan MCP (mcp.dhan.co) via OAuth 2.1 + PKCE. Read-only tools only — trading and alerts tools are blocked by the platform.'
-          : provider === 'zerodha-kite'
-            ? 'Official Zerodha Kite MCP (mcp.kite.trade) via OAuth 2.1 + PKCE. Read-only tools only — order placement/modification/cancellation, GTT and alert mutations are blocked. Sessions last up to 7 days; reconnect when expired.'
-            : 'Official HDFC Sky MCP (api.hdfcsky.com). Connect to open the HDFC Sky login + 2FA page; after login the MCP session is verified with read-only fetchHoldings. Order/alert tools are blocked.'}
+        {cfg.description}
       </div>
 
       {connected && (
@@ -420,6 +520,23 @@ function McpConnectPanel({
         <div style={{ color: '#F59E0B', fontSize: 11, lineHeight: 1.5 }}>
           Session expired — reconnect {label} to resume read-only sync.
           {info?.last_error ? ` (${info.last_error})` : ''}
+        </div>
+      )}
+
+      {cfg.needsUcc && !connected && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <label htmlFor={`ucc-${provider}`} style={{ color: '#64748B', fontSize: 10 }}>Kotak Neo UCC</label>
+          <input
+            id={`ucc-${provider}`}
+            aria-label="Kotak Neo UCC"
+            data-testid="kotak-ucc-input"
+            value={ucc}
+            onChange={e => setUcc(e.target.value.toUpperCase().slice(0, 5))}
+            placeholder="5-character UCC"
+            maxLength={5}
+            autoComplete="off"
+            style={{ background: '#0A0D14', border: '1px solid #263043', borderRadius: 4, color: '#E2E8F0', padding: '4px 8px', fontSize: 11, outline: 'none', width: 150 }}
+          />
         </div>
       )}
 
@@ -468,62 +585,151 @@ function McpConnectPanel({
   )
 }
 
-// ── Broker & provider cards ──────────────────────────────────────────────────
-
-function BrokerCard({
-  name, logo, status, badge, children, defaultOpen = false, expandable = true,
+function ApiConnectPanel({
+  provider, info, manifest,
 }: {
-  name: string
-  logo: string
-  status?: 'CONNECTED' | 'DISCONNECTED'
-  badge?: ReactNode
-  children?: ReactNode
-  defaultOpen?: boolean
-  expandable?: boolean
+  provider: ApiProviderId
+  info?: McpConnectionInfo
+  manifest?: ProviderManifest
 }) {
-  const [expanded, setExpanded] = useState(defaultOpen)
-  const isConnected = status === 'CONNECTED'
-  const open = expandable && expanded && !!children
+  const qc = useQueryClient()
+  const cfg = API_PROVIDER_UI[provider]
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [showForm, setShowForm] = useState(false)
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null)
+  const connected = !!info?.connected
+  const requiresReauth = !!info?.requires_reauth
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['broker-status'] })
+    qc.invalidateQueries({ queryKey: ['provider-manifests'] })
+  }
+
+  async function handleConnect() {
+    const missing = cfg.fields.find(f => !(fields[f.key] ?? '').trim())
+    if (missing) {
+      setMessage({ text: `${missing.label} is required.`, ok: false })
+      return
+    }
+    setBusy(true)
+    setMessage(null)
+    try {
+      const payload: Record<string, string> = {}
+      for (const f of cfg.fields) payload[f.key] = (fields[f.key] ?? '').trim()
+      const res = await connectOfficialApi(provider, payload)
+      setFields({})
+      setShowForm(false)
+      setMessage({
+        text: `${cfg.label} connected${res.holdings_count != null ? ` · ${res.holdings_count} holdings` : ''}.`,
+        ok: true,
+      })
+      invalidate()
+    } catch (err) {
+      setMessage({ text: getApiErrorDetail(err, `Could not connect ${cfg.label}`), ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDisconnect() {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await disconnectOfficialApi(provider)
+      setFields({})
+      setShowForm(false)
+      setMessage({ text: `${cfg.label} disconnected.`, ok: true })
+      invalidate()
+    } catch (err) {
+      setMessage({ text: getApiErrorDetail(err, 'Disconnect failed'), ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const formVisible = !connected || showForm
 
   return (
-    <div style={{
-      background: '#0A0D14', border: '1px solid #1E2332', borderRadius: 6, overflow: 'hidden',
-      borderColor: isConnected ? '#22C55E44' : '#1E2332',
-    }}>
-      <div
-        style={{
-          display: 'flex', alignItems: 'center', padding: '12px 16px', gap: 12,
-          cursor: expandable && children ? 'pointer' : 'default',
-        }}
-        onClick={() => expandable && children && setExpanded(v => !v)}
-      >
-        <span style={{ fontSize: 20, width: 28, textAlign: 'center' }}>{logo}</span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ color: '#E2E8F0', fontWeight: 700, fontSize: 13 }}>{name}</div>
-          {badge && <div style={{ marginTop: 3 }}>{badge}</div>}
-        </div>
-        {status && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <StatusDot ok={isConnected} />
-            <span style={{ color: isConnected ? '#22C55E' : '#475569', fontSize: 11, fontWeight: 700 }}>
-              {status}
-            </span>
-          </div>
-        )}
-        {expandable && children && (
-          <span style={{ color: '#475569', fontSize: 14 }}>{expanded ? '−' : '+'}</span>
-        )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ color: '#64748B', fontSize: 10, lineHeight: 1.55 }}>
+        {cfg.description}{' '}
+        <a href={cfg.portalUrl} target="_blank" rel="noreferrer" style={{ color: '#60A5FA' }}>{cfg.portalLabel} ↗</a>
       </div>
 
-      {open && (
-        <div style={{ padding: '0 16px 16px 16px', borderTop: '1px solid #1E2332' }}>
-          <div style={{ height: 14 }} />
-          {children}
+      {connected && (
+        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 11, alignItems: 'center' }}>
+          <div><span style={{ color: '#64748B' }}>Mode: </span><span style={{ color: '#E2E8F0' }}>read-only official API</span></div>
+          <div><span style={{ color: '#64748B' }}>Connected: </span><span style={{ color: '#94A3B8' }}>{info?.connected_at?.slice(0, 16) ?? '--'}</span></div>
+          {info?.validated_at && (
+            <div><span style={{ color: '#64748B' }}>Validated: </span><span style={{ color: '#94A3B8' }}>{info.validated_at.slice(0, 16)}</span></div>
+          )}
+          {info?.active && <Badge label="ACTIVE SYNC BROKER" color="#22C55E" />}
         </div>
+      )}
+      {connected && (manifest?.limitations ?? []).slice(0, 2).map((limitation, index) => (
+        <div key={index} style={{ color: '#F59E0B', fontSize: 10, lineHeight: 1.45 }}>{limitation}</div>
+      ))}
+      {requiresReauth && !connected && (
+        <div style={{ color: '#F59E0B', fontSize: 11, lineHeight: 1.5 }}>
+          Session expired — reconnect {cfg.label} to resume read-only sync.
+          {info?.last_error ? ` (${info.last_error})` : ''}
+        </div>
+      )}
+
+      {formVisible && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
+            {cfg.fields.map(f => (
+              <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 3, color: '#64748B', fontSize: 9.5 }}>
+                {f.label}
+                <input
+                  aria-label={f.label}
+                  type={f.secret ? 'password' : 'text'}
+                  value={fields[f.key] ?? ''}
+                  onChange={e => setFields(prev => ({ ...prev, [f.key]: e.target.value }))}
+                  placeholder={f.placeholder}
+                  maxLength={f.maxLength}
+                  autoComplete="off"
+                  spellCheck={false}
+                  style={{ background: '#0A0D14', border: '1px solid #263043', borderRadius: 4, color: '#E2E8F0', padding: '4px 8px', fontSize: 10.5, outline: 'none' }}
+                />
+              </label>
+            ))}
+          </div>
+          <div style={{ color: '#64748B', fontSize: 9, lineHeight: 1.5 }}>{cfg.hint}</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Btn onClick={handleConnect} disabled={busy}>
+              {busy ? 'Connecting...' : (connected ? `Reconnect ${cfg.shortName}` : cfg.connectLabel)}
+            </Btn>
+            {connected && (
+              <Btn onClick={() => { setShowForm(false); setFields({}) }} disabled={busy} color="#64748B">
+                Cancel
+              </Btn>
+            )}
+          </div>
+        </>
+      )}
+
+      {connected && !showForm && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Btn onClick={() => setShowForm(true)} disabled={busy} color="#64748B">
+            Reconnect {cfg.shortName}
+          </Btn>
+          <Btn onClick={handleDisconnect} disabled={busy} color="#EF4444">
+            Disconnect
+          </Btn>
+        </div>
+      )}
+
+      {message && (
+        <div style={{ color: message.ok ? '#22C55E' : '#F59E0B', fontSize: 11 }}>{message.text}</div>
       )}
     </div>
   )
 }
+
+// ── Provider cards ───────────────────────────────────────────────────────────
 
 function providerStatusLabel(provider: ProviderManifest, brokerStatus: BrokerStatus | undefined, connections: ProviderConnection[]): {
   label: string; color: string; detail: string
@@ -573,6 +779,9 @@ function providerStatusLabel(provider: ProviderManifest, brokerStatus: BrokerSta
 const CALLBACK_PROVIDER_LABELS: Record<string, string> = {
   dhan: 'Dhan MCP',
   'zerodha-kite': 'Zerodha Kite MCP',
+  groww: 'Groww MCP',
+  upstox: 'Upstox MCP',
+  indmoney: 'INDmoney MCP',
 }
 
 function readBrokerCallbackNotice(): { provider: McpProviderId; text: string; ok: boolean } | null {
@@ -589,6 +798,43 @@ function readBrokerCallbackNotice(): { provider: McpProviderId; text: string; ok
 }
 
 // ── Main Page ────────────────────────────────────────────────────────────────
+
+
+// ── Top 12 Indian broking firms (alphabetical A–Z) ────────────────────────────
+
+type TopBroker = {
+  brand: string
+  legal: string
+  provider?: BrokerProviderId
+  integration?: string
+  integrationSub?: string
+}
+
+const TOP_BROKERS: TopBroker[] = [
+  { brand: 'Angel One', legal: 'Angel One Ltd.', provider: 'angel-one', integration: 'SMARTAPI · READ-ONLY API', integrationSub: 'Official SmartAPI · no official MCP' },
+  { brand: 'Dhan', legal: 'Raise Securities Pvt. Ltd.', provider: 'dhan', integration: 'DHAN MCP · OAUTH 2.1 PKCE' },
+  { brand: 'Groww', legal: 'Groww Invest Tech Pvt. Ltd.', provider: 'groww', integration: 'GROWW MCP · OAUTH 2.1', integrationSub: 'Official hosted MCP · read-only portfolio tools' },
+  { brand: 'HDFC Securities', legal: 'HDFC Securities Ltd.', provider: 'hdfc-sky', integration: 'HDFC SKY MCP · 2FA', integrationSub: 'Sky platform · separate from InvestRight API' },
+  { brand: 'ICICI Securities', legal: 'ICICI Securities Ltd.', provider: 'icici-securities', integration: 'BREEZE API · READ-ONLY', integrationSub: 'Official Breeze API · no official MCP' },
+  { brand: 'INDmoney', legal: 'Indstocks Pvt. Ltd.', provider: 'indmoney', integration: 'INDMONEY MCP · OAUTH 2.1', integrationSub: 'Official hosted MCP · read-only by design' },
+  { brand: 'Kotak Securities', legal: 'Kotak Securities Ltd.', provider: 'kotak-neo', integration: 'KOTAK NEO MCP · QR LOGIN', integrationSub: 'Official hosted MCP · no order tools' },
+  { brand: 'Motilal Oswal', legal: 'Motilal Oswal Financial Services Ltd.', provider: 'motilal-oswal', integration: 'MO MCP · LOGIN LINK', integrationSub: 'Official hosted MCP · read-only allowlist' },
+  { brand: 'Paytm Money', legal: 'Paytm Money Ltd.', provider: 'paytm-money', integration: 'PAYTM OPEN API · READ-ONLY', integrationSub: 'Official Open API · no official MCP' },
+  { brand: 'SBIcap Securities', legal: 'SBIcap Securities Ltd.', integration: 'CSV IMPORT ONLY', integrationSub: 'No official API/MCP published · use Portfolio → Ledger CSV upload' },
+  { brand: 'Upstox', legal: 'Upstox Securities Pvt. Ltd.', provider: 'upstox', integration: 'UPSTOX MCP · OAUTH 2.1', integrationSub: 'Official hosted MCP · read-only, daily re-auth' },
+  { brand: 'Zerodha', legal: 'Zerodha Broking Ltd.', provider: 'zerodha-kite', integration: 'KITE MCP v0.4.0' },
+]
+type SettingsTab = 'brokers' | 'providers' | 'ai' | 'notes'
+type BrokerFilter = 'all' | 'connected' | 'pending' | 'not_integrated'
+
+const SETTINGS_CARD: React.CSSProperties = {
+  background: '#10141E', border: '1px solid #1E2332', borderRadius: 7, padding: '8px 10px',
+}
+const TD: React.CSSProperties = { padding: '5px 5px', borderBottom: '1px solid #182030', verticalAlign: 'middle', whiteSpace: 'nowrap' }
+const SMALL_BTN: React.CSSProperties = {
+  border: '1px solid #1E3A5F', color: '#60A5FA', background: 'rgba(59,130,246,.08)',
+  borderRadius: 4, padding: '2px 7px', font: 'inherit', fontSize: 9.5, fontWeight: 700, cursor: 'pointer',
+}
 
 export function SettingsPage() {
   const { data: health, isLoading: healthLoading, isError: healthError } = useQuery<HealthInfo>({
@@ -619,17 +865,7 @@ export function SettingsPage() {
 
   const manifests = providerData?.providers ?? []
   const connections = providerData?.connections ?? []
-  const brokerManifests = manifests.filter(p => p.provider_type === 'BROKER')
   const mcpConnections = brokerStatus?.mcp_connections ?? {}
-  const dhanInfo = mcpConnections.dhan
-  const hdfcInfo = mcpConnections['hdfc-sky']
-  const kiteInfo = mcpConnections['zerodha-kite']
-  const dhanManifest = manifests.find(p => p.provider_id === 'dhan')
-  const hdfcManifest = manifests.find(p => p.provider_id === 'hdfc-sky')
-  const kiteManifest = manifests.find(p => p.provider_id === 'zerodha-kite')
-  const dhanConnected = !!dhanInfo?.connected
-  const hdfcConnected = !!hdfcInfo?.connected
-  const kiteConnected = !!kiteInfo?.connected
 
   const capabilityOptions = Array.from(new Set([
     ...manifests.flatMap(p => p.capabilities ?? []),
@@ -646,160 +882,230 @@ export function SettingsPage() {
       : 'DISABLED (local/dev)'
   const authColor = !authMe ? '#64748B' : authMe.enabled ? '#22C55E' : '#F59E0B'
 
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('brokers')
+  const [brokerFilter, setBrokerFilter] = useState<BrokerFilter>('all')
+  const [brokerSearch, setBrokerSearch] = useState('')
+  const [expandedBroker, setExpandedBroker] = useState<BrokerProviderId | null>(callbackNotice?.provider ?? null)
+
+  const brokerRows = TOP_BROKERS.map((b, idx) => {
+    const info = b.provider ? mcpConnections[b.provider] : undefined
+    const connected = !!info?.connected
+    const status: BrokerFilter = !b.provider ? 'not_integrated' : connected ? 'connected' : 'pending'
+    return { ...b, idx: idx + 1, info, status, connected }
+  })
+  const connectedCount = brokerRows.filter(b => b.status === 'connected').length
+  const pendingCount = brokerRows.filter(b => b.status === 'pending').length
+  const notIntegratedCount = brokerRows.filter(b => b.status === 'not_integrated').length
+  const filteredBrokers = brokerRows.filter(b => {
+    if (brokerFilter !== 'all' && b.status !== brokerFilter) return false
+    const q = brokerSearch.trim().toUpperCase()
+    if (q && !(b.brand.toUpperCase().includes(q) || b.legal.toUpperCase().includes(q))) return false
+    return true
+  })
+  const pipelineText = pipeline
+    ? `${pipeline.state}${pipeline.last_run_at ? ` · last ${pipeline.last_run_at}` : ''}${pipeline.next_run_ist ? ` · next ${pipeline.next_run_ist}` : ''}`
+    : '—'
+  const manifestFor = (id: BrokerProviderId) => manifests.find(p => p.provider_id === id)
+  const integrationInfo = (id: BrokerProviderId) => mcpConnections[id]
+  const activeProviderId = brokerStatus?.mcp_active_provider ?? null
+  const activeBrand = activeProviderId === 'hdfc-sky'
+    ? 'HDFC Securities (via HDFC Sky)'
+    : (TOP_BROKERS.find(b => b.provider === activeProviderId)?.brand ?? brokerStatus?.broker ?? '—')
+
   return (
-    <div style={{ maxWidth: 960, display: 'flex', flexDirection: 'column', gap: 28 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-        <h1 style={{ color: '#E2E8F0', fontSize: 16, fontWeight: 700, letterSpacing: 3, margin: 0 }}>
-          SETTINGS
-        </h1>
+    <div style={{ width: '100%', maxWidth: 1480, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Header + functional tabs (replace long scrolling) */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h1 style={{ color: '#E2E8F0', fontSize: 16, fontWeight: 800, letterSpacing: 3, margin: 0 }}>SETTINGS</h1>
         <span style={{ color: '#475569', fontSize: 10 }}>
-          Live platform, provider and broker configuration · secrets are never displayed
+          Live platform, provider and broker configuration · top 12 Indian broking firms A–Z · 8 official read-only MCPs + 3 official read-only Open APIs + CSV import · secrets are never displayed
         </span>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {([
+            ['brokers', `Brokers & Platform (${connectedCount}/12)`],
+            ['providers', 'Market Data Providers'],
+            ['ai', 'AI Provider Chain'],
+            ['notes', 'Platform Notes'],
+          ] as [SettingsTab, string][]).map(([key, label]) => (
+            <button key={key} data-testid={`settings-tab-${key}`} onClick={() => setSettingsTab(key)} style={{
+              border: `1px solid ${settingsTab === key ? '#3B82F6' : '#1E293B'}`,
+              color: settingsTab === key ? '#93C5FD' : '#94A3B8',
+              background: settingsTab === key ? 'rgba(59,130,246,.12)' : 'transparent',
+              borderRadius: 5, padding: '4px 9px', font: 'inherit', fontSize: 9.5, cursor: 'pointer',
+              fontWeight: settingsTab === key ? 700 : 500,
+            }}>{label}</button>
+          ))}
+        </div>
       </div>
 
-      {/* ── Platform & Session ─────────────────────────────────────────── */}
-      <section>
-        <SectionHead title="PLATFORM & SESSION" />
-        <div style={{ ...CARD, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Row
-            label="API Status"
-            value={aiHealthLabel}
-            valueColor={aiHealthColor}
-          />
-          <Row
-            label="Datasets Loaded"
-            value={healthLoading ? 'Loading...' : `${health?.datasets_loaded ?? 0} / ${health?.datasets_total ?? 0}`}
-          />
-          <Row label="Authentication" value={authLabel} valueColor={authColor} />
-          <Row label="API Transport" value="/api (axios client, Bearer token when auth enabled)" />
-          <Row
-            label="Data Pipeline"
-            value={pipeline ? `${pipeline.state}${pipeline.last_run_at ? ` · last ${pipeline.last_run_at}` : ''}${pipeline.next_run_ist ? ` · next ${pipeline.next_run_ist}` : ''}` : 'Unavailable'}
-          />
-          <Row
-            label="Alert Delivery"
-            value="Environment-managed (TELEGRAM_BOT_TOKEN); runs via the daily alert stage"
-          />
-        </div>
-      </section>
+      {settingsTab === 'brokers' && (
+        <>
+          {/* KPI rail */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+            <div style={{ ...SETTINGS_CARD, display: 'flex', alignItems: 'center', gap: 9 }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: aiHealthColor, boxShadow: `0 0 0 4px ${aiHealthColor}22`, flex: 'none' }} />
+              <div><div style={{ color: '#64748B', fontSize: 8.5, letterSpacing: .9 }}>API STATUS</div>
+                <div style={{ color: aiHealthColor, fontSize: 12.5, fontWeight: 800, marginTop: 2 }}>{aiHealthLabel}</div></div>
+            </div>
+            <div style={SETTINGS_CARD}><div style={{ color: '#64748B', fontSize: 8.5, letterSpacing: .9 }}>DATASETS LOADED</div>
+              <div style={{ color: '#60A5FA', fontSize: 12.5, fontWeight: 800, marginTop: 2 }}>
+                {healthLoading ? 'Loading...' : `${health?.datasets_loaded ?? 0} / ${health?.datasets_total ?? 0}`}
+              </div></div>
+            <div style={SETTINGS_CARD}><div style={{ color: '#64748B', fontSize: 8.5, letterSpacing: .9 }}>AUTHENTICATION</div>
+              <div style={{ color: authColor, fontSize: 12, fontWeight: 800, marginTop: 2 }}>{authLabel}</div></div>
+            <div style={SETTINGS_CARD}><div style={{ color: '#64748B', fontSize: 8.5, letterSpacing: .9 }}>BROKER COVERAGE</div>
+              <div style={{ fontSize: 10.5, fontWeight: 700, marginTop: 3 }}>
+                12 listed · <span style={{ color: '#22C55E' }}>{connectedCount} connected</span> ·{' '}
+                <span style={{ color: '#F59E0B' }}>{pendingCount} auth pending</span> ·{' '}
+                <span style={{ color: '#64748B' }}>{notIntegratedCount} CSV only</span>
+              </div></div>
+          </div>
 
-      {/* ── Broker Connections ────────────────────────────────────────── */}
-      <section>
-        <SectionHead
-          title="BROKER CONNECTIONS"
-          note="Read-only broker MCP connections · ORDER_EXECUTE is prohibited by platform policy"
-        />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <BrokerCard
-            name="Dhan"
-            logo="D"
-            status={dhanConnected ? 'CONNECTED' : 'DISCONNECTED'}
-            badge={dhanInfo?.requires_reauth
-              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
-              : <Badge label={MCP_PROVIDER_UI.dhan.badge} color="#60A5FA" />}
-            defaultOpen={!dhanConnected}
-          >
-            <McpConnectPanel
-              provider="dhan"
-              info={dhanInfo}
-              manifest={dhanManifest}
-              initialNotice={callbackNotice?.provider === 'dhan' ? callbackNotice : null}
-            />
-          </BrokerCard>
-          <BrokerCard
-            name="Zerodha Kite"
-            logo="Z"
-            status={kiteConnected ? 'CONNECTED' : 'DISCONNECTED'}
-            badge={kiteInfo?.requires_reauth
-              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
-              : <Badge label={MCP_PROVIDER_UI['zerodha-kite'].badge} color="#60A5FA" />}
-            defaultOpen={!kiteConnected}
-          >
-            <McpConnectPanel
-              provider="zerodha-kite"
-              info={kiteInfo}
-              manifest={kiteManifest}
-              initialNotice={callbackNotice?.provider === 'zerodha-kite' ? callbackNotice : null}
-            />
-          </BrokerCard>
-          <BrokerCard
-            name="HDFC Sky"
-            logo="H"
-            status={hdfcConnected ? 'CONNECTED' : 'DISCONNECTED'}
-            badge={hdfcInfo?.requires_reauth
-              ? <Badge label="REAUTH REQUIRED" color="#F59E0B" />
-              : <Badge label={MCP_PROVIDER_UI['hdfc-sky'].badge} color="#60A5FA" />}
-            defaultOpen={!hdfcConnected}
-          >
-            <McpConnectPanel
-              provider="hdfc-sky"
-              info={hdfcInfo}
-              manifest={hdfcManifest}
-            />
-          </BrokerCard>
-          {brokerManifests.filter(p => !(p.provider_id in MCP_PROVIDER_UI)).map(provider => (
-            <BrokerCard
-              key={provider.provider_id}
-              name={provider.display_name}
-              logo={provider.display_name.slice(0, 1).toUpperCase()}
-              badge={(
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Badge label="MANIFEST ONLY" color="#64748B" />
-                  <span style={{ color: '#475569', fontSize: 10 }}>
-                    {provider.licensing_state.toLowerCase().replace(/_/g, ' ')}
-                    {provider.capabilities.length > 0
-                      ? ` · ${provider.capabilities.length} documented capabilities (unvalidated)`
-                      : ' · no market capabilities advertised'}
-                  </span>
-                </div>
-              )}
-              expandable={!!provider.limitations?.length || !!provider.documentation_url}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <Row label="Provider ID" value={provider.provider_id} mono />
-                <Row label="Source Authority" value={provider.source_authority ?? '—'} />
-                <Row
-                  label="Auth Modes"
-                  value={(provider.auth_modes ?? []).join(', ') || '—'}
-                  mono
-                />
-                <Row
-                  label="Capabilities"
-                  value={provider.capabilities.length > 0 ? provider.capabilities.join(', ') : 'none advertised'}
-                />
-                {(provider.limitations ?? []).map((limitation, index) => (
-                  <div key={index} style={{ color: '#F59E0B', fontSize: 10, lineHeight: 1.4 }}>
-                    {limitation}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 0.85fr) minmax(0, 2.15fr)', gap: 9, alignItems: 'start' }}>
+            {/* Platform & policy */}
+            <div style={SETTINGS_CARD}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+                <h2 style={{ color: '#94A3B8', fontSize: 10, letterSpacing: 1.5, margin: 0 }}>PLATFORM &amp; SESSION</h2>
+                <span style={{ marginLeft: 'auto', color: '#64748B', fontSize: 9 }}>local / dev</span>
+              </div>
+              <div style={{ borderTop: '1px solid #182030' }}>
+                {[
+                  ['API transport', '/api · axios · Bearer when enabled'],
+                  ['Data pipeline', pipelineText],
+                  ['Alert delivery', 'Env-managed · Telegram bot'],
+                  ['Secrets', 'never exposed via API'],
+                  ['Data vault', 'encrypted · gitignored'],
+                  ['Active display', activeBrand],
+                ].map(([k, v]) => (
+                  <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '5px 2px', borderBottom: '1px solid #182030', fontSize: 10 }}>
+                    <span style={{ color: '#64748B', flexShrink: 0 }}>{k}</span>
+                    <span style={{ color: '#CBD5E1', fontWeight: 600, textAlign: 'right', wordBreak: 'break-word' }}>{v}</span>
                   </div>
                 ))}
-                {provider.documentation_url && (
-                  <a href={provider.documentation_url} target="_blank" rel="noreferrer"
-                    style={{ color: '#60A5FA', fontSize: 10 }}>
-                    Official documentation
-                  </a>
-                )}
               </div>
-            </BrokerCard>
-          ))}
-          <div style={{ ...CARD, padding: '12px 16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <span style={{ fontSize: 18 }}>F</span>
-              <div style={{ color: '#E2E8F0', fontWeight: 700, fontSize: 13 }}>CSV / File Import</div>
-              <div style={{ marginLeft: 'auto' }}>
-                <Badge label="ALWAYS ON" color="#22C55E" />
+              <div style={{ marginTop: 8, border: '1px solid #1E293B', background: '#0C111A', borderRadius: 6, padding: '7px 9px' }}>
+                <div style={{ color: '#94A3B8', fontWeight: 700, letterSpacing: 1, fontSize: 8.5, marginBottom: 5 }}>READ-ONLY &amp; DATA POLICY</div>
+                <p style={{ margin: '0 0 4px', color: '#64748B', fontSize: 9.5, lineHeight: 1.5 }}>
+                  <b style={{ color: '#94A3B8' }}>ORDER_EXECUTE is prohibited</b> — broker connections are read-only; trading, modification, cancellation and alert-creation tools are blocked at provider level.
+                </p>
+                <p style={{ margin: '0 0 4px', color: '#64748B', fontSize: 9.5, lineHeight: 1.5 }}>
+                  <b style={{ color: '#94A3B8' }}>Raw data is immutable.</b> Tokens and session IDs are encrypted at rest and never returned by status APIs.
+                </p>
+                <p style={{ margin: 0, color: '#64748B', fontSize: 9.5, lineHeight: 1.5 }}>
+                  <b style={{ color: '#94A3B8' }}>Pre-plot checkpoints</b> gate plotted layers. Failed checks hide the affected view instead of showing stale numbers.
+                </p>
+              </div>
+              <div style={{ marginTop: 8, border: '1px solid #1E3A5F', background: 'rgba(59,130,246,.06)', borderRadius: 6, padding: '7px 9px', color: '#8FA6C4', fontSize: 9, lineHeight: 1.5 }}>
+                <b style={{ color: '#93C5FD' }}>Integration rule:</b> official read-only sources only — 8 official hosted MCPs (Dhan, Zerodha Kite, HDFC Sky, Groww, Upstox, INDmoney, Kotak Neo, Motilal Oswal) and 3 official read-only Open APIs where no official MCP exists (Angel One SmartAPI, ICICI Securities Breeze, Paytm Money Open API). HDFC Sky MCP is separate from HDFC Securities InvestRight. SBIcap Securities publishes no public API/MCP, so it stays CSV import only. No community wrappers; order/alert tools are always blocked.
               </div>
             </div>
-            <div style={{ color: '#64748B', fontSize: 11 }}>
-              No broker API? Import holdings and trades CSV files from any broker export on the&nbsp;
-              <a href="/broker" style={{ color: '#3B82F6' }}>Broker page</a>.
-              {manifests.some(p => p.provider_id === 'csv-import')
-                ? ' CSV import is registered in the provider fabric.'
-                : ' Supported via platform file import.'}
+
+            {/* Broker catalog */}
+            <div style={SETTINGS_CARD}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7, flexWrap: 'wrap' }}>
+                <h2 style={{ color: '#94A3B8', fontSize: 10, letterSpacing: 1.5, margin: 0 }}>BROKER CONNECTIONS</h2>
+                <span style={{ color: '#64748B', fontSize: 9 }}>All 12 firms · alphabetical A–Z</span>
+                <div style={{ display: 'flex', gap: 3, marginLeft: 8 }}>
+                  {([
+                    ['all', `All 12`],
+                    ['connected', `Connected ${connectedCount}`],
+                    ['pending', `Auth pending ${pendingCount}`],
+                    ['not_integrated', `CSV only ${notIntegratedCount}`],
+                  ] as [BrokerFilter, string][]).map(([key, label]) => (
+                    <button key={key} data-testid={`broker-filter-${key}`} onClick={() => setBrokerFilter(key)} style={{
+                      border: `1px solid ${brokerFilter === key ? '#3B82F6' : '#263043'}`,
+                      color: brokerFilter === key ? '#93C5FD' : '#94A3B8',
+                      background: brokerFilter === key ? 'rgba(59,130,246,.12)' : 'transparent',
+                      borderRadius: 4, padding: '2px 7px', font: 'inherit', fontSize: 8.5, cursor: 'pointer', fontWeight: 600,
+                    }}>{label}</button>
+                  ))}
+                </div>
+                <input aria-label="Search broker firms" value={brokerSearch} onChange={e => setBrokerSearch(e.target.value)} placeholder="Search firm / legal entity"
+                  style={{ marginLeft: 'auto', background: '#0A0F18', border: '1px solid #263043', borderRadius: 4, color: '#94A3B8', font: 'inherit', fontSize: 9, padding: '3px 7px', width: 150, outline: 'none' }} />
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
+                  <thead>
+                    <tr style={{ color: '#64748B', fontSize: 8.5, letterSpacing: .7 }}>
+                      <th style={{ textAlign: 'left', padding: '4px 5px', width: '4%' }}>#</th>
+                      <th style={{ textAlign: 'left', padding: '4px 5px', width: '33%' }}>BROKER / LEGAL ENTITY</th>
+                      <th style={{ textAlign: 'left', padding: '4px 5px', width: '25%' }}>READ-ONLY INTEGRATION</th>
+                      <th style={{ textAlign: 'left', padding: '4px 5px', width: '13%' }}>STATUS</th>
+                      <th style={{ textAlign: 'right', padding: '4px 5px', width: '25%' }}>ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredBrokers.map(b => {
+                      const open = expandedBroker === b.provider
+                      return (
+                        <Fragment key={b.brand}>
+                          <tr data-testid={`broker-row-${b.brand}`} style={{ background: b.status === 'connected' ? 'rgba(34,197,94,.035)' : b.status === 'pending' ? 'rgba(245,158,11,.035)' : 'transparent' }}>
+                            <td style={{ ...TD, color: '#475569', fontWeight: 700 }}>{b.idx}</td>
+                            <td style={TD}>
+                              <div style={{ color: '#E2E8F0', fontWeight: 800, fontSize: 10.5 }}>{b.brand}</div>
+                              <div style={{ color: '#64748B', fontSize: 8.5, marginTop: 1 }}>{b.legal}</div>
+                            </td>
+                            <td style={TD}>
+                              {b.provider
+                                ? <Badge label={b.integration ?? 'READ-ONLY'} color={isApiProvider(b.provider) ? '#A78BFA' : '#60A5FA'} />
+                                : <Badge label={b.integration ?? 'CSV IMPORT ONLY'} color="#64748B" />}
+                              {b.integrationSub && <div style={{ color: '#64748B', fontSize: 8, marginTop: 2 }}>{b.integrationSub}</div>}
+                            </td>
+                            <td style={TD}>
+                              {b.status === 'connected' && <Badge label={b.info?.requires_reauth ? 'REAUTH REQUIRED' : 'CONNECTED'} color={b.info?.requires_reauth ? '#F59E0B' : '#22C55E'} />}
+                              {b.status === 'pending' && <Badge label={b.info?.requires_reauth ? 'REAUTH REQUIRED' : 'AUTH PENDING'} color="#F59E0B" />}
+                              {b.status === 'not_integrated' && <Badge label="CSV IMPORT ONLY" color="#64748B" />}
+                            </td>
+                            <td style={{ ...TD, textAlign: 'right' }}>
+                              {b.provider ? (
+                                <button data-testid={`broker-action-${b.provider}`} onClick={() => setExpandedBroker(prev => prev === b.provider ? null : b.provider)} style={SMALL_BTN}>
+                                  {open ? 'Close' : (b.connected ? `Manage ${b.brand}` : `Connect ${b.brand}`)}
+                                </button>
+                              ) : (
+                                <a href="/portfolio" data-testid="broker-action-csv" style={{ ...SMALL_BTN, textDecoration: 'none', display: 'inline-block' }}>Import CSV</a>
+                              )}
+                            </td>
+                          </tr>
+                          {open && b.provider && (
+                            <tr>
+                              <td colSpan={5} style={{ padding: '10px 12px', background: '#0A0D14', borderBottom: '1px solid #1E2332' }}>
+                                {isApiProvider(b.provider) ? (
+                                  <ApiConnectPanel
+                                    provider={b.provider}
+                                    info={integrationInfo(b.provider)}
+                                    manifest={manifestFor(b.provider)}
+                                  />
+                                ) : (
+                                  <McpConnectPanel
+                                    provider={b.provider}
+                                    info={integrationInfo(b.provider)}
+                                    manifest={manifestFor(b.provider)}
+                                    initialNotice={callbackNotice?.provider === b.provider ? callbackNotice : null}
+                                  />
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                    {filteredBrokers.length === 0 && (
+                      <tr><td colSpan={5} style={{ ...TD, color: '#64748B', textAlign: 'center', padding: 14 }}>No firms match this filter.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ display: 'flex', gap: 10, marginTop: 6, paddingTop: 6, borderTop: '1px solid #182030', color: '#64748B', fontSize: 8.5, flexWrap: 'wrap' }}>
+                <span><b style={{ color: '#94A3B8' }}>{connectedCount} connected</b> · {brokerStatus?.holdings_count ?? 0} holdings · last sync {brokerStatus?.last_synced ?? '—'}</span>
+                <span style={{ marginLeft: 'auto' }}>Official read-only MCP (8) + official read-only Open API (3) · SBIcap CSV only · no community wrappers · HDFC Sky MCP separate from InvestRight API</span>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </>
+      )}
 
+      {settingsTab === 'providers' && (
+        <>
       {/* ── Market Data Provider Fabric ──────────────────────────────── */}
       <section>
         <SectionHead
@@ -920,7 +1226,24 @@ export function SettingsPage() {
           )}
         </div>
       </section>
+          <div style={{ ...CARD, padding: '12px 14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <span style={{ color: '#E2E8F0', fontWeight: 700, fontSize: 12 }}>CSV / File Import</span>
+              <Badge label="ALWAYS ON" color="#22C55E" />
+            </div>
+            <div style={{ color: '#64748B', fontSize: 10.5 }}>
+              No broker API? Import holdings and trades CSV files from any broker export on the{' '}
+              <a href="/portfolio" style={{ color: '#60A5FA' }}>Portfolio → Ledger</a> tab.
+              {manifests.some(p => p.provider_id === 'csv-import')
+                ? ' CSV import is registered in the provider fabric.'
+                : ' Supported via platform file import.'}
+            </div>
+          </div>
+        </>
+      )}
 
+      {settingsTab === 'ai' && (
+        <>
       {/* ── AI Provider Chain ─────────────────────────────────────────── */}
       <section>
         <SectionHead
@@ -1022,7 +1345,11 @@ export function SettingsPage() {
           </div>
         </div>
       </section>
+        </>
+      )}
 
+      {settingsTab === 'notes' && (
+        <>
       {/* ── Platform Notes ────────────────────────────────────────────── */}
       <section>
         <SectionHead title="DATA & PLATFORM NOTES" />
@@ -1046,6 +1373,8 @@ export function SettingsPage() {
           />
         </div>
       </section>
+        </>
+      )}
     </div>
   )
 }

@@ -132,6 +132,32 @@ def get_provider_fabric() -> ProviderFabric:
                 logger.warning("[ProviderFabric] MCP provider not registered: %s", provider_id)
     except Exception as exc:  # noqa: BLE001 - fabric metadata must never break status
         logger.warning("[Broker] MCP provider-fabric connections unavailable: %s", type(exc).__name__)
+    try:
+        from engines.broker import rest_brokers
+        from engines.providers.fabric import ProviderConnection
+
+        manifest_ids = {manifest.provider_id for manifest in fabric.manifests()}
+        api_summary = rest_brokers.get_status_summary()
+        for provider_id, info in (api_summary.get("providers") or {}).items():
+            if not info.get("connected") or provider_id not in manifest_ids:
+                continue
+            try:
+                fabric.upsert_connection(ProviderConnection(
+                    connection_id=f"api-{provider_id}",
+                    provider_id=provider_id,
+                    display_name=f"{info.get('display_name') or provider_id} (read-only official API)",
+                    auth_state="VALID",
+                    connection_state="CONNECTED",
+                    credential_reference="local-encrypted-broker-api-auth",
+                    authorized_capabilities=frozenset(rest_brokers.provider_capabilities(provider_id)),
+                    entitlement_state="ENTITLED",
+                    health="HEALTHY",
+                    limitations=("Read-only official Open API endpoints only; order endpoints are not implemented.",),
+                ))
+            except ValueError:
+                logger.warning("[ProviderFabric] API provider not registered: %s", provider_id)
+    except Exception as exc:  # noqa: BLE001 - fabric metadata must never break status
+        logger.warning("[Broker] API provider-fabric connections unavailable: %s", type(exc).__name__)
     return fabric
 
 
@@ -325,6 +351,12 @@ def _rebuild_combined_snapshot(providers: Optional[list[str]] = None, extra: tup
             providers = list(mcp_broker.get_connected_connections().keys())
         except Exception:  # noqa: BLE001
             providers = []
+        try:
+            from engines.broker import rest_brokers
+
+            providers.extend(rest_brokers.get_connected_connections().keys())
+        except Exception:  # noqa: BLE001
+            pass
     order = list(dict.fromkeys([*providers, *extra]))
     hold_frames: list[pd.DataFrame] = []
     pos_frames: list[pd.DataFrame] = []
@@ -429,11 +461,9 @@ def _rebuild_portfolio_after_sync() -> None:
         logger.warning("[Broker] Portfolio rebuild after sync failed: %s", exc)
 
 
-def _sync_mcp_provider(mcp_broker, provider: str, connection: dict,
-                       import_trades: bool, from_date: str, to_date: str) -> dict:
-    display_name = mcp_broker.PROVIDER_LABELS.get(provider, provider)
+def _sync_adapter_provider(provider: str, display_name: str, adapter,
+                           import_trades: bool, from_date: str, to_date: str) -> dict:
     try:
-        adapter = mcp_broker.McpBrokerAdapter(connection)
         holdings = adapter.get_holdings()
         _save_holdings(holdings, broker=provider)
 
@@ -483,6 +513,24 @@ def _sync_mcp_provider(mcp_broker, provider: str, connection: dict,
         }
 
 
+def _sync_mcp_provider(mcp_broker, provider: str, connection: dict,
+                       import_trades: bool, from_date: str, to_date: str) -> dict:
+    display_name = mcp_broker.PROVIDER_LABELS.get(provider, provider)
+    return _sync_adapter_provider(
+        provider, display_name, mcp_broker.McpBrokerAdapter(connection),
+        import_trades, from_date, to_date,
+    )
+
+
+def _sync_api_provider(rest_brokers, provider: str, connection: dict,
+                       import_trades: bool, from_date: str, to_date: str) -> dict:
+    display_name = rest_brokers.PROVIDER_LABELS.get(provider, provider)
+    return _sync_adapter_provider(
+        provider, display_name, rest_brokers.RestBrokerAdapter(connection),
+        import_trades, from_date, to_date,
+    )
+
+
 def run(import_trades: bool = False,
         from_date: str = "",
         to_date: str = "",
@@ -496,21 +544,36 @@ def run(import_trades: bool = False,
     NO_CREDENTIALS, with top-level totals and per-provider ``providers`` rows.
     """
     mcp_broker = None
+    rest_brokers = None
     connected: dict[str, dict] = {}
+    api_connected: dict[str, dict] = {}
     try:
         from engines.broker import mcp_broker as _mcp_broker
         mcp_broker = _mcp_broker
         connected = mcp_broker.get_connected_connections()
     except Exception as exc:  # noqa: BLE001 - never break legacy REST path
         logger.warning("[Broker] MCP connection lookup failed: %s", type(exc).__name__)
+    try:
+        from engines.broker import rest_brokers as _rest_brokers
+        rest_brokers = _rest_brokers
+        api_connected = rest_brokers.get_connected_connections()
+    except Exception as exc:  # noqa: BLE001 - never break legacy REST path
+        logger.warning("[Broker] Official API connection lookup failed: %s", type(exc).__name__)
 
-    targets = [p for p in connected if p in (providers or connected.keys())]
-    if connected and targets:
-        result_rows = [
-            _sync_mcp_provider(mcp_broker, provider, connected[provider], import_trades, from_date, to_date)
-            for provider in targets
-        ]
-        _rebuild_combined_snapshot(list(connected.keys()))
+    all_connected = {**connected, **api_connected}
+    targets = [p for p in all_connected if p in (providers or all_connected.keys())]
+    if all_connected and targets:
+        result_rows = []
+        for provider in targets:
+            if provider in connected:
+                result_rows.append(_sync_mcp_provider(
+                    mcp_broker, provider, connected[provider], import_trades, from_date, to_date,
+                ))
+            else:
+                result_rows.append(_sync_api_provider(
+                    rest_brokers, provider, api_connected[provider], import_trades, from_date, to_date,
+                ))
+        _rebuild_combined_snapshot(list(all_connected.keys()))
         _rebuild_portfolio_after_sync()
         ok = [row for row in result_rows if row["status"] == "DONE"]
         failed = [row for row in result_rows if row["status"] != "DONE"]
@@ -523,11 +586,14 @@ def run(import_trades: bool = False,
         else:
             status = "DONE"
             error = ""
+        has_mcp = any(p in connected for p in targets)
+        has_api = any(p in api_connected for p in targets)
+        connection_mode = "mcp+api" if (has_mcp and has_api) else ("mcp" if has_mcp else "official_api")
         return {
             "status": status,
             "broker": targets[0] if len(targets) == 1 else "multi",
             "brokers": targets,
-            "connection_mode": "mcp",
+            "connection_mode": connection_mode,
             "holdings_count": sum(row["holdings_count"] for row in result_rows),
             "positions_count": sum(row["positions_count"] for row in result_rows),
             "trades_imported": sum(row["trades_imported"] for row in result_rows),
@@ -642,13 +708,30 @@ def _snapshot_stats(path: Path) -> tuple[int, Optional[str]]:
 
 
 def _mcp_status_summary() -> dict:
+    providers: dict = {}
+    active = None
     try:
         from engines.broker import mcp_broker
 
-        return mcp_broker.get_status_summary()
+        summary = mcp_broker.get_status_summary()
+        providers.update(summary.get("providers") or {})
+        active = summary.get("active_provider")
     except Exception as exc:  # noqa: BLE001 - MCP status must never break /status
         logger.warning("[Broker] MCP status unavailable: %s", type(exc).__name__)
-        return {"providers": {}, "active_provider": None}
+    try:
+        from engines.broker import rest_brokers
+
+        summary = rest_brokers.get_status_summary()
+        providers.update(summary.get("providers") or {})
+        if not active:
+            active = summary.get("active_provider")
+    except Exception as exc:  # noqa: BLE001 - API status must never break /status
+        logger.warning("[Broker] Official API status unavailable: %s", type(exc).__name__)
+    # Only one active provider across both stores: prefer the MCP active_provider
+    # when it is connected, otherwise the API active_provider.
+    for pid, info in providers.items():
+        info["active"] = bool(info.get("connected")) and pid == active
+    return {"providers": providers, "active_provider": active}
 
 
 def get_status() -> dict:
@@ -689,9 +772,10 @@ def get_status() -> dict:
     if mcp_connected:
         connected = True
         broker = active_provider or connected_mcp_ids[0]
-        connection_mode = "mcp"
+        active_mode = str((active_mcp or mcp_providers.get(broker) or {}).get("mode") or "mcp")
+        connection_mode = "official_api" if active_mode == "official_api" else "mcp"
         credentials_set_at = (active_mcp or mcp_providers.get(broker) or {}).get("connected_at")
-        fabric_mode = "MCP_CONNECTED"
+        fabric_mode = "OFFICIAL_API_CONNECTED" if connection_mode == "official_api" else "MCP_CONNECTED"
     elif creds is not None:
         connected = True
         broker = creds.get("broker")

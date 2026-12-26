@@ -1,5 +1,129 @@
 # CHANGELOG
 
+## 2026-12-26 - ALL-BROKER-INTEGRATIONS
+
+- **All 12 top Indian broking firms now integrated in Settings** (8 official read-only MCPs +
+  3 official read-only Open APIs + CSV-only SBIcap):
+  - New official MCPs: **Groww** (`mcp.groww.in`, OAuth 2.1 PKCE via `api.groww.in`; DCR
+    shared client redirects to a temporary local callback listener on `localhost:52155`;
+    session ~1 day), **Upstox** (`mcp.upstox.com`, OAuth 2.1 PKCE + refresh; daily re-auth),
+    **INDmoney** (`mcp.indmoney.com`, OAuth 2.1 PKCE + refresh, `portfolio:read`,
+    `client_secret_post`), **Kotak Neo** (`neo.kotaksecurities.com/mcp-server/mcp`,
+    5-char UCC → `get_login` link → QR scan → `validate_login`), **Motilal Oswal**
+    (`mcp.motilaloswal.com/mcp/`, `initiate_login` → `check_auth_status` → `mosl_get_holdings`).
+  - Groww/Upstox/INDmoney use dynamic `tools/list` discovery with a name-based read-only
+    guard; Kotak/Motilal use static allowlists (`mosl_place_order`/`mosl_modify_order`/
+    `mosl_cancel_order`/`mosl_position_conversion` blocked). All order/alert tools remain
+    unreachable; `ORDER_EXECUTE` stays blocked.
+  - New official Open API adapters (`engines/broker/rest_brokers.py`) for brokers without an
+    official MCP: **Angel One SmartAPI** (API key + client code + PIN + TOTP → daily JWT;
+    PIN/TOTP never stored; holdings/positions; `-EQ` suffix stripped), **ICICI Securities
+    Breeze** (AppKey + SecretKey + API session → `customerdetails` exchange + SHA256 checksum
+    signed `portfolioholdings`/`portfoliopositions`), **Paytm Money Open API** (API key/secret
+    + request_token → daily JWT; secret/request token discarded; holdings/positions).
+    Encrypted store `data/portfolio/broker_api_auth.json`; sessions expire at midnight IST.
+  - **SBIcap Securities** has no public API/MCP (verified) → Settings shows `CSV IMPORT ONLY`
+    with an Import CSV link to Portfolio → Ledger.
+- **Backend:** `mcp_broker.py` expanded to 8 MCP providers; generic `/mcp/{provider}/verify`,
+  `/mcp/{provider}/callback` (groww/upstox/indmoney), `/official-api/{provider}/connect|DELETE`;
+  `/broker/mcp/status` and `/broker/status` merge MCP + API providers; `sync_engine.run()`
+  syncs both stores (`connection_mode` `mcp` / `official_api` / `mcp+api`);
+  provider fabric manifests added for all 8 new connectable providers.
+- **Settings UI:** all 12 rows have integration badges (blue MCP / violet official API / grey
+  CSV-only), live statuses, expandable OAuth, login-link (HDFC Sky, Kotak Neo with UCC input,
+  Motilal Oswal) and official-API credential panels (password inputs, secrets never
+  redisplayed); callback notices extended to Groww/Upstox/INDmoney.
+- **Verification:** `tests/test_broker_mcp_expanded.py` 7 passed + `tests/test_rest_brokers.py`
+  5 passed + existing broker/MCP/security/fabric/portfolio suites passed; frontend
+  `SettingsPage.test.tsx` 16 passed, `tsc --noEmit` + oxlint clean; live metadata/DCR probes
+  confirmed Upstox (201), INDmoney (201), Groww (200 shared client), Motilal Oswal MCP
+  initialize/tools-list (28 tools) and Kotak Neo MCP initialize/tools-list (13 tools).
+- **Docs:** `docs/modules/BROKER_INTEGRATIONS_TOP12.md`, updated
+  `docs/modules/BROKER_MCP_CONNECTIONS.md` header.
+- **Open:** live account login/sync per broker requires owner credentials; ICICI Breeze stock
+  code → NSE symbol mapping; Groww local callback relay assumes backend and browser share the
+  same host; SBIcap CSV-only until an official API/MCP exists.
+
+## 2026-12-26 - UI-REDESIGN-AND-BACKFILL-PROGRESS
+
+- **Settings redesign:** `frontend/src/pages/SettingsPage.tsx` is now full-width/dense with
+  functional tabs (Brokers & Platform / Market Data Providers / AI Provider Chain / Platform
+  Notes), KPI rail, and a pre-listed top-12 Indian broking firm catalog in alphabetical order
+  (Angel One → Zerodha) with legal entities. **No clients column**; non-integrated firms are
+  disabled (`NO OFFICIAL MCP` / `Not integrated` / `Unavailable`); official read-only MCPs
+  (Dhan, Zerodha Kite, HDFC Sky) expand the existing `McpConnectPanel` inline and reflect live
+  `/broker/status`. HDFC Securities is labelled as connected via **HDFC Sky MCP** (separate
+  from its InvestRight Open API). Provider fabric, capability resolve, AI chain and notes kept.
+- **Data Control redesign:** `frontend/src/pages/DataControlPage.tsx` + `DataControlPage.css`
+  use the full width with compact rows/tables. Platform Health and RSI Cross Data Quality sit
+  side-by-side; Daily Pipeline uses a segmented stage strip with hover tooltips and one compact
+  stage table; backup status stays inline. Verbose logs open in a right side drawer (backfill
+  and backup) instead of inline row expansion; running backfill rows show Log + Stop.
+- **Backfill per-engine overall progress + ETA:** new `engines/common/run_progress.py` prints
+  structured `@@ENGINE_PROGRESS@@` markers. `backend/routers/data_ops.py` adds
+  `EngineProgressTracker` which aggregates phase/work-unit markers (window / quarter / batch /
+  symbol) with tqdm refinement, emits SSE `overall_progress` events (`pct`, phase,
+  done/total, elapsed, ETA, `eta_clock` IST, duration) and never regresses. Instrumented
+  financial results, shareholding, extended financials, valuation and stock-history engines.
+  Fixed `/api/data/run/pipeline_backup` route validation so backup runs stream SSE.
+- **Heat Map redesign:** `frontend/src/pages/HeatMapPage.tsx` renders **horizontal side-by-side
+  Current | Prior** maps at every width (horizontal scroll on narrow, never vertical stack)
+  with identical tile layout/sizes and one shared colour scale; Δ as tile text plus optional
+  `Δ pp` basis toggle; theme monospace fonts, custom dark tooltip, lighter sector/tile
+  separators; checkpoints collapsed to `Pass: x/y · Warn: z/y && Warnings (n)` with
+  expandable details; FAIL still blocks the affected map. Treemap now lays out in real CSS
+  pixels via ResizeObserver, fixing viewBox letterboxing in the narrower side-by-side panels.
+- **Verification:** new `tests/test_data_ops_progress.py` (7 passed incl. subprocess SSE);
+  targeted backend suite 49 passed + 1 pre-existing date-string assertion failure in
+  `test_financial_results_acquisition.py`; RSI Cross suite 58 passed; frontend Vitest 15 files
+  / 76 tests passed; `tsc --noEmit` + oxlint clean on changed files; live backend restarted
+  (port 8001), `/api/heatmap/overview` 200, `/api/data/run/shp_acquisition` SSE
+  verified with `overall_progress` start/marker/done frames; live browser checks clean.
+
+## 2026-12-26 - MARKET-HEATMAP-DATA-INTEGRITY
+
+- **Evidence-first Market Heat Map (ADR-029):** new `engines/analytics/heatmap_engine.py`
+  builds a three-map EOD snapshot (Stocks / Sectors / NIFTY 50) with 1D/1W/1M (20-session)
+  current-vs-prior windows, calendar alignment, ETF exclusion, Others (unclassified) bucket,
+  sector price / turnover-share Δ / directional-turnover (CMF Δ, labelled price-volume proxy)
+  and exact stock-level contribution rows. `backend/routers/heatmap.py` exposes
+  `/api/heatmap/overview|stocks|sectors|sectors/evidence|nifty50|checkpoints`; new
+  `frontend/src/pages/HeatMapPage.tsx` renders treemaps + click-to-evidence drawers and
+  checkpoint chips. Nav swaps Broker → Heat Map; `/broker` redirects to `/portfolio`,
+  broker export CSV upload moved into Portfolio → Ledger.
+- **FPI NSDL bug fixed (not stale-gated):** NSDL selection page dropdown is authoritative;
+  reports live on `fpi.nsdl.co.in` with abbreviated month filenames (`FIIInvestSector_Dec152026.html`).
+  Engine now discovers dropdown URLs with a session, rejects HTTP-200 WAF "Request Rejected"
+  pages, retries recovery dates. Backfill: 352 dates -> 2026-12-15 (one legacy 2012-12-31
+  remains in recovery); Jun-30-2026 parse matches existing totals exactly.
+- **NIFTY 50 official source:** `engines/rsi_cross/nifty.py` now uses NSE MCP
+  `get_index_history` (single MCP session chained ≤12-month chunks) -> nselib official API ->
+  cache; yfinance fallback removed; provenance sidecar `nifty50_daily.meta.json`; partial
+  MCP look-back merged over older cached history. Live verified 2026-12-24 close 25,280.40.
+- **Charts:** added `1m` (minute, lowercase) alongside 5M/15M/1H/1D/1W/1M/3M; uppercase `1M`
+  stays 1 Month and renders as `1Mo` in UI. Legacy yfinance intraday path remains behind
+  source-gate pending broker-MCP market-data replacement (NSE MCP has no historical intraday).
+- **Classification v5 + constituents:** new `engines/analytics/classification_refresh_engine.py`
+  enriches v4 from NSE index constituent `Industry` fields (100/106 lists): +672 symbols,
+  +562 mapped, +110 remaining OTHER; total 2,795; conservative ambiguous-industry map.
+  NIFTY 50 constituents refreshed (BSE added, WIPRO removed).
+- **Data checkpoints before plotting:** `engines/common/data_checkpoints.py` writes
+  `data/intelligence/data_checkpoints.json` (merged into heat-map snapshot): live
+  bulk/block NSE parity PASS (845/845, ₹34,214.15 cr), delivery parity PASS + coverage
+  40/40 PASS, FPI latest 2026-12-15 PASS, NIFTY 50 NSE MCP parity PASS, bhavcopy schema WARN
+  (compact 8-col archive), history coverage WARN (601 missing parquet files).
+- **Root-cause fixes:** rotation intelligence reads adjusted bhavcopy + official NIFTY 50
+  benchmark, price momentum from current 5D relative return, `combined_score` renormalised
+  without fillna(0), `rotation_signal` uses current FII-flow proxy + price momentum;
+  bulk/block engine gap-aware ≤30-day range chunks + backfill to 31,258 rows / 236 dates and
+  RETAIL fallback renamed UNCLASSIFIED; new delivery history backfill engine (44 sessions,
+  validated vs raw bhavcopy); raw bhavcopy acquisition schema preserves full UDiFF fields.
+- **Verification:** targeted backend tests 40 passed + RSI Cross suite 58 passed; frontend
+  `tsc --noEmit` clean, 15 files / 74 vitest tests passed; live backend restarted and
+  `/api/heatmap/*` endpoints + `/api/charts/ohlcv?timeframe=1m|1M` verified 200.
+- **Open:** raw 2026 bhavcopy full-schema backfill + adjusted/stock_history rebuild; broker
+  MCP intraday chart migration; 1 old FPI recovery date; NIFTY 50 MCP look-back merge note.
+
 ## 2026-12-25 - MULTI-BROKER-BOOKS-POSITIONS-REDESIGN
 
 - **Multi-broker sync (ADR-028, supersedes ADR-027's single active-sync-broker rule in part):**

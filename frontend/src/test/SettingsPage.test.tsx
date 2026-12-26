@@ -100,6 +100,38 @@ const DISCONNECTED_MCP = {
     provider: 'zerodha-kite', display_name: 'Zerodha Kite MCP', connected: false,
     requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
   },
+  groww: {
+    provider: 'groww', display_name: 'Groww MCP', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
+  },
+  upstox: {
+    provider: 'upstox', display_name: 'Upstox MCP', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
+  },
+  indmoney: {
+    provider: 'indmoney', display_name: 'INDmoney MCP', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
+  },
+  'kotak-neo': {
+    provider: 'kotak-neo', display_name: 'Kotak Neo MCP', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
+  },
+  'motilal-oswal': {
+    provider: 'motilal-oswal', display_name: 'Motilal Oswal MCP', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'mcp', active: false, last_error: null,
+  },
+  'angel-one': {
+    provider: 'angel-one', display_name: 'Angel One SmartAPI', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'official_api', active: false, last_error: null,
+  },
+  'icici-securities': {
+    provider: 'icici-securities', display_name: 'ICICI Securities Breeze', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'official_api', active: false, last_error: null,
+  },
+  'paytm-money': {
+    provider: 'paytm-money', display_name: 'Paytm Money Open API', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'official_api', active: false, last_error: null,
+  },
 }
 
 function mockApi(options: { brokerStatus?: Record<string, unknown>; verifyConnected?: boolean } = {}) {
@@ -191,10 +223,81 @@ function mockApi(options: { brokerStatus?: Record<string, unknown>; verifyConnec
           : { provider: 'hdfc-sky', connected: false, pending: true, message: 'Waiting for HDFC Sky login to complete.' },
       })
     }
+    if (url === '/broker/mcp/groww/connect') {
+      return Promise.resolve({
+        data: {
+          provider: 'groww', connected: false, mode: 'oauth',
+          auth_url: 'https://groww.in/oauth/authorize?client_id=groww-client&state=groww-state',
+          expires_in: 900,
+          message: 'Open the Groww OAuth page, finish login/consent, then return here.',
+        },
+      })
+    }
+    if (url === '/broker/mcp/upstox/connect') {
+      return Promise.resolve({
+        data: {
+          provider: 'upstox', connected: false, mode: 'oauth',
+          auth_url: 'https://mcp.upstox.com/authorize?client_id=up-client&state=up-state',
+          expires_in: 900,
+          message: 'Open the Upstox OAuth page, finish login/consent, then return here.',
+        },
+      })
+    }
+    if (url === '/broker/mcp/indmoney/connect') {
+      return Promise.resolve({
+        data: {
+          provider: 'indmoney', connected: false, mode: 'oauth',
+          auth_url: 'https://mcp.indmoney.com/authorize?client_id=ind-client&state=ind-state',
+          expires_in: 900,
+          message: 'Open the INDmoney OAuth page, finish sign-in/consent, then return here.',
+        },
+      })
+    }
+    if (url === '/broker/mcp/kotak-neo/connect') {
+      return Promise.resolve({
+        data: {
+          provider: 'kotak-neo', connected: false, mode: 'login_link',
+          auth_url: 'https://neo.kotaksecurities.com/web/login?token=kotak-token',
+          expires_in: 900,
+          message: 'Open the Kotak Neo login link, scan the QR, then click Verify login.',
+        },
+      })
+    }
+    if (url === '/broker/mcp/kotak-neo/verify') {
+      return Promise.resolve({
+        data: options.verifyConnected
+          ? { provider: 'kotak-neo', connected: true, holdings_count: 2 }
+          : { provider: 'kotak-neo', connected: false, pending: true, message: 'Waiting for Kotak Neo QR login.' },
+      })
+    }
+    if (url === '/broker/mcp/motilal-oswal/connect') {
+      return Promise.resolve({
+        data: {
+          provider: 'motilal-oswal', connected: false, mode: 'login_link',
+          auth_url: 'https://invest.motilaloswal.com/openapi/login?session=mo-session',
+          expires_in: 900,
+          message: 'Open the Motilal Oswal login link, finish login, then click Verify login.',
+        },
+      })
+    }
+    if (url === '/broker/mcp/motilal-oswal/verify') {
+      return Promise.resolve({
+        data: options.verifyConnected
+          ? { provider: 'motilal-oswal', connected: true, holdings_count: 2 }
+          : { provider: 'motilal-oswal', connected: false, pending: true, message: 'Waiting for Motilal Oswal login.' },
+      })
+    }
+    if (url.startsWith('/broker/official-api/') && url.endsWith('/connect')) {
+      const provider = url.split('/')[3]
+      return Promise.resolve({
+        data: { provider, connected: true, holdings_count: 2, mode: 'official_api' },
+      })
+    }
     return Promise.reject(new Error(`unexpected POST ${url}`))
   })
   apiMock.delete.mockImplementation((url: string) => {
     if (startswith(url, '/broker/mcp/')) return Promise.resolve({ data: { status: 'DISCONNECTED' } })
+    if (startswith(url, '/broker/official-api/')) return Promise.resolve({ data: { status: 'DISCONNECTED' } })
     return Promise.reject(new Error(`unexpected DELETE ${url}`))
   })
 }
@@ -224,27 +327,71 @@ afterEach(() => {
 })
 
 describe('SettingsPage functional revamp', () => {
-  it('renders live platform status, AI provider chain and provider fabric without stale hardcoded config', async () => {
+  it('renders live platform status, top-12 broker catalog, AI provider chain and provider fabric', async () => {
     renderSettings()
 
-    expect((await screen.findAllByText('OpenCodeGo')).length).toBeGreaterThan(0)
-    expect(screen.getByText('deepseek-v4.1-flash')).toBeInTheDocument()
-    expect(screen.getByText('Nvidia')).toBeInTheDocument()
-    expect(screen.getByText('nvidia/nemotron-3.5-lightning-30b-a3b')).toBeInTheDocument()
-    expect(screen.getByText(/2 of 3 providers configured/)).toBeInTheDocument()
-    expect(screen.getByText('41 / 43')).toBeInTheDocument()
+    // Default Brokers & Platform tab: KPI rail + compact platform panel + alphabetical top-12 catalog.
+    expect(await screen.findByText('41 / 43')).toBeInTheDocument()
     expect(screen.getByText('DISABLED (local/dev)')).toBeInTheDocument()
     expect(screen.getByText(/DONE · last 2026-12-25 00:33:45 IST · next 2026-12-25 18:00 IST/)).toBeInTheDocument()
 
-    // Broker MCP cards for all three supported brokers (no manifest-only cards left).
+    const rows = await screen.findAllByTestId(/^broker-row-/)
+    expect(rows.map(r => r.getAttribute('data-testid'))).toEqual([
+      'broker-row-Angel One', 'broker-row-Dhan', 'broker-row-Groww', 'broker-row-HDFC Securities',
+      'broker-row-ICICI Securities', 'broker-row-INDmoney', 'broker-row-Kotak Securities',
+      'broker-row-Motilal Oswal', 'broker-row-Paytm Money', 'broker-row-SBIcap Securities',
+      'broker-row-Upstox', 'broker-row-Zerodha',
+    ])
+    expect(screen.getByText('HDFC Securities Ltd.')).toBeInTheDocument()
+    expect(screen.getByText('Raise Securities Pvt. Ltd.')).toBeInTheDocument()
+    expect(screen.queryByText(/clients/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Sky platform · separate from InvestRight API')).toBeInTheDocument()
+    // All 12 firms are integrated: 8 official MCPs, 3 official Open APIs, and SBIcap CSV-only.
+    for (const label of [
+      'GROWW MCP · OAUTH 2.1', 'UPSTOX MCP · OAUTH 2.1', 'INDMONEY MCP · OAUTH 2.1',
+      'KOTAK NEO MCP · QR LOGIN', 'MO MCP · LOGIN LINK',
+      'SMARTAPI · READ-ONLY API', 'BREEZE API · READ-ONLY', 'PAYTM OPEN API · READ-ONLY',
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+    const sbicapRow = screen.getByTestId('broker-row-SBIcap Securities')
+    expect(sbicapRow.textContent).toContain('CSV IMPORT ONLY')
+    expect(sbicapRow.textContent).toContain('No official API/MCP published')
+    expect(screen.getByTestId('broker-action-csv')).toHaveAttribute('href', '/portfolio')
+    expect(screen.queryByText('NO OFFICIAL MCP')).not.toBeInTheDocument()
+    // Connectable rows expose connect actions for every integrated firm.
+    for (const provider of [
+      'groww', 'upstox', 'indmoney', 'kotak-neo', 'motilal-oswal',
+      'angel-one', 'icici-securities', 'paytm-money',
+    ]) {
+      expect(screen.getByTestId(`broker-action-${provider}`)).toBeInTheDocument()
+    }
+
+    // Supported brokers expand their existing MCP connect panels on demand.
+    fireEvent.click(screen.getByTestId('broker-action-dhan'))
     expect(screen.getByRole('button', { name: 'Connect with Dhan MCP' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('broker-action-dhan'))
+    fireEvent.click(screen.getByTestId('broker-action-zerodha-kite'))
     expect(screen.getByRole('button', { name: 'Connect with Zerodha Kite MCP' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('broker-action-zerodha-kite'))
+    fireEvent.click(screen.getByTestId('broker-action-hdfc-sky'))
     expect(screen.getByRole('button', { name: 'Connect with HDFC Sky MCP' })).toBeInTheDocument()
+
+    // Provider fabric tab keeps its existing resolve UI.
+    fireEvent.click(screen.getByTestId('settings-tab-providers'))
     expect(screen.getByText('DhanHQ')).toBeInTheDocument()
     expect(screen.getAllByText('HDFC Sky (MCP / Open API)').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Zerodha Kite (Connect / MCP)').length).toBeGreaterThan(0)
     expect(screen.queryByText('MANIFEST ONLY')).not.toBeInTheDocument()
     expect(screen.getAllByText(/ORDER_EXECUTE is prohibited by the current platform scope/).length).toBeGreaterThan(0)
+
+    // AI provider chain tab.
+    fireEvent.click(screen.getByTestId('settings-tab-ai'))
+    expect((await screen.findAllByText('OpenCodeGo')).length).toBeGreaterThan(0)
+    expect(screen.getByText('deepseek-v4.1-flash')).toBeInTheDocument()
+    expect(screen.getByText('Nvidia')).toBeInTheDocument()
+    expect(screen.getByText('nvidia/nemotron-3.5-lightning-30b-a3b')).toBeInTheDocument()
+    expect(screen.getByText(/2 of 3 providers configured/)).toBeInTheDocument()
     expect(screen.getByText('RESEARCH READY')).toBeInTheDocument()
     expect(screen.getByText('MCP DISABLED')).toBeInTheDocument()
 
@@ -256,10 +403,11 @@ describe('SettingsPage functional revamp', () => {
     expect(screen.queryByText(/localhost:8001/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/100,000 tokens/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/10 alert types/i)).not.toBeInTheDocument()
-  })
+  }, 20000)
 
   it('resolves a market-data capability through the provider fabric', async () => {
     renderSettings()
+    fireEvent.click(screen.getByTestId('settings-tab-providers'))
     await screen.findByText('DhanHQ')
 
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
@@ -273,6 +421,7 @@ describe('SettingsPage functional revamp', () => {
 
   it('starts the Dhan MCP OAuth flow and opens the authorization page', async () => {
     renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-dhan'))
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect with Dhan MCP' }))
 
@@ -293,6 +442,7 @@ describe('SettingsPage functional revamp', () => {
 
   it('starts the Zerodha Kite MCP OAuth flow and opens the authorization page', async () => {
     renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-zerodha-kite'))
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect with Zerodha Kite MCP' }))
 
@@ -323,6 +473,7 @@ describe('SettingsPage functional revamp', () => {
     vi.clearAllMocks()
     vi.spyOn(window, 'open').mockImplementation(() => null)
     renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-hdfc-sky'))
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect with HDFC Sky MCP' }))
 
@@ -350,6 +501,174 @@ describe('SettingsPage functional revamp', () => {
     expect(await screen.findByText('Dhan MCP connected.')).toBeInTheDocument()
   })
 
+  it('starts the Groww OAuth flow and shows the Groww connect panel', async () => {
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-groww'))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect with Groww MCP' }))
+
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/mcp/groww/connect', undefined, { params: undefined })
+    })
+    expect(window.open).toHaveBeenCalledWith(
+      'https://groww.in/oauth/authorize?client_id=groww-client&state=groww-state',
+      '_blank',
+      'noopener,noreferrer',
+    )
+    expect(await screen.findByText(/Open the Groww OAuth page/)).toBeInTheDocument()
+    expect(screen.getByText(/Only discovered read-only portfolio tools are called/)).toBeInTheDocument()
+  })
+
+  it('starts Upstox and INDmoney OAuth flows with read-only descriptions', async () => {
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-upstox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect with Upstox MCP' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/mcp/upstox/connect', undefined, { params: undefined })
+    })
+    expect(window.open).toHaveBeenCalledWith(
+      'https://mcp.upstox.com/authorize?client_id=up-client&state=up-state', '_blank', 'noopener,noreferrer',
+    )
+    expect(await screen.findByText(/Open the Upstox OAuth page/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('broker-action-indmoney'))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect with INDmoney MCP' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/mcp/indmoney/connect', undefined, { params: undefined })
+    })
+    expect(window.open).toHaveBeenCalledWith(
+      'https://mcp.indmoney.com/authorize?client_id=ind-client&state=ind-state', '_blank', 'noopener,noreferrer',
+    )
+    expect(await screen.findByText(/Open the INDmoney OAuth page/)).toBeInTheDocument()
+    expect(screen.getByText(/Read-only by design — no trade, transfer or setting-change capability exists/)).toBeInTheDocument()
+  })
+
+  it('starts Kotak Neo login with the 5-character UCC and verifies the QR login', async () => {
+    mockApi({ verifyConnected: true })
+    vi.clearAllMocks()
+    vi.spyOn(window, 'open').mockImplementation(() => null)
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-kotak-neo'))
+
+    fireEvent.change(screen.getByTestId('kotak-ucc-input'), { target: { value: 'ab12c' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start Kotak Neo login' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith(
+        '/broker/mcp/kotak-neo/connect', { ucc: 'AB12C' }, { params: undefined },
+      )
+    })
+    expect(window.open).toHaveBeenCalledWith(
+      'https://neo.kotaksecurities.com/web/login?token=kotak-token', '_blank', 'noopener,noreferrer',
+    )
+    const verifyBtn = await screen.findByRole('button', { name: 'Verify login' })
+    fireEvent.click(verifyBtn)
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/mcp/kotak-neo/verify')
+    })
+    expect(await screen.findByText('Kotak Neo MCP connected · 2 holdings.')).toBeInTheDocument()
+  })
+
+  it('rejects Kotak Neo login without a valid UCC before calling the API', async () => {
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-kotak-neo'))
+    fireEvent.change(screen.getByTestId('kotak-ucc-input'), { target: { value: 'AB' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start Kotak Neo login' }))
+    expect(await screen.findByText(/requires your 5-character UCC/)).toBeInTheDocument()
+    expect(apiMock.post).not.toHaveBeenCalled()
+  })
+
+  it('starts Motilal Oswal login-link flow and verifies login', async () => {
+    mockApi({ verifyConnected: true })
+    vi.clearAllMocks()
+    vi.spyOn(window, 'open').mockImplementation(() => null)
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-motilal-oswal'))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect with Motilal Oswal MCP' }))
+
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/mcp/motilal-oswal/connect', undefined, { params: undefined })
+    })
+    expect(window.open).toHaveBeenCalledWith(
+      'https://invest.motilaloswal.com/openapi/login?session=mo-session', '_blank', 'noopener,noreferrer',
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify login' }))
+    expect(await screen.findByText('Motilal Oswal MCP connected · 2 holdings.')).toBeInTheDocument()
+    expect(screen.getByText(/Strict read-only allowlist/)).toBeInTheDocument()
+  })
+
+  it('connects Angel One through the official read-only SmartAPI form', async () => {
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-angel-one'))
+    expect(screen.getByText(/Angel One has no official MCP server/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'akey' } })
+    fireEvent.change(screen.getByLabelText('Client code'), { target: { value: 'A123456' } })
+    fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '1234' } })
+    fireEvent.change(screen.getByLabelText('TOTP code'), { target: { value: '654321' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Angel One SmartAPI' }))
+
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/official-api/angel-one/connect', {
+        api_key: 'akey', client_id: 'A123456', pin: '1234', totp: '654321',
+      })
+    })
+    expect(await screen.findByText('Angel One SmartAPI connected · 2 holdings.')).toBeInTheDocument()
+    expect(screen.getByText(/PIN and TOTP are used once/)).toBeInTheDocument()
+  })
+
+  it('connects ICICI Securities Breeze and Paytm Money Open API forms', async () => {
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-icici-securities'))
+    fireEvent.change(screen.getByLabelText('AppKey'), { target: { value: 'appkey' } })
+    fireEvent.change(screen.getByLabelText('SecretKey'), { target: { value: 'secretkey' } })
+    fireEvent.change(screen.getByLabelText('API session token'), { target: { value: 'apisession' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect ICICI Securities Breeze' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/official-api/icici-securities/connect', {
+        app_key: 'appkey', secret_key: 'secretkey', session_token: 'apisession',
+      })
+    })
+    expect(await screen.findByText('ICICI Securities Breeze connected · 2 holdings.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('broker-action-paytm-money'))
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'pmkey' } })
+    fireEvent.change(screen.getByLabelText('API secret'), { target: { value: 'pmsecret' } })
+    fireEvent.change(screen.getByLabelText('Request token'), { target: { value: 'pmrequest' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Paytm Money Open API' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/official-api/paytm-money/connect', {
+        api_key: 'pmkey', api_secret: 'pmsecret', request_token: 'pmrequest',
+      })
+    })
+    expect(await screen.findByText('Paytm Money Open API connected · 2 holdings.')).toBeInTheDocument()
+  })
+
+  it('shows connected official API state and disconnects it', async () => {
+    mockApi({
+      brokerStatus: {
+        connected: true, broker: 'angel-one', connection_mode: 'official_api', mcp_active_provider: 'angel-one',
+        mcp_connections: {
+          ...DISCONNECTED_MCP,
+          'angel-one': {
+            provider: 'angel-one', display_name: 'Angel One SmartAPI', connected: true, requires_reauth: false,
+            connected_at: '2026-12-26T10:00:00', validated_at: '2026-12-26T10:00:00',
+            mode: 'official_api', active: true, last_error: null,
+          },
+        },
+      },
+    })
+    vi.clearAllMocks()
+    vi.spyOn(window, 'open').mockImplementation(() => null)
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-angel-one'))
+    expect(await screen.findByText('read-only official API')).toBeInTheDocument()
+    expect(screen.getByText('ACTIVE SYNC BROKER')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => {
+      expect(apiMock.delete).toHaveBeenCalledWith('/broker/official-api/angel-one')
+    })
+    expect(await screen.findByText('Angel One SmartAPI disconnected.')).toBeInTheDocument()
+  })
+
   it('shows connected MCP broker state and disconnects the active provider', async () => {
     mockApi({
       brokerStatus: {
@@ -367,6 +686,7 @@ describe('SettingsPage functional revamp', () => {
     vi.clearAllMocks()
     vi.spyOn(window, 'open').mockImplementation(() => null)
     renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-dhan'))
 
     expect(await screen.findByRole('button', { name: 'Reconnect Dhan MCP' })).toBeInTheDocument()
     expect(screen.getByText('ACTIVE SYNC BROKER')).toBeInTheDocument()

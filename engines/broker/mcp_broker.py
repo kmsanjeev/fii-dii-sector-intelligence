@@ -38,11 +38,12 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
@@ -73,17 +74,54 @@ HDFC_USER_AGENT = (
 )
 HDFC_LOGIN_URL_RE = re.compile(r"https://developer\.hdfcsky\.com/oapi/v1/login\?[^\s,\"']+")
 
+# Groww MCP (OAuth 2.1 + PKCE; auth server https://api.groww.in). Groww's
+# registration endpoint issues a shared client whose registered redirect is the
+# documented local mcp-remote callback http://localhost:52155/oauth/callback.
+GROWW_MCP_URL = "https://mcp.groww.in/mcp"
+GROWW_OAUTH_AUTHORIZE = "https://groww.in/oauth/authorize"
+GROWW_OAUTH_TOKEN = "https://api.groww.in/oauth2/v1/token"
+GROWW_OAUTH_REGISTER = "https://api.groww.in/oauth2/v1/register"
+GROWW_LOCAL_CALLBACK_PORT = 52155
+GROWW_LOCAL_REDIRECT_URI = f"http://localhost:{GROWW_LOCAL_CALLBACK_PORT}/oauth/callback"
+
+# Upstox official hosted MCP (read-only by design; daily re-authorization).
+UPSTOX_MCP_URL = "https://mcp.upstox.com/mcp"
+UPSTOX_OAUTH_AUTHORIZE = "https://mcp.upstox.com/authorize"
+UPSTOX_OAUTH_TOKEN = "https://mcp.upstox.com/token"
+UPSTOX_OAUTH_REGISTER = "https://mcp.upstox.com/register"
+
+# INDmoney official hosted MCP (read-only by design; OAuth at mcp.indmoney.com).
+INDMONEY_MCP_URL = "https://mcp.indmoney.com/mcp"
+INDMONEY_OAUTH_AUTHORIZE = "https://mcp.indmoney.com/authorize"
+INDMONEY_OAUTH_TOKEN = "https://mcp.indmoney.com/token"
+INDMONEY_OAUTH_REGISTER = "https://mcp.indmoney.com/register"
+
+# Kotak Neo official hosted MCP (read-only tools; UCC + QR web login).
+KOTAK_MCP_URL = "https://neo.kotaksecurities.com/mcp-server/mcp"
+
+# Motilal Oswal official hosted MCP (mosl-openapi-mcp-server; login link).
+MOSL_MCP_URL = "https://mcp.motilaloswal.com/mcp/"
+
 MCP_PROTOCOL_VERSION = "2025-03-26"
 MCP_HTTP_TIMEOUT_S = 45
 PENDING_TTL_S = 15 * 60
 TOKEN_REFRESH_MARGIN_S = 90
 
-SUPPORTED_PROVIDERS = ("dhan", "hdfc-sky", "zerodha-kite")
+SUPPORTED_PROVIDERS = (
+    "dhan", "hdfc-sky", "zerodha-kite",
+    "groww", "upstox", "indmoney", "kotak-neo", "motilal-oswal",
+)
 PROVIDER_LABELS = {
     "dhan": "Dhan MCP",
     "hdfc-sky": "HDFC Sky MCP",
     "zerodha-kite": "Zerodha Kite MCP",
+    "groww": "Groww MCP",
+    "upstox": "Upstox MCP",
+    "indmoney": "INDmoney MCP",
+    "kotak-neo": "Kotak Neo MCP",
+    "motilal-oswal": "Motilal Oswal MCP",
 }
+LOGIN_LINK_PROVIDERS = ("hdfc-sky", "kotak-neo", "motilal-oswal")
 
 # OAuth 2.1 (PKCE + dynamic client registration) configuration for the
 # authorization-code providers. Redirect URI is ``<public base>/api/broker/mcp/
@@ -116,6 +154,67 @@ OAUTH_PROVIDERS: dict[str, dict] = {
         "supports_refresh": False,
         "expires_in_default": 3600,
         "connect_message": "Open the Zerodha Kite OAuth page, finish consent and Kite login, then return here.",
+    },
+    "groww": {
+        "label": "Groww",
+        "mcp_url": GROWW_MCP_URL,
+        "authorize_url": GROWW_OAUTH_AUTHORIZE,
+        "token_url": GROWW_OAUTH_TOKEN,
+        "register_url": GROWW_OAUTH_REGISTER,
+        "scope": None,
+        "registration_payload": {
+            "grant_types": ["authorization_code"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "client_secret_basic",
+        },
+        "token_auth": "client_secret_basic",
+        "supports_refresh": False,
+        "expires_in_default": 86400,
+        "local_callback": True,
+        "connect_message": (
+            "Open the Groww OAuth page, finish login/consent, then return here. "
+            "Groww redirects to the local callback on port 52155; the session lasts about a day."
+        ),
+    },
+    "upstox": {
+        "label": "Upstox",
+        "mcp_url": UPSTOX_MCP_URL,
+        "authorize_url": UPSTOX_OAUTH_AUTHORIZE,
+        "token_url": UPSTOX_OAUTH_TOKEN,
+        "register_url": UPSTOX_OAUTH_REGISTER,
+        "scope": None,
+        "registration_payload": {
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        },
+        "token_auth": "none",
+        "supports_refresh": True,
+        "expires_in_default": 86400,
+        "connect_message": (
+            "Open the Upstox OAuth page, finish login/consent, then return here. "
+            "Upstox MCP is read-only and requires daily re-authorization."
+        ),
+    },
+    "indmoney": {
+        "label": "INDmoney",
+        "mcp_url": INDMONEY_MCP_URL,
+        "authorize_url": INDMONEY_OAUTH_AUTHORIZE,
+        "token_url": INDMONEY_OAUTH_TOKEN,
+        "register_url": INDMONEY_OAUTH_REGISTER,
+        "scope": "portfolio:read",
+        "registration_payload": {
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "client_secret_post",
+        },
+        "token_auth": "client_secret_post",
+        "supports_refresh": True,
+        "expires_in_default": 3600,
+        "connect_message": (
+            "Open the INDmoney OAuth page, finish sign-in/consent (mobile + OTP + MPIN), "
+            "then return here. INDmoney MCP is read-only."
+        ),
     },
 }
 
@@ -175,6 +274,47 @@ KITE_BLOCKED_MODES: dict[str, frozenset[str]] = {
     "session": frozenset({"logout"}),
 }
 
+# Kotak Neo MCP read-only tools. Login/validate tools are used internally while
+# connecting and are not exposed as data tools; the server has no order tools.
+KOTAK_READ_ONLY_TOOLS = frozenset({
+    "get_holdings", "get_positions", "get_limits", "get_margin", "get_quote",
+    "get_order_book", "get_trade_book", "get_order_history", "search_instrument",
+    "get_research",
+})
+KOTAK_BLOCKED_TOOLS = frozenset({"get_logout"})
+
+# Motilal Oswal MCP (mosl-openapi-mcp-server). Strict read-only allowlist:
+# order placement/modification/cancellation and position conversion are blocked.
+MOSL_READ_ONLY_TOOLS = frozenset({
+    "mosl_get_profile", "mosl_get_orderbook", "mosl_get_tradebook",
+    "mosl_get_holdings", "mosl_get_positions", "mosl_get_ltp",
+    "mosl_search_scrips", "mosl_get_position_detail", "mosl_get_order_detail",
+    "mosl_get_trade_detail", "mosl_get_dpr_values", "mosl_get_dpr_csv",
+    "mosl_get_eod_data", "mosl_get_eod_csv", "mosl_get_index_data",
+    "mosl_get_index_data_csv", "mosl_get_index_ltp", "mosl_get_scrip_master_csv",
+    "mosl_get_scripcode", "mosl_get_margin_summary", "mosl_get_margin_detail",
+})
+MOSL_BLOCKED_TOOLS = frozenset({
+    "mosl_place_order", "mosl_modify_order", "mosl_cancel_order",
+    "mosl_position_conversion", "mosl_logout",
+})
+
+# Dynamic read-only discovery for OAuth MCP servers whose tool names are only
+# visible after authorization (Groww / Upstox / INDmoney). Only tools whose
+# names match a read-only portfolio pattern and contain no mutating verb may be
+# called; auth/order/alert/GTT tools never pass this guard.
+_READ_TOOL_MUTATING_RE = re.compile(
+    r"(?:place|modify|cancel|delete|create|update|exit|square|convert|buy|sell|"
+    r"gtt|alert|invest|pause|redeem|add_|remove_|watchlist|logout|login|subscribe|"
+    r"transfer|withdraw|redeem|switch|start_|stop_)",
+    re.I,
+)
+_HOLDINGS_TOOL_RE = re.compile(r"holdings?", re.I)
+_POSITIONS_TOOL_RE = re.compile(r"positions?", re.I)
+_TRADES_TOOL_RE = re.compile(r"(?:trades?|trade_?book|order_?history|orders?$)", re.I)
+
+DYNAMIC_OAUTH_PROVIDERS = ("groww", "upstox", "indmoney")
+
 DHAN_MCP_FABRIC_CAPABILITIES = frozenset({
     Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
     Capability.TRADES, Capability.ORDER_HISTORY,
@@ -184,6 +324,24 @@ HDFC_MCP_FABRIC_CAPABILITIES = frozenset({
     Capability.ORDER_HISTORY,
 })
 KITE_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.TRADES, Capability.ORDER_HISTORY,
+})
+GROWW_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS,
+})
+UPSTOX_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.ORDER_HISTORY,
+})
+INDMONEY_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS,
+})
+KOTAK_MCP_FABRIC_CAPABILITIES = frozenset({
+    Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
+    Capability.ORDER_HISTORY,
+})
+MOSL_MCP_FABRIC_CAPABILITIES = frozenset({
     Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
     Capability.TRADES, Capability.ORDER_HISTORY,
 })
@@ -239,6 +397,10 @@ def allowed_tools(provider: str) -> frozenset[str]:
         return HDFC_READ_ONLY_TOOLS
     if provider == "zerodha-kite":
         return KITE_READ_ONLY_TOOLS
+    if provider == "kotak-neo":
+        return KOTAK_READ_ONLY_TOOLS
+    if provider == "motilal-oswal":
+        return MOSL_READ_ONLY_TOOLS
     return frozenset()
 
 
@@ -249,7 +411,38 @@ def provider_capabilities(provider: str) -> frozenset[Capability]:
         return HDFC_MCP_FABRIC_CAPABILITIES
     if provider == "zerodha-kite":
         return KITE_MCP_FABRIC_CAPABILITIES
+    if provider == "groww":
+        return GROWW_MCP_FABRIC_CAPABILITIES
+    if provider == "upstox":
+        return UPSTOX_MCP_FABRIC_CAPABILITIES
+    if provider == "indmoney":
+        return INDMONEY_MCP_FABRIC_CAPABILITIES
+    if provider == "kotak-neo":
+        return KOTAK_MCP_FABRIC_CAPABILITIES
+    if provider == "motilal-oswal":
+        return MOSL_MCP_FABRIC_CAPABILITIES
     return frozenset()
+
+
+def is_allowed_read_tool(provider: str, tool: str) -> bool:
+    """True only for read-only data tools of a supported broker MCP."""
+    name = str(tool or "").strip()
+    if not name:
+        return False
+    if provider in DYNAMIC_OAUTH_PROVIDERS:
+        if _READ_TOOL_MUTATING_RE.search(name):
+            return False
+        return bool(
+            _HOLDINGS_TOOL_RE.search(name)
+            or _POSITIONS_TOOL_RE.search(name)
+            or _TRADES_TOOL_RE.search(name)
+            or re.search(r"(?:funds?|margins?|profile|watchlist$|portfolio_summary|networth)", name, re.I)
+        )
+    if provider == "kotak-neo":
+        return name in KOTAK_READ_ONLY_TOOLS
+    if provider == "motilal-oswal":
+        return name in MOSL_READ_ONLY_TOOLS
+    return name in allowed_tools(provider)
 
 
 def validate_provider(provider: str) -> str:
@@ -673,9 +866,14 @@ def _oauth_conf(provider: str) -> dict:
 def _register_oauth_client(provider: str, store: dict) -> dict:
     conf = _oauth_conf(provider)
     label = conf["label"]
-    redirect_uri = oauth_redirect_uri(provider)
+    redirect_uri = GROWW_LOCAL_REDIRECT_URI if conf.get("local_callback") else oauth_redirect_uri(provider)
+    needs_secret = conf.get("token_auth") in ("client_secret_basic", "client_secret_post")
     cached = (store.get("clients") or {}).get(provider) or {}
-    if cached.get("client_id") and cached.get("redirect_uri") == redirect_uri:
+    if (
+        cached.get("client_id")
+        and cached.get("redirect_uri") == redirect_uri
+        and (not needs_secret or cached.get("client_secret"))
+    ):
         return cached
     payload = {
         "client_name": "FII-DII Sector Intelligence",
@@ -698,14 +896,96 @@ def _register_oauth_client(provider: str, store: dict) -> dict:
             f"{label} MCP client registration failed (HTTP {resp.status_code})", code="MCP_REGISTER_FAILED"
         )
     try:
-        client_id = str((resp.json() or {}).get("client_id") or "")
+        data = resp.json() or {}
     except ValueError:
-        client_id = ""
+        data = {}
+    client_id = str(data.get("client_id") or "")
     if not client_id:
         raise MCPBrokerError(f"{label} MCP registration did not return a client_id", code="MCP_REGISTER_FAILED")
     client = {"client_id": client_id, "redirect_uri": redirect_uri, "registered_at": _now_iso()}
+    if data.get("client_secret"):
+        client["client_secret"] = str(data["client_secret"])
+    # Groww returns a shared client whose registered redirect list includes the
+    # documented local mcp-remote callback (localhost:52155). Use that redirect
+    # so the browser can return to our short-lived local callback listener.
+    if conf.get("local_callback"):
+        registered = data.get("redirect_uris")
+        if isinstance(registered, list) and registered and GROWW_LOCAL_REDIRECT_URI not in registered:
+            # Keep our registered URI only if Groww honoured it; otherwise fail early.
+            if oauth_redirect_uri(provider) in registered:
+                client["redirect_uri"] = oauth_redirect_uri(provider)
     store.setdefault("clients", {})[provider] = client
     return client
+
+
+# ── Groww local OAuth callback relay (localhost:52155) ────────────────────────
+# Groww's DCR returns a shared client whose allowed redirect is the documented
+# mcp-remote callback http://localhost:52155/oauth/callback. We listen there
+# only while Groww OAuth is used, exchange the code in-process, then keep the
+# tiny listener alive for later reconnects.
+
+_groww_callback_server = None
+
+
+def _groww_html(ok: bool, detail: str) -> bytes:
+    colour = "#4ADE80" if ok else "#F87171"
+    title = "Connected" if ok else "Not connected"
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Groww MCP</title></head>"
+        "<body style='background:#0A0D14;color:#E2E8F0;font-family:ui-monospace,Consolas,monospace;padding:32px'>"
+        f"<h2 style='color:{colour}'>{title}</h2><p>{detail}</p>"
+        "<p style='color:#64748B'>You can close this tab and return to Settings.</p></body></html>"
+    ).encode("utf-8")
+
+
+def _ensure_groww_local_callback() -> None:
+    global _groww_callback_server
+    if _groww_callback_server is not None:
+        return
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler API
+            parsed = urlparse(self.path)
+            if parsed.path not in ("/oauth/callback", "/callback"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            qs = parse_qs(parsed.query)
+            code = (qs.get("code") or [""])[0]
+            state = (qs.get("state") or [""])[0]
+            error = (qs.get("error") or [""])[0]
+            if error:
+                body = _groww_html(False, f"Groww login was denied ({_sanitize_error(error)}).")
+            elif not code or not state:
+                body = _groww_html(False, "Groww callback did not include an authorization code.")
+            else:
+                try:
+                    complete_oauth_callback("groww", code, state)
+                    body = _groww_html(True, "Groww MCP is connected (read-only) and ready to sync.")
+                except MCPBrokerError as exc:
+                    body = _groww_html(False, f"Groww connection failed: {_sanitize_error(exc)}")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):  # noqa: D401 - silence default stderr logging
+            return
+
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", GROWW_LOCAL_CALLBACK_PORT), _Handler)
+    except OSError as exc:
+        raise MCPBrokerError(
+            f"Groww local callback port {GROWW_LOCAL_CALLBACK_PORT} is not available; "
+            "close the application using it and try again.",
+            code="MCP_LOCAL_CALLBACK_UNAVAILABLE",
+            status_code=409,
+        ) from exc
+    thread = threading.Thread(target=server.serve_forever, name="groww-oauth-callback", daemon=True)
+    thread.start()
+    _groww_callback_server = server
 
 
 def _register_dhan_client(store: dict) -> dict:
@@ -722,6 +1002,8 @@ def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
             "message": f"{PROVIDER_LABELS[provider]} is already connected.",
         }
     client = _register_oauth_client(provider, store)
+    if conf.get("local_callback"):
+        _ensure_groww_local_callback()
     state = secrets.token_urlsafe(32)
     code_verifier = secrets.token_urlsafe(64)
     code_challenge = (
@@ -746,6 +1028,7 @@ def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
         "code_verifier": code_verifier,
         "redirect_uri": client["redirect_uri"],
         "client_id": client["client_id"],
+        "client_secret": client.get("client_secret", ""),
         "resource": conf["mcp_url"],
         "created_at": time.time(),
     }
@@ -768,16 +1051,38 @@ def begin_kite_connect(*, force: bool = False) -> dict:
     return _begin_oauth_connect("zerodha-kite", force=force)
 
 
-def _oauth_token_request(provider: str, data: dict) -> dict:
+def begin_groww_connect(*, force: bool = False) -> dict:
+    return _begin_oauth_connect("groww", force=force)
+
+
+def begin_upstox_connect(*, force: bool = False) -> dict:
+    return _begin_oauth_connect("upstox", force=force)
+
+
+def begin_indmoney_connect(*, force: bool = False) -> dict:
+    return _begin_oauth_connect("indmoney", force=force)
+
+
+def _oauth_token_request(provider: str, data: dict, *, client_secret: Optional[str] = None) -> dict:
     conf = _oauth_conf(provider)
     label = conf["label"]
+    form = dict(data)
+    auth = None
+    if client_secret:
+        mode = str(conf.get("token_auth") or "client_secret_post")
+        if mode == "client_secret_basic":
+            auth = (str(form.get("client_id") or ""), str(client_secret))
+        else:
+            form["client_secret"] = str(client_secret)
+    post_kwargs: dict = {
+        "data": form,
+        "headers": {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+        "timeout": (8, 30),
+    }
+    if auth is not None:
+        post_kwargs["auth"] = auth
     try:
-        resp = requests.post(
-            conf["token_url"],
-            data=data,
-            headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
-            timeout=(8, 30),
-        )
+        resp = requests.post(conf["token_url"], **post_kwargs)
     except requests.RequestException as exc:
         raise MCPBrokerError(f"{label} token request failed ({type(exc).__name__})", code="MCP_TOKEN_FAILED") from exc
     if resp.status_code != 200:
@@ -822,6 +1127,7 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
         raise MCPAuthError(f"{label} login did not return an authorization code.", code="MCP_CODE_MISSING", status_code=400)
 
     resource = str(pending.get("resource") or conf["mcp_url"])
+    client_secret = str(pending.get("client_secret") or "")
     token = _oauth_token_request(provider, {
         "grant_type": "authorization_code",
         "code": code,
@@ -829,7 +1135,7 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
         "client_id": pending["client_id"],
         "code_verifier": pending["code_verifier"],
         "resource": resource,
-    })
+    }, client_secret=client_secret)
     access_token = str(token["access_token"])
     try:
         expires_in = int(token.get("expires_in") or conf["expires_in_default"])
@@ -866,6 +1172,7 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
         "tool_names": sorted(str(t.get("name")) for t in tools if t.get("name")),
         "oauth": {
             "client_id": pending["client_id"],
+            "client_secret": client_secret,
             "redirect_uri": pending["redirect_uri"],
             "resource": resource,
             "access_token": access_token,
@@ -913,7 +1220,7 @@ def _oauth_access_token(provider: str, connection: dict) -> str:
             "refresh_token": refresh,
             "client_id": str(oauth.get("client_id") or ""),
             "resource": str(oauth.get("resource") or conf["mcp_url"]),
-        })
+        }, client_secret=str(oauth.get("client_secret") or "") or None)
     except MCPBrokerError as exc:
         _mark_reauth(provider, f"{label} MCP token refresh failed")
         raise MCPAuthError(
@@ -1183,12 +1490,718 @@ def _hdfc_call(connection: dict, tool: str, arguments: Optional[dict] = None) ->
     return result, text
 
 
+# ── Dynamic read-only OAuth MCP providers (Groww / Upstox / INDmoney) ────────
+# Their tool names are only visible after OAuth; we discover tools/list and
+# call only names matching a read-only portfolio pattern (see
+# is_allowed_read_tool). Mutating order/alert/GTT tools are never candidates.
+
+def _oauth_list_tools(provider: str, connection: dict) -> list[dict]:
+    conf = _oauth_conf(provider)
+    token = _oauth_access_token(provider, connection)
+    client = MCPHttpClient(conf["mcp_url"], headers={"Authorization": f"Bearer {token}"})
+    return client.list_tools()
+
+
+def _payload_indicates_error(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("isError") is True:
+        return True
+    for key in ("success", "ok", "authenticated", "valid"):
+        if key in payload and payload[key] is False:
+            return True
+    status = payload.get("status")
+    if isinstance(status, bool) and status is False:
+        return True
+    err = payload.get("error")
+    if err not in (None, "", False, {}, []):
+        return True
+    return False
+
+
+def _is_read_kind_tool(name: str, kind: str) -> bool:
+    if not name or _READ_TOOL_MUTATING_RE.search(name):
+        return False
+    if kind == "holdings":
+        return bool(_HOLDINGS_TOOL_RE.search(name))
+    if kind == "positions":
+        return bool(_POSITIONS_TOOL_RE.search(name)) and "conversion" not in name.lower()
+    if kind == "trades":
+        return bool(_TRADES_TOOL_RE.search(name))
+    return False
+
+
+_STOCK_ASSET_TOKENS = ("IND_STOCK", "INDIAN_STOCK", "INDIAN EQUITY", "EQUITY", "STOCK", "IND_EQUITY")
+
+
+def _pick_asset_value(spec: dict) -> Any:
+    enum = spec.get("enum") or []
+    if enum:
+        for token in _STOCK_ASSET_TOKENS:
+            for val in enum:
+                if token in str(val).upper():
+                    return val
+        return enum[0]
+    if "default" in spec:
+        return spec["default"]
+    if str(spec.get("type") or "").lower() == "array":
+        return ["IND_STOCK"]
+    return "IND_STOCK"
+
+
+def _guess_read_args(tool: dict) -> Optional[dict]:
+    """Best-effort minimal arguments from a tool inputSchema; None if unsafe.
+
+    Only asset-class style filters are filled (e.g. INDmoney networth_holdings
+    asset class = IND_STOCK). Unknown required arguments cause the tool to be
+    skipped instead of guessing arbitrary values.
+    """
+    schema = tool.get("inputSchema") or tool.get("input_schema") or {}
+    if not isinstance(schema, dict):
+        return {}
+    props = schema.get("properties") or {}
+    required = list(schema.get("required") or [])
+    args: dict = {}
+    for key, spec in props.items():
+        lk = str(key).lower()
+        desc = str((spec or {}).get("description") or "").lower()
+        if "asset" in lk or (any(t in lk for t in ("class", "category", "type")) and "asset" in desc):
+            args[key] = _pick_asset_value(spec or {})
+    for key in required:
+        if key in args:
+            continue
+        spec = props.get(key) or {}
+        lk = str(key).lower()
+        if any(tok in lk for tok in ("asset", "category", "segment", "market")):
+            args[key] = _pick_asset_value(spec)
+        elif "default" in spec:
+            args[key] = spec["default"]
+        else:
+            return None
+    return args
+
+
+def _looks_empty_portfolio(text: str, payload: Any) -> bool:
+    if payload in ([], {}, None):
+        return True
+    low = str(text or "").lower()
+    if any(marker in low for marker in (
+        "no holdings", "no holdings found", "zero holdings", "0 holdings",
+        "no open positions", "no positions", "no data found", "no data available",
+    )):
+        return True
+    if isinstance(payload, dict):
+        for key in ("holdings", "positions", "data", "results", "rows", "items"):
+            if key in payload and payload[key] in ([], {}, None):
+                return True
+    return False
+
+
+def _dynamic_oauth_call(
+    provider: str, connection: dict, tools: list[dict], kind: str, *, raise_on_error: bool = True,
+) -> tuple[dict, str, dict]:
+    """Pick the first safe read-only tool for ``kind`` and call it."""
+    candidates = [
+        t for t in tools
+        if isinstance(t, dict) and _is_read_kind_tool(str(t.get("name") or ""), kind)
+    ]
+
+    def _score(t: dict) -> tuple:
+        n = str(t.get("name") or "").lower()
+        return (
+            0 if n in ("holdings", "get_holdings", "networth_holdings", "positions", "get_positions") else 1,
+            0 if ("equity" in n or "portfolio" in n) else 1,
+            len(n),
+        )
+
+    candidates.sort(key=_score)
+    last_error = ""
+    for tool in candidates:
+        name = str(tool.get("name") or "")
+        if not is_allowed_read_tool(provider, name):
+            continue
+        args = _guess_read_args(tool)
+        if args is None:
+            last_error = f"{name}: required arguments not recognised"
+            continue
+        try:
+            result, text = _oauth_call(provider, connection, name, args)
+        except MCPAuthError:
+            raise
+        except MCPBrokerError as exc:
+            last_error = str(exc)
+            continue
+        payload = result_payload(result)
+        if result_is_error(result) or _payload_indicates_error(payload):
+            last_error = _sanitize_error(text)
+            continue
+        return result, text, {"tool": name, "args": args}
+    if not raise_on_error:
+        return {}, "", {}
+    detail = _sanitize_error(last_error) if last_error else f"no read-only {kind} tool exposed"
+    raise MCPBrokerError(
+        f"{PROVIDER_LABELS[provider]} {kind} tool unavailable ({detail}).",
+        code="MCP_TOOL_UNAVAILABLE",
+        status_code=502,
+    )
+
+
+def _dynamic_holdings(provider: str, connection: dict) -> list[Holding]:
+    tools = _oauth_list_tools(provider, connection)
+    result, text, _meta = _dynamic_oauth_call(provider, connection, tools, "holdings")
+    payload = result_payload(result)
+    if payload is None:
+        payload = parse_json_payload(text)
+    holdings = normalize_holdings(payload)
+    if holdings:
+        return holdings
+    if _looks_empty_portfolio(text, payload):
+        return []
+    raise MCPBrokerError(
+        f"{PROVIDER_LABELS[provider]} holdings response could not be parsed; cannot sync automatically.",
+        code="MCP_UNPARSEABLE_PORTFOLIO",
+        status_code=502,
+    )
+
+
+def _dynamic_positions(provider: str, connection: dict) -> list[Position]:
+    try:
+        tools = _oauth_list_tools(provider, connection)
+        result, text, meta = _dynamic_oauth_call(provider, connection, tools, "positions", raise_on_error=False)
+    except MCPAuthError:
+        raise
+    except MCPBrokerError:
+        return []
+    if not meta:
+        return []
+    payload = result_payload(result)
+    if payload is None:
+        payload = parse_json_payload(text)
+    rows = _records_from_payload(payload, ("positions", "data", "results", "result", "rows", "items"))
+    if not rows and isinstance(payload, list):
+        rows = [r for r in payload if isinstance(r, dict)]
+    return _normalize_positions_from_rows(rows) if rows else []
+
+
+def _dynamic_trades(provider: str, connection: dict, from_date: str, to_date: str) -> list[Trade]:
+    try:
+        tools = _oauth_list_tools(provider, connection)
+        result, text, meta = _dynamic_oauth_call(provider, connection, tools, "trades", raise_on_error=False)
+    except MCPAuthError:
+        raise
+    except MCPBrokerError:
+        return []
+    if not meta:
+        return []
+    payload = result_payload(result)
+    if payload is None:
+        payload = parse_json_payload(text)
+    if isinstance(payload, (list, dict)):
+        return normalize_trades(payload, from_date, to_date)
+    return []
+
+
+# ── Login-link MCP providers (Kotak Neo, Motilal Oswal) ──────────────────────
+
+_LOGIN_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+_SESSION_KEY_NAMES = ("sessionid", "session_id")
+
+
+def _extract_login_url(text: str, payload: Any, preferred_hosts: tuple[str, ...]) -> str:
+    found: list[str] = []
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, str):
+            found.extend(_LOGIN_URL_RE.findall(obj))
+        elif isinstance(obj, dict):
+            for value in obj.values():
+                if isinstance(value, str):
+                    found.extend(_LOGIN_URL_RE.findall(value))
+                else:
+                    walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                walk(value)
+
+    walk(payload)
+    found.extend(_LOGIN_URL_RE.findall(str(text or "")))
+    cleaned = [c.rstrip(").,;\"'") for c in found if c.startswith(("http://", "https://"))]
+    for url in cleaned:
+        low = url.lower()
+        if any(h in low for h in preferred_hosts) and any(k in low for k in ("login", "auth", "oauth", "connect", "web")):
+            return url
+    for url in cleaned:
+        if any(k in url.lower() for k in ("login", "auth", "oauth", "connect")):
+            return url
+    return cleaned[0] if cleaned else ""
+
+
+def _extract_session_id(payload: Any, text: str) -> str:
+    def find(obj: Any) -> str:
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if str(key).lower().replace("-", "_") in _SESSION_KEY_NAMES and isinstance(value, (str, int)):
+                    if str(value).strip():
+                        return str(value).strip()
+            for value in obj.values():
+                got = find(value)
+                if got:
+                    return got
+        elif isinstance(obj, list):
+            for value in obj:
+                got = find(value)
+                if got:
+                    return got
+        return ""
+
+    got = find(payload)
+    if got:
+        return got
+    match = re.search(
+        r"(?:session[_\s-]?id|sessionid)\s*[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9._\-]{6,})",
+        str(text or ""), re.I,
+    )
+    return match.group(1) if match else ""
+
+
+def _pending_expired(pending: dict) -> bool:
+    try:
+        created = float(pending.get("created_at") or 0)
+    except (TypeError, ValueError):
+        created = 0
+    return time.time() - created > PENDING_TTL_S
+
+
+def _kotak_client() -> MCPHttpClient:
+    return MCPHttpClient(KOTAK_MCP_URL)
+
+
+def _mosl_client() -> MCPHttpClient:
+    return MCPHttpClient(MOSL_MCP_URL)
+
+
+def begin_kotak_connect(ucc: str, *, force: bool = False) -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("kotak-neo") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not force:
+        return {
+            "provider": "kotak-neo", "connected": True, "mode": "login_link",
+            "message": "Kotak Neo MCP is already connected.",
+        }
+    code = str(ucc or "").strip().upper()
+    if len(code) != 5:
+        raise MCPAuthError(
+            "Kotak Neo requires your 5-character UCC / client code.", code="MCP_KOTAK_UCC_REQUIRED", status_code=400,
+        )
+    client = _kotak_client()
+    client.initialize()
+    try:
+        tool_names = sorted(str(t.get("name")) for t in client.list_tools() if t.get("name"))
+    except MCPBrokerError:
+        tool_names = []
+    try:
+        result = client.call_tool("get_login", {"ucc": code})
+    except MCPAuthError:
+        raise
+    except MCPBrokerError as exc:
+        raise MCPBrokerError(
+            f"Kotak Neo login could not be started: {_sanitize_error(exc)}", code="MCP_KOTAK_LOGIN_FAILED",
+        ) from exc
+    text = result_text(result)
+    payload = result_payload(result)
+    if result_is_error(result) or _payload_indicates_error(payload):
+        raise MCPBrokerError(
+            f"Kotak Neo login could not be started: {_sanitize_error(text)}", code="MCP_KOTAK_LOGIN_FAILED",
+        )
+    login_url = _extract_login_url(text, payload, ("kotaksecurities.com", "kotakneo.com", "kotak"))
+    broker_session = _extract_session_id(payload, text)
+    if not login_url or not broker_session:
+        raise MCPBrokerError(
+            f"Kotak Neo login response was incomplete: {_sanitize_error(text)}", code="MCP_KOTAK_LOGIN_FAILED",
+        )
+    store.setdefault("pending", {})["kotak-neo"] = {
+        "broker_session_id": broker_session,
+        "login_url": login_url,
+        "ucc": code,
+        "tool_names": tool_names,
+        "created_at": time.time(),
+    }
+    _save_store(store)
+    return {
+        "provider": "kotak-neo",
+        "connected": False,
+        "mode": "login_link",
+        "auth_url": login_url,
+        "expires_in": PENDING_TTL_S,
+        "message": "Open the Kotak Neo login link, scan the QR in the Kotak Neo app (Profile -> Web Login), then click Verify login.",
+    }
+
+
+def _waiting(provider: str, message: str) -> dict:
+    return {
+        "provider": provider, "connected": False, "pending": True,
+        "mode": "login_link", "message": message,
+    }
+
+
+def _store_login_connection(provider: str, *, session_field: str, session_id: str, pending: dict, holdings: list[Holding]) -> dict:
+    store = _load_store()
+    connection = {
+        "provider": provider,
+        "mode": "mcp",
+        "connected": True,
+        "connected_at": _now_iso(),
+        "validated_at": _now_iso(),
+        session_field: session_id,
+        "tool_names": list(pending.get("tool_names") or []),
+        "last_holdings_count": len(holdings),
+    }
+    store.setdefault("connections", {})[provider] = connection
+    store.get("pending", {}).pop(provider, None)
+    store["active_provider"] = provider
+    _save_store(store)
+    summary = _public_connection_summary(provider, connection)
+    summary["holdings_count"] = len(holdings)
+    return summary
+
+
+def _kotak_login_pending(result: dict, text: str) -> bool:
+    if result_is_error(result):
+        return True
+    payload = parse_json_payload(text)
+    if isinstance(payload, dict):
+        for key in ("authenticated", "logged_in", "valid", "success"):
+            if key in payload and payload[key] is False:
+                return True
+        status = str(payload.get("status") or "").lower()
+        if status in ("pending", "waiting", "not_logged_in", "unauthenticated"):
+            return True
+    low = text.lower()
+    return any(marker in low for marker in (
+        "not logged", "not validated", "pending", "login required", "please login",
+        "scan the qr", "waiting", "unauthor", "not authenticated",
+    ))
+
+
+def verify_kotak_connection() -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("kotak-neo") or {}
+    pending = (store.get("pending") or {}).get("kotak-neo") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not pending:
+        return _public_connection_summary("kotak-neo", existing)
+    if not pending:
+        raise MCPBrokerError(
+            "No pending Kotak Neo login; start the connection from Settings.",
+            code="MCP_NO_PENDING_LOGIN", status_code=400,
+        )
+    if _pending_expired(pending):
+        store.get("pending", {}).pop("kotak-neo", None)
+        _save_store(store)
+        raise MCPAuthError("Kotak Neo login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
+    broker_session = str(pending.get("broker_session_id") or "")
+    client = _kotak_client()
+    try:
+        result = client.call_tool("validate_login", {"sessionid": broker_session})
+    except MCPAuthError:
+        return _waiting("kotak-neo", "Waiting for Kotak Neo QR login to complete in the Kotak Neo app.")
+    except MCPBrokerError:
+        return _waiting("kotak-neo", "Waiting for Kotak Neo QR login to complete in the Kotak Neo app.")
+    text = result_text(result)
+    if _kotak_login_pending(result, text):
+        return _waiting("kotak-neo", "Waiting for Kotak Neo QR login to complete in the Kotak Neo app.")
+    try:
+        holdings_result = client.call_tool("get_holdings", {"sessionid": broker_session})
+    except MCPAuthError:
+        return _waiting("kotak-neo", "Waiting for Kotak Neo QR login to complete in the Kotak Neo app.")
+    except MCPBrokerError as exc:
+        raise MCPBrokerError(
+            f"Kotak Neo holdings check failed: {_sanitize_error(exc)}", code="MCP_TOOL_ERROR", status_code=502,
+        ) from exc
+    htext = result_text(holdings_result)
+    hpayload = result_payload(holdings_result)
+    if result_is_error(holdings_result) or _payload_indicates_error(hpayload):
+        low = htext.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor", "pending")):
+            return _waiting("kotak-neo", "Waiting for Kotak Neo QR login to complete in the Kotak Neo app.")
+        raise MCPBrokerError(
+            f"Kotak Neo holdings check failed: {_sanitize_error(htext)}", code="MCP_TOOL_ERROR", status_code=502,
+        )
+    if hpayload is None:
+        hpayload = parse_json_payload(htext)
+    holdings = normalize_holdings(hpayload)
+    return _store_login_connection(
+        "kotak-neo", session_field="session_id", session_id=broker_session, pending=pending, holdings=holdings,
+    )
+
+
+def _kotak_call(connection: dict, tool: str, arguments: Optional[dict] = None) -> tuple[dict, str]:
+    if not is_allowed_read_tool("kotak-neo", tool):
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403,
+        )
+    session_id = str(connection.get("session_id") or "")
+    if not session_id:
+        _mark_reauth("kotak-neo", "Kotak Neo MCP session missing")
+        raise MCPAuthError("Kotak Neo MCP session missing; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
+    args = dict(arguments or {})
+    args["sessionid"] = session_id
+    try:
+        result = _kotak_client().call_tool(tool, args)
+    except MCPAuthError:
+        _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+        raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
+    except MCPBrokerError as exc:
+        if any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
+            _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+            raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED") from exc
+        raise
+    text = result_text(result)
+    payload = result_payload(result)
+    if result_is_error(result) or text.lstrip().startswith("❌"):
+        low = text.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor", "invalid")):
+            _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+            raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
+        raise MCPBrokerError(
+            f"Kotak Neo MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502,
+        )
+    return result, text
+
+
+def _kotak_holdings(connection: dict) -> list[Holding]:
+    _, text = _kotak_call(connection, "get_holdings", {})
+    payload = parse_json_payload(text) if parse_json_payload(text) is not None else text
+    holdings = normalize_holdings(payload)
+    if holdings:
+        return holdings
+    if _looks_empty_portfolio(text, payload):
+        return []
+    raise MCPBrokerError(
+        "Kotak Neo holdings response could not be parsed; cannot sync holdings automatically.",
+        code="MCP_UNPARSEABLE_PORTFOLIO", status_code=502,
+    )
+
+
+def _kotak_positions(connection: dict) -> list[Position]:
+    try:
+        _, text = _kotak_call(connection, "get_positions", {})
+    except MCPAuthError:
+        raise
+    except MCPBrokerError:
+        return []
+    payload = parse_json_payload(text)
+    if _looks_empty_portfolio(text, payload):
+        return []
+    rows = _records_from_payload(payload, ("positions", "data", "results", "result", "rows", "items"))
+    if not rows and isinstance(payload, list):
+        rows = [r for r in payload if isinstance(r, dict)]
+    return _normalize_positions_from_rows(rows) if rows else []
+
+
+def begin_mosl_connect(*, force: bool = False) -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("motilal-oswal") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not force:
+        return {
+            "provider": "motilal-oswal", "connected": True, "mode": "login_link",
+            "message": "Motilal Oswal MCP is already connected.",
+        }
+    client = _mosl_client()
+    client.initialize()
+    try:
+        tool_names = sorted(str(t.get("name")) for t in client.list_tools() if t.get("name"))
+    except MCPBrokerError:
+        tool_names = []
+    try:
+        result = client.call_tool("initiate_login", {})
+    except MCPAuthError:
+        raise
+    except MCPBrokerError as exc:
+        raise MCPBrokerError(
+            f"Motilal Oswal login could not be started: {_sanitize_error(exc)}", code="MCP_MOSL_LOGIN_FAILED",
+        ) from exc
+    text = result_text(result)
+    payload = result_payload(result)
+    if result_is_error(result) or _payload_indicates_error(payload):
+        raise MCPBrokerError(
+            f"Motilal Oswal login could not be started: {_sanitize_error(text)}", code="MCP_MOSL_LOGIN_FAILED",
+        )
+    login_url = _extract_login_url(text, payload, ("motilaloswal.com", "motilaloswal"))
+    broker_session = _extract_session_id(payload, text)
+    if not login_url or not broker_session:
+        raise MCPBrokerError(
+            f"Motilal Oswal login response was incomplete: {_sanitize_error(text)}",
+            code="MCP_MOSL_LOGIN_FAILED",
+        )
+    store.setdefault("pending", {})["motilal-oswal"] = {
+        "broker_session_id": broker_session,
+        "login_url": login_url,
+        "tool_names": tool_names,
+        "created_at": time.time(),
+    }
+    _save_store(store)
+    return {
+        "provider": "motilal-oswal",
+        "connected": False,
+        "mode": "login_link",
+        "auth_url": login_url,
+        "expires_in": PENDING_TTL_S,
+        "message": "Open the Motilal Oswal login link, finish login, then click Verify login.",
+    }
+
+
+def _mosl_authenticated(result: dict, payload: Any, text: str) -> bool:
+    if result_is_error(result):
+        return False
+    if isinstance(payload, dict):
+        for key in ("authenticated", "logged_in", "is_authenticated", "success", "valid"):
+            if key in payload:
+                value = payload[key]
+                if isinstance(value, bool):
+                    return value
+                if str(value).strip().lower() in ("true", "yes", "1", "authenticated", "success"):
+                    return True
+                if str(value).strip().lower() in ("false", "no", "0", "pending", "unauthenticated"):
+                    return False
+        status = str(payload.get("status") or "").strip().lower()
+        if status in ("success", "authenticated", "ok", "logged_in", "true"):
+            return True
+        if status in ("pending", "error", "failed", "unauthenticated", "false"):
+            return False
+    low = str(text or "").lower()
+    if any(marker in low for marker in (
+        "not authenticated", "unauthenticated", "not logged", "login required",
+        "please login", "pending", "\"authenticated\": false", "\"authenticated\":false", "not completed",
+    )):
+        return False
+    if any(marker in low for marker in ("authenticated", "logged in", "login successful", "success")):
+        return True
+    return False
+
+
+def verify_mosl_connection() -> dict:
+    store = _load_store()
+    existing = (store.get("connections") or {}).get("motilal-oswal") or {}
+    pending = (store.get("pending") or {}).get("motilal-oswal") or {}
+    if existing.get("connected") and not existing.get("requires_reauth") and not pending:
+        return _public_connection_summary("motilal-oswal", existing)
+    if not pending:
+        raise MCPBrokerError(
+            "No pending Motilal Oswal login; start the connection from Settings.",
+            code="MCP_NO_PENDING_LOGIN", status_code=400,
+        )
+    if _pending_expired(pending):
+        store.get("pending", {}).pop("motilal-oswal", None)
+        _save_store(store)
+        raise MCPAuthError("Motilal Oswal login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
+    broker_session = str(pending.get("broker_session_id") or "")
+    client = _mosl_client()
+    try:
+        result = client.call_tool("check_auth_status", {"session_id": broker_session})
+    except MCPAuthError:
+        return _waiting("motilal-oswal", "Waiting for Motilal Oswal login to complete.")
+    except MCPBrokerError:
+        return _waiting("motilal-oswal", "Waiting for Motilal Oswal login to complete.")
+    text = result_text(result)
+    payload = result_payload(result)
+    if not _mosl_authenticated(result, payload, text):
+        return _waiting("motilal-oswal", "Waiting for Motilal Oswal login to complete.")
+    try:
+        holdings_result = client.call_tool("mosl_get_holdings", {"session_id": broker_session})
+    except MCPAuthError:
+        return _waiting("motilal-oswal", "Waiting for Motilal Oswal login to complete.")
+    except MCPBrokerError as exc:
+        raise MCPBrokerError(
+            f"Motilal Oswal holdings check failed: {_sanitize_error(exc)}", code="MCP_TOOL_ERROR", status_code=502,
+        ) from exc
+    htext = result_text(holdings_result)
+    hpayload = result_payload(holdings_result)
+    if result_is_error(holdings_result) or _payload_indicates_error(hpayload):
+        low = htext.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor", "pending")):
+            return _waiting("motilal-oswal", "Waiting for Motilal Oswal login to complete.")
+        raise MCPBrokerError(
+            f"Motilal Oswal holdings check failed: {_sanitize_error(htext)}", code="MCP_TOOL_ERROR", status_code=502,
+        )
+    if hpayload is None:
+        hpayload = parse_json_payload(htext)
+    holdings = normalize_holdings(hpayload)
+    return _store_login_connection(
+        "motilal-oswal", session_field="session_id", session_id=broker_session, pending=pending, holdings=holdings,
+    )
+
+
+def _mosl_call(connection: dict, tool: str, arguments: Optional[dict] = None) -> tuple[dict, str]:
+    if not is_allowed_read_tool("motilal-oswal", tool):
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403,
+        )
+    session_id = str(connection.get("session_id") or "")
+    if not session_id:
+        _mark_reauth("motilal-oswal", "Motilal Oswal MCP session missing")
+        raise MCPAuthError("Motilal Oswal MCP session missing; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
+    args = dict(arguments or {})
+    args.setdefault("session_id", session_id)
+    try:
+        result = _mosl_client().call_tool(tool, args)
+    except MCPAuthError:
+        _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+        raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
+    except MCPBrokerError as exc:
+        if any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
+            _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+            raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED") from exc
+        raise
+    text = result_text(result)
+    payload = result_payload(result)
+    if result_is_error(result) or _payload_indicates_error(payload):
+        low = text.lower()
+        if any(marker in low for marker in ("login", "session", "expire", "unauthor", "invalid session")):
+            _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+            raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
+        raise MCPBrokerError(
+            f"Motilal Oswal MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502,
+        )
+    return result, text
+
+
+def _mosl_holdings(connection: dict) -> list[Holding]:
+    _, text = _mosl_call(connection, "mosl_get_holdings", {})
+    payload = parse_json_payload(text)
+    holdings = normalize_holdings(payload)
+    if holdings:
+        return holdings
+    if _looks_empty_portfolio(text, payload):
+        return []
+    raise MCPBrokerError(
+        "Motilal Oswal holdings response could not be parsed; cannot sync holdings automatically.",
+        code="MCP_UNPARSEABLE_PORTFOLIO", status_code=502,
+    )
+
+
+def _mosl_positions(connection: dict) -> list[Position]:
+    try:
+        _, text = _mosl_call(connection, "mosl_get_positions", {})
+    except MCPAuthError:
+        raise
+    except MCPBrokerError:
+        return []
+    payload = parse_json_payload(text)
+    if _looks_empty_portfolio(text, payload):
+        return []
+    rows = _records_from_payload(payload, ("positions", "data", "results", "result", "rows", "items"))
+    if not rows and isinstance(payload, list):
+        rows = [r for r in payload if isinstance(r, dict)]
+    return _normalize_positions_from_rows(rows) if rows else []
+
+
 # ── Payload normalization (holdings / trades) ────────────────────────────────
 
 _SYMBOL_KEYS = (
     "symbol", "tradingsymbol", "trading_symbol", "scripsymbol", "scrip_symbol",
-    "scripname", "scrip_name", "securityname", "security_name", "stocksymbol",
-    "stock_symbol", "displayname", "companyname", "name",
+    "nse_symbol", "stocksymbol", "stock_symbol", "stock_code",
+    "scripname", "scrip_name", "securityname", "security_name",
+    "instrument_name", "stock_name", "displayname", "display_name", "companyname", "name",
 )
 _QTY_KEYS = (
     # HDFC exposes quantity (free) AND net_holding_quantity (free + pledged/MTF
@@ -1196,15 +2209,18 @@ _QTY_KEYS = (
     "net_holding_quantity", "net_holding_qty",
     "qty", "quantity", "totalqty", "total_qty", "holdingqty", "holding_qty",
     "netqty", "net_qty", "availableqty", "available_qty", "balanceqty", "balance_qty",
+    "dpquantity", "units",
 )
 _AVG_KEYS = (
     "avg_cost", "avgcost", "avg_cost_price", "avgcostprice", "avgprice", "avg_price",
     "averageprice", "average_price", "buyavg", "buy_avg", "buyavgprice", "buy_avg_price",
     "costprice", "cost_price", "purchaseprice", "purchase_price", "buyprice", "buy_price",
+    "net_avg", "net_avg_price", "avgnetprice",
 )
 _LTP_KEYS = (
     "ltp", "lastprice", "last_price", "lasttradedprice", "last_traded_price",
     "ltpprice", "ltp_price", "cmp", "marketprice", "market_price", "closeprice", "close",
+    "current_market_price", "currentmarketprice", "current_price",
 )
 _CUR_KEYS = (
     "currentvalue", "current_value", "marketvalue", "market_value", "holdingvalue",
@@ -1213,13 +2229,14 @@ _CUR_KEYS = (
 _PNL_KEYS = (
     "pnl", "unrealizedpnl", "unrealized_pnl", "unrealisedpnl", "unrealised_pnl",
     "profitloss", "profit_loss", "profitandloss", "pnlvalue", "pnl_value", "gains",
+    "unrealized_profit", "unrealised_profit",
 )
 _PNL_PCT_KEYS = (
     "pnlpct", "pnl_pct", "pnlpercent", "pnl_percent", "pnlpercentage",
     "profitlosspct", "returnpct", "return_pct",
 )
 _ISIN_KEYS = ("isin", "isincode", "isin_code")
-_EXCHANGE_KEYS = ("exchange", "exch", "exchangesegment", "exchange_segment", "segment")
+_EXCHANGE_KEYS = ("exchange", "exch", "exchangesegment", "exchange_segment", "segment", "exchseg", "exchange_code")
 
 _ACTION_KEYS = ("action", "transactiontype", "transaction_type", "side", "txntype", "buysell", "buy_sell")
 _DATE_KEYS = (
@@ -1673,19 +2690,23 @@ def _normalize_positions_from_rows(rows: list) -> list[Position]:
         avg = _to_float(
             _pick(row, (
                 "average_price", "avg_price", "avgprice", "avg_cost", "avgcost",
-                "average_buy_price", "buy_avg",
+                "average_buy_price", "buy_avg", "avgnetprice", "net_avg", "net_avg_price",
+                "averageprice", "netprice", "cost_price",
             )), 0.0,
         ) or 0.0
         if avg <= 0:
-            avg = _to_float(_pick(row, ("average_sell_price", "sell_avg")), 0.0) or 0.0
+            avg = _to_float(_pick(row, ("average_sell_price", "sell_avg", "sellavgprice")), 0.0) or 0.0
         ltp = _to_float(
-            _pick(row, ("ltp", "last_price", "lastprice", "last_traded_price")), 0.0
+            _pick(row, ("ltp", "last_price", "lastprice", "last_traded_price", "current_market_price", "currentmarketprice")), 0.0
         ) or 0.0
         mult = _to_float(_pick(row, ("multiplier", "lot_size", "lotsize")), 1.0) or 1.0
         if mult <= 0:
             mult = 1.0
         pnl = _to_float(
-            _pick(row, ("unrealized_pnl", "unrealised_pnl", "unrealizedprofit", "unrealised", "pnl")),
+            _pick(row, (
+                "unrealized_pnl", "unrealised_pnl", "unrealizedprofit", "unrealised", "pnl",
+                "unrealized_profit", "unrealised_profit",
+            )),
             None,
         )
         if pnl is None:
@@ -1693,7 +2714,7 @@ def _normalize_positions_from_rows(rows: list) -> list[Position]:
             pnl = (ref - avg) * qty_raw * mult
         exchange = _normalize_exchange(_pick(row, _EXCHANGE_KEYS), "NSE")
         product = str(_pick(row, ("product", "product_type", "producttype")) or "").strip().upper()
-        segment = str(_pick(row, ("segment", "exchange_segment", "exchangesegment")) or "").strip()
+        segment = str(_pick(row, ("segment", "exchange_segment", "exchangesegment", "exchseg")) or "").strip()
         out.append(Position(
             symbol=symbol,
             exchange=exchange,
@@ -1906,6 +2927,19 @@ class McpBrokerAdapter(BrokerAdapter):
                 _, text = _kite_call(conn, "session", {"mode": "status"})
                 payload = parse_json_payload(text)
                 return not (isinstance(payload, dict) and payload.get("authenticated") is False)
+            if self.provider in DYNAMIC_OAUTH_PROVIDERS:
+                token = _oauth_access_token(self.provider, conn)
+                MCPHttpClient(
+                    _oauth_conf(self.provider)["mcp_url"],
+                    headers={"Authorization": f"Bearer {token}"},
+                ).list_tools()
+                return True
+            if self.provider == "kotak-neo":
+                _kotak_call(conn, "get_limits", {})
+                return True
+            if self.provider == "motilal-oswal":
+                _mosl_call(conn, "mosl_get_profile", {})
+                return True
             token = _oauth_access_token("dhan", conn)
             MCPHttpClient(DHAN_MCP_URL, headers={"Authorization": f"Bearer {token}"}).list_tools()
             return True
@@ -1919,6 +2953,12 @@ class McpBrokerAdapter(BrokerAdapter):
         if self.provider == "zerodha-kite":
             rows = _kite_paginated_rows(conn, "portfolio", {"mode": "holdings", "type": "full"})
             return normalize_holdings(rows)
+        if self.provider in DYNAMIC_OAUTH_PROVIDERS:
+            return _dynamic_holdings(self.provider, conn)
+        if self.provider == "kotak-neo":
+            return _kotak_holdings(conn)
+        if self.provider == "motilal-oswal":
+            return _mosl_holdings(conn)
         _, text = _dhan_action_call(conn, "portfolio_agent_tool", "holdings")
         if not text.strip():
             return []
@@ -1942,6 +2982,12 @@ class McpBrokerAdapter(BrokerAdapter):
             return _hdfc_positions(conn)
         if self.provider == "zerodha-kite":
             return _kite_positions(conn)
+        if self.provider in DYNAMIC_OAUTH_PROVIDERS:
+            return _dynamic_positions(self.provider, conn)
+        if self.provider == "kotak-neo":
+            return _kotak_positions(conn)
+        if self.provider == "motilal-oswal":
+            return _mosl_positions(conn)
         _, text = _dhan_action_call(conn, "portfolio_agent_tool", "positions")
         if _dhan_is_no_positions_text(text):
             return []
@@ -1962,6 +3008,24 @@ class McpBrokerAdapter(BrokerAdapter):
         if self.provider == "zerodha-kite":
             rows = _kite_paginated_rows(conn, "orders", {"mode": "list"})
             return normalize_trades(rows, from_date, to_date)
+        if self.provider in DYNAMIC_OAUTH_PROVIDERS:
+            return _dynamic_trades(self.provider, conn, from_date, to_date)
+        if self.provider == "kotak-neo":
+            try:
+                _, text = _kotak_call(conn, "get_trade_book", {})
+            except MCPAuthError:
+                raise
+            except MCPBrokerError:
+                return []
+            return normalize_trades(parse_json_payload(text), from_date, to_date)
+        if self.provider == "motilal-oswal":
+            try:
+                _, text = _mosl_call(conn, "mosl_get_tradebook", {})
+            except MCPAuthError:
+                raise
+            except MCPBrokerError:
+                return []
+            return normalize_trades(parse_json_payload(text), from_date, to_date)
         _, text = _dhan_action_call(conn, "tradebook_agent_tool", "list")
         trades = parse_dhan_trades_text(text, from_date, to_date)
         if trades:
