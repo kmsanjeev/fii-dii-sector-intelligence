@@ -54,6 +54,7 @@ import xml.etree.ElementTree as ET
 from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
+from engines.common.run_progress import emit_progress
 
 logger = get_logger(__name__)
 
@@ -195,28 +196,47 @@ class ShareholdingEngine:
 
         if not pending:
             logger.info("[ShareholdingEngine] All windows already fetched — nothing to do")
+            emit_progress(
+                phase="All quarters already cached", phase_index=1, phases_total=1,
+                done=1, total=1, unit="quarter", detail="nothing to fetch",
+            )
             return True
 
         limit = len(pending) if self.backfill else self.windows
         pending = pending[:limit]
         logger.info(f"[ShareholdingEngine] Processing {len(pending)} windows: {[lbl for _,_,lbl in pending]}")
 
+        phase_label = "Full backfill: quarterly windows" if self.backfill else "Recent quarterly windows"
+        total_pending = len(pending)
+
+        def _emit_quarter(done: int, label: str) -> None:
+            emit_progress(
+                phase=phase_label, phase_index=1, phases_total=1,
+                done=done, total=total_pending, unit="quarter",
+                label=label, detail=f"{total_pending} pending quarters",
+            )
+
+        _emit_quarter(0, pending[0][2])
+
         # Working copy starts from existing data; saved incrementally after each window
         accumulated = existing.copy() if not existing.empty else pd.DataFrame()
         recovery = []
         windows_done = 0
 
-        for from_date, to_date, label in pending:
+        for idx, (from_date, to_date, label) in enumerate(pending):
+            _emit_quarter(idx, label)
             logger.info(f"[ShareholdingEngine] Fetching master for {label} ({from_date} to {to_date})")
             master = self._fetch_master(from_date, to_date)
             if master is None or master.empty:
                 logger.warning(f"[ShareholdingEngine] No master data for {label} — skipping")
+                _emit_quarter(idx + 1, label)
                 continue
 
             # Data validation: window must have meaningful coverage
             master_eq = master[master["symbol"].isin(eq_symbols)].copy()
             if len(master_eq) < MIN_SYMBOLS_PER_WINDOW:
                 logger.warning(f"[ShareholdingEngine] {label}: only {len(master_eq)} EQ records (< {MIN_SYMBOLS_PER_WINDOW}) — skipping (pre-XBRL era)")
+                _emit_quarter(idx + 1, label)
                 continue
 
             logger.info(f"[ShareholdingEngine] {label}: {len(master_eq)} EQ filings")
@@ -250,6 +270,9 @@ class ShareholdingEngine:
                 self._save_csv(accumulated, SHP_CSV)
                 windows_done += 1
                 logger.info(f"[ShareholdingEngine] {label}: {len(df_window)} rows — total {len(accumulated)} rows saved")
+            _emit_quarter(idx + 1, label)
+
+        _emit_quarter(total_pending, pending[-1][2])
 
         if accumulated.empty:
             logger.error("[ShareholdingEngine] No data fetched across any window")

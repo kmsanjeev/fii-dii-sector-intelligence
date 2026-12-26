@@ -48,6 +48,7 @@ if str(_ROOT) not in sys.path:
 from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
+from engines.common.run_progress import emit_progress
 
 logger = get_logger(__name__)
 
@@ -208,15 +209,32 @@ class ExtendedFinancialsEngine:
         if self.max_windows:
             windows = windows[: self.max_windows]
 
+        phases_total = 3 if self.use_yfinance_bs else 2
+        todo = [w for w in windows if w[2] not in done_labels]
+        total_todo = len(todo)
+
+        def _emit_fetch(done: int, label) -> None:
+            emit_progress(
+                phase="Filing windows", phase_index=1, phases_total=phases_total,
+                done=done, total=total_todo, unit="window", label=label,
+                detail="backfill + current windows" if self.backfill else "current windows",
+            )
+
+        _emit_fetch(0, todo[0][2] if todo else None)
+
         # Fetch per-window and save incrementally (safe against mid-run interruption)
         any_new = False
+        processed = 0
         for window in windows:
             label = window[2]
             if label in done_labels:
                 logger.info(f"[ExtendedFinancials] Skipping {label} (cached)")
                 continue
+            _emit_fetch(processed, label)
             rows = self._fetch_xbrl_windows([window], skip_labels=set())
             if not rows:
+                processed += 1
+                _emit_fetch(processed, label)
                 continue
             any_new = True
             new_df = pd.DataFrame(rows)
@@ -227,7 +245,11 @@ class ExtendedFinancialsEngine:
             raw_df.to_csv(tmp, index=False)
             shutil.move(str(tmp), str(RAW_CACHE_PATH))
             done_labels.add(label)
+            processed += 1
             logger.info(f"[ExtendedFinancials] {label} saved. Cache: {len(raw_df)} rows, {raw_df['symbol'].nunique()} symbols")
+            _emit_fetch(processed, label)
+
+        _emit_fetch(total_todo, todo[-1][2] if todo else None)
 
         if not any_new:
             logger.info("[ExtendedFinancials] No new balance sheet data fetched; using cached raw")
@@ -240,6 +262,10 @@ class ExtendedFinancialsEngine:
         qr_df = self._load_qr()
 
         # Aggregate per symbol
+        emit_progress(
+            phase="Aggregate metrics", phase_index=2, phases_total=phases_total,
+            done=0, total=0, unit="step", detail="OPM, ROCE, book value, sales growth",
+        )
         out_rows = self._aggregate(raw_df, qr_df)
         if not out_rows:
             logger.warning("[ExtendedFinancials] Aggregation produced no rows")
@@ -251,6 +277,10 @@ class ExtendedFinancialsEngine:
 
         # Phase 15B-YF: augment with yfinance balance sheet for ROCE + Book Value
         if self.use_yfinance_bs:
+            emit_progress(
+                phase="yfinance balance sheet", phase_index=3, phases_total=phases_total,
+                done=0, total=0, unit="step", detail="ROCE + book value augment",
+            )
             out_df = self._augment_yfinance_bs(out_df)
 
         # Atomic save

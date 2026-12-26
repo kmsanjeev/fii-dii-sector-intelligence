@@ -1,7 +1,8 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { Fragment, useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, fetchDataStatus, getApiErrorDetail, streamSse } from '../api/client'
+import { api, fetchDataStatus, getApiErrorDetail, streamSse, type SseMessage } from '../api/client'
 import { fetchRsiCrossStatus } from '../api/rsiCross'
+import './DataControlPage.css'
 
 async function killBackend(): Promise<void> {
   try { await api.post('/data/kill') } catch {}
@@ -16,22 +17,23 @@ type ModuleInfo = {
   as_of_date?: string | null
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, label }: { status: string; label?: string }) {
   const colors: Record<string, string> = {
     OK:      '#22C55E',
     EMPTY:   '#EF4444',
     PARTIAL: '#F59E0B',
+    RUNNING: '#F59E0B',
     UNKNOWN: '#64748B',
   }
   const c = colors[status] ?? '#64748B'
   return (
     <span style={{
-      backgroundColor: c + '22', color: c,
-      border: `1px solid ${c}`,
-      padding: '1px 8px', borderRadius: 4,
-      fontSize: 10, fontWeight: 700,
+      backgroundColor: c + '14', color: c,
+      border: `1px solid ${c}55`,
+      padding: '1px 6px', borderRadius: 4,
+      fontSize: 8.5, fontWeight: 800, whiteSpace: 'nowrap',
     }}>
-      {status}
+      {label ?? status}
     </span>
   )
 }
@@ -106,11 +108,22 @@ const BACKFILL_ENGINES: { key: string; label: string; desc: string }[] = [
   { key: 'stock_history_full',                label: 'Stock History Cache (full rebuild)', desc: 'Rebuild all per-symbol parquet from scratch' },
 ]
 
+const ENGINE_TO_STATUS: Record<string, string> = {
+  results_acquisition:              'quarterly_results',
+  results_acquisition_full:         'quarterly_results',
+  valuation_15b:                    'valuation_scores',
+  extended_financials_15b:          'valuation_scores',
+  extended_financials_15b_backfill: 'valuation_scores',
+  shp_acquisition:                  'shareholding',
+  shp_acquisition_full:             'shareholding',
+  stock_history_full:               'stock_history_cache',
+}
+
 function stageColor(status: string): string {
   if (status === 'DONE')    return '#22C55E'
   if (status === 'RUNNING') return '#F59E0B'
   if (status === 'FAILED' || status === 'TIMEOUT') return '#EF4444'
-  return '#64748B'
+  return '#334155'
 }
 
 function stateColor(state: string): string {
@@ -129,25 +142,86 @@ function formatEta(seconds?: number): string {
   return `${minutes}m ${remainder}s`
 }
 
-function ProgressBar({ pct, color = '#F59E0B' }: { pct: number; color?: string }) {
+function fmtClock(seconds?: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds)) return '--:--'
+  const total = Math.max(0, Math.round(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+function ProgressBar({
+  pct, color = '#F59E0B', height = 5, gradient,
+}: { pct: number; color?: string; height?: number; gradient?: [string, string] }) {
   const safePct = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0))
   return (
-    <div style={{ height: 5, minWidth: 76, backgroundColor: '#1E2332', borderRadius: 3 }}>
-      <div style={{ width: `${safePct}%`, height: 5, borderRadius: 3, backgroundColor: color, transition: 'width 0.5s' }} />
+    <div style={{ height, minWidth: 76, backgroundColor: '#1E2332', borderRadius: 3, overflow: 'hidden' }}>
+      <div style={{
+        width: `${safePct}%`, height, borderRadius: 3,
+        background: gradient ? `linear-gradient(90deg, ${gradient[0]}, ${gradient[1]})` : color,
+        transition: 'width 0.5s',
+      }} />
     </div>
   )
 }
 
-function SectionLabel({ label }: { label: string }) {
+// ── Side drawer (verbose logs live here; table rows stay compact) ─────────────
+
+function SideDrawer({
+  testId, title, subtitle, badge, badgeColor = '#F59E0B', onClose, onStop, headerExtra, footer, children,
+}: {
+  testId: string
+  title: string
+  subtitle?: string
+  badge?: string
+  badgeColor?: string
+  onClose: () => void
+  onStop?: () => void
+  headerExtra?: ReactNode
+  footer?: ReactNode
+  children: ReactNode
+}) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '14px 0 6px' }}>
-      <div style={{ fontSize: 9, fontWeight: 800, color: '#475569', letterSpacing: '0.12em', flexShrink: 0 }}>
-        {label.toUpperCase()}
-      </div>
-      <div style={{ flex: 1, height: 1, background: '#1E2332' }} />
+    <div style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', justifyContent: 'flex-end' }}>
+      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(2,6,23,0.6)' }} />
+      <aside data-testid={testId} className="dc-drawer" style={{
+        position: 'relative', height: '100%',
+        background: '#0C111A', borderLeft: '1px solid #1E2332',
+        boxShadow: '-18px 0 40px rgba(0,0,0,0.5)',
+        display: 'flex', flexDirection: 'column',
+      }}>
+        <div style={{ padding: '10px 12px', borderBottom: '1px solid #1E2332', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ color: '#F8FAFC', fontWeight: 800, fontSize: 11.5 }}>{title}</span>
+              {badge && (
+                <span style={{
+                  fontSize: 8.5, fontWeight: 800, padding: '1px 6px', borderRadius: 4,
+                  border: `1px solid ${badgeColor}55`, color: badgeColor, background: `${badgeColor}14`,
+                }}>{badge}</span>
+              )}
+            </div>
+            {subtitle && <div style={{ color: '#64748B', fontSize: 9, marginTop: 2 }}>{subtitle}</div>}
+          </div>
+          {onStop && <button onClick={onStop} className="dc-btn red xs">Stop</button>}
+          <button onClick={onClose} className="dc-close-x">Close</button>
+        </div>
+        {headerExtra && <div style={{ padding: '8px 12px', borderBottom: '1px solid #182030' }}>{headerExtra}</div>}
+        <div style={{ flex: 1, minHeight: 0, padding: '8px 12px', display: 'flex', flexDirection: 'column' }}>
+          {children}
+        </div>
+        {footer && (
+          <div style={{ padding: '6px 12px', borderTop: '1px solid #1E2332', color: '#64748B', fontSize: 9 }}>
+            {footer}
+          </div>
+        )}
+      </aside>
     </div>
   )
 }
+
+// ── Daily Pipeline Panel ──────────────────────────────────────────────────────
 
 function DailyPipelinePanel({
   allStatus,
@@ -237,72 +311,67 @@ function DailyPipelinePanel({
     section.stages.push(entry)
   }
   const doneCount = stageEntries.filter(s => s.status === 'DONE').length
+  const failedCount = stageEntries.filter(s => s.status === 'FAILED' || s.status === 'TIMEOUT').length
+  const curState = ps?.state ?? 'IDLE'
+
+  function stageTip(entry: { id: string } & StageInfo, isCurr: boolean): string {
+    const parts = [`${entry.label || entry.id}: ${isCurr ? 'RUNNING' : (entry.status ?? 'PENDING')}`]
+    if (entry.progress_pct != null) parts.push(`${Math.round(entry.progress_pct)}%`)
+    if (entry.eta_s != null) parts.push(`ETA ${formatEta(entry.eta_s)}`)
+    if (entry.process_alive != null && (isCurr || entry.status === 'RUNNING')) {
+      parts.push(entry.process_alive ? 'process alive' : 'process not found')
+    }
+    if (entry.error) parts.push(entry.error)
+    return parts.join(' · ')
+  }
 
   return (
-    <div style={{
-      backgroundColor: '#141720', border: '1px solid #1E2332',
-      borderRadius: 6, padding: 16, marginBottom: 28,
-    }}>
-
+    <section className="dc-card" data-testid="daily-pipeline">
       {/* Header row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-        <h2 style={{ color: '#E2E8F0', fontSize: 13, fontWeight: 700, letterSpacing: 2, margin: 0 }}>
-          DAILY PIPELINE
-        </h2>
+      <div className="dc-card-head">
+        <h2 className="dc-card-title">DAILY PIPELINE</h2>
         <span style={{
-          fontSize: 10, fontWeight: 700, letterSpacing: 1,
-          color: stateColor(ps?.state ?? 'IDLE'),
-          border: `1px solid ${stateColor(ps?.state ?? 'IDLE')}`,
-          padding: '1px 8px', borderRadius: 4,
+          fontSize: 8.5, fontWeight: 800, letterSpacing: 0.6,
+          color: stateColor(curState),
+          border: `1px solid ${stateColor(curState)}55`,
+          background: `${stateColor(curState)}14`,
+          padding: '1px 7px', borderRadius: 4,
         }}>
-          {ps?.state ?? 'IDLE'}
+          {curState}
         </span>
-        <div style={{ flex: 1 }} />
-        {actionMsg && <span style={{ fontSize: 10, color: '#94A3B8' }}>{actionMsg}</span>}
+        <span className="dc-hint">
+          Mon-Fri 18:00 IST · next {ps?.next_run_ist ?? '--'} · last run {ps?.last_run_at ?? 'never'}
+        </span>
+        {isRunning && ps?.current_label && (
+          <span className="dc-hint" style={{ color: '#F59E0B' }}>· Running: {ps.current_label}</span>
+        )}
         {isRunning && (
-          <button onClick={killPipeline} style={{
-            padding: '3px 14px', borderRadius: 4,
-            border: '1px solid #EF4444', backgroundColor: '#EF444422',
-            color: '#EF4444', cursor: 'pointer', fontSize: 10, fontWeight: 700,
-          }}>KILL</button>
+          <span className="dc-hint" style={{ color: ps?.active_pid ? '#4ADE80' : '#F59E0B' }}>
+            · {ps?.active_pid ? `PID ${ps.active_pid}` : 'starting'}
+          </span>
+        )}
+        <span className="dc-spacer" />
+        {actionMsg && <span className="dc-hint" style={{ color: '#94A3B8' }}>{actionMsg}</span>}
+        {isRunning && (
+          <button onClick={killPipeline} className="dc-btn red">KILL</button>
         )}
         <button
           onClick={runNow} disabled={isRunning}
-          style={{
-            padding: '3px 14px', borderRadius: 4,
-            border: `1px solid ${isRunning ? '#334155' : '#22C55E'}`,
-            backgroundColor: 'transparent',
-            color: isRunning ? '#334155' : '#22C55E',
-            cursor: isRunning ? 'not-allowed' : 'pointer',
-            fontSize: 10, fontWeight: 700,
-          }}
+          className="dc-btn green"
         >
           {isRunning ? 'Running...' : 'Run Now'}
         </button>
       </div>
 
-      {/* Meta row */}
-      <div style={{ display: 'flex', gap: 24, fontSize: 10, color: '#64748B', marginBottom: 12 }}>
-        <span>Schedule: <span style={{ color: '#94A3B8' }}>Mon-Fri 18:00 IST</span></span>
-        <span>Next run: <span style={{ color: '#94A3B8' }}>{ps?.next_run_ist ?? '--'}</span></span>
-        <span>Last run: <span style={{ color: '#94A3B8' }}>{ps?.last_run_at ?? 'never'}</span></span>
-        {isRunning && ps?.current_label && (
-          <span style={{ color: '#F59E0B' }}>Running: {ps.current_label}</span>
-        )}
-        {isRunning && (
-          <span style={{ color: ps?.active_pid ? '#22C55E' : '#F59E0B' }}>
-            Process: {ps?.active_pid ? `alive (PID ${ps.active_pid})` : 'starting'}
-          </span>
-        )}
-      </div>
-
       {/* Progress strip — all stages coloured by section */}
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ display: 'flex', gap: 2 }}>
+      <div style={{ marginBottom: 6 }}>
+        <div style={{ display: 'flex', gap: 2 }} data-testid="pipeline-stage-strip">
           {stageEntries.map(entry => {
-            const col = stageColor(entry.status)
+            const isCurr = isRunning && ps?.current_stage === entry.id
+            const col = stageColor(isCurr ? 'RUNNING' : entry.status)
             return (
-              <div key={entry.id} title={`${entry.label || entry.id}: ${entry.status}`}
+              <div key={entry.id} title={stageTip(entry, isCurr)}
+                data-testid={`pipeline-segment-${entry.id}`}
                 style={{
                   flex: 1, height: 8, borderRadius: 2,
                   backgroundColor: col,
@@ -313,89 +382,101 @@ function DailyPipelinePanel({
             )
           })}
         </div>
-        <div style={{ fontSize: 9, color: '#64748B', marginTop: 4 }}>
-          {doneCount}/{stageEntries.length} stages complete
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+          <span data-testid="pipeline-stages-complete" style={{ fontSize: 9, color: '#94A3B8' }}>
+            {doneCount}/{stageEntries.length} stages complete
+          </span>
+          <span className="dc-hint" style={{ fontSize: 9 }}>
+            hover a stage segment for progress, ETA and process state
+          </span>
+          {failedCount > 0 && (
+            <span style={{ fontSize: 9, color: '#F87171' }}>· {failedCount} failed/timeout</span>
+          )}
         </div>
       </div>
 
       {/* Sectioned stage tables */}
-      {stageSections.map(section => {
-        const sectionDone = section.stages.filter(s => s.status === 'DONE').length
-        return (
-          <div key={section.title}>
-            <SectionLabel label={`${section.title} — ${sectionDone}/${section.stages.length}`} />
-            <table style={{ width: '100%', fontSize: 10, borderCollapse: 'collapse', marginBottom: 4 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #1E2332', color: '#475569' }}>
-                  <th style={{ textAlign: 'left',   padding: '3px 6px', width: '32%' }}>Stage</th>
-                  <th style={{ textAlign: 'center', padding: '3px 6px', width: '10%' }}>Status</th>
-                  <th style={{ textAlign: 'left',   padding: '3px 6px', width: '22%' }}>Records</th>
-                  <th style={{ textAlign: 'left',   padding: '3px 6px', width: '18%' }}>Coverage</th>
-                  <th style={{ textAlign: 'right',  padding: '3px 6px', width: '8%'  }}>Duration</th>
-                  <th style={{ textAlign: 'left',   padding: '3px 6px', width: '10%' }}>Finished</th>
-                </tr>
-              </thead>
-              <tbody>
-                {section.stages.map(entry => {
-                  const id     = entry.id
-                  const s      = entry
-                  const isCurr = isRunning && ps?.current_stage === id
-                  const col    = isCurr ? '#F59E0B' : stageColor(s.status)
-                  const dataKey = STAGE_STATUS_KEY[id]
-                  const dataInfo = dataKey ? allStatus[dataKey] : undefined
-                  return (
-                    <tr key={id} style={{ borderBottom: '1px solid #1E233218' }}>
-                      <td style={{ padding: '4px 6px', color: col, fontWeight: isCurr ? 700 : 400 }}>
-                        {isCurr ? '> ' : ''}{s.label || id}
-                        {s.error ? (
-                          <span style={{ color: '#EF4444', marginLeft: 6, fontSize: 9 }}>
-                            {s.error.slice(0, 50)}
+      <div className="dc-table-wrap">
+        <table className="dc-table" style={{ minWidth: 760 }}>
+          <thead>
+            <tr>
+              <th style={{ width: '30%' }}>STAGE</th>
+              <th style={{ width: '10%' }}>STATUS</th>
+              <th style={{ width: '18%' }}>RECORDS</th>
+              <th style={{ width: '21%' }}>COVERAGE</th>
+              <th className="num" style={{ width: '8%', textAlign: 'right' }}>DURATION</th>
+              <th style={{ width: '13%' }}>FINISHED</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stageSections.map(section => {
+              const sectionDone = section.stages.filter(s => s.status === 'DONE').length
+              return (
+                <Fragment key={section.title}>
+                  <tr className="dc-section-row">
+                    <td colSpan={6}>{section.title} — {sectionDone}/{section.stages.length}</td>
+                  </tr>
+                  {section.stages.map(entry => {
+                    const id     = entry.id
+                    const s      = entry
+                    const isCurr = isRunning && ps?.current_stage === id
+                    const colRaw = isCurr ? '#F59E0B' : stageColor(s.status)
+                    const pillColor = colRaw === '#334155' ? '#64748B' : colRaw
+                    const dataKey = STAGE_STATUS_KEY[id]
+                    const dataInfo = dataKey ? allStatus[dataKey] : undefined
+                    return (
+                      <tr key={id} title={stageTip(entry, isCurr)}>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span style={{ color: isCurr ? '#F59E0B' : '#CBD5E1', fontWeight: isCurr ? 700 : 500 }}>
+                            {isCurr ? '> ' : ''}{s.label || id}
                           </span>
-                        ) : null}
-                      </td>
-                      <td style={{ padding: '4px 6px', textAlign: 'center' }}>
-                        <span style={{
-                          color: col, border: `1px solid ${col}`,
-                          padding: '0 6px', borderRadius: 3,
-                          fontSize: 9, fontWeight: 700,
-                        }}>
-                          {isCurr ? 'RUNNING' : (s.status ?? 'PENDING')}
-                        </span>
-                      </td>
-                      <td style={{ padding: '4px 6px', color: '#94A3B8', fontSize: 9 }}>
-                        {dataInfo?.records ?? '--'}
-                      </td>
-                      <td style={{ padding: '4px 6px', color: '#64748B', fontSize: 9 }}>
-                        {dataInfo?.coverage ?? dataInfo?.as_of_date ?? '--'}
-                      </td>
-                      <td style={{ padding: '4px 6px', textAlign: 'right', color: '#64748B' }}>
-                        {s?.duration_s != null ? `${s.duration_s}s` : '--'}
-                      </td>
-                      <td style={{ padding: '4px 6px', color: '#64748B', fontSize: 9 }}>
-                        {s?.finished_at ?? '--'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )
-      })}
+                          {s.error ? (
+                            <span style={{ color: '#F87171', marginLeft: 6, fontSize: 8.5 }}>
+                              — {s.error.slice(0, 50)}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td>
+                          <span style={{
+                            color: pillColor, border: `1px solid ${pillColor}55`,
+                            background: `${pillColor}14`,
+                            padding: '1px 6px', borderRadius: 4,
+                            fontSize: 8.5, fontWeight: 800, whiteSpace: 'nowrap',
+                          }}>
+                            {isCurr ? 'RUNNING' : (s.status ?? 'PENDING')}
+                          </span>
+                        </td>
+                        <td className="num" style={{ color: '#94A3B8', fontSize: 9 }}>
+                          {dataInfo?.records ?? '--'}
+                        </td>
+                        <td style={{ color: '#64748B', fontSize: 9 }}>
+                          {dataInfo?.coverage ?? dataInfo?.as_of_date ?? '--'}
+                        </td>
+                        <td className="num r" style={{ color: '#94A3B8' }}>
+                          {s?.duration_s != null ? `${s.duration_s}s` : '--'}
+                        </td>
+                        <td className="num" style={{ color: '#64748B', fontSize: 9 }}>
+                          {s?.finished_at ?? '--'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
 
       {/* Log toggle */}
-      <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
+      <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button
           onClick={() => { setShowLog(v => !v); if (!showLog) fetchLog() }}
-          style={{
-            padding: '2px 10px', borderRadius: 4,
-            border: '1px solid #334155', backgroundColor: 'transparent',
-            color: '#64748B', cursor: 'pointer', fontSize: 10,
-          }}
+          className="dc-btn xs"
         >
           {showLog ? 'Hide Log' : 'Show Log'}
         </button>
-        <span style={{ fontSize: 9, color: '#475569' }}>
+        <span className="dc-hint" style={{ fontSize: 9 }}>
           Last 60 stage entries from refresh_log.csv · live heartbeat includes progress, ETA and process state
         </span>
       </div>
@@ -403,9 +484,9 @@ function DailyPipelinePanel({
       {showLog && (
         <div style={{
           marginTop: 8, backgroundColor: '#0A0D14',
-          border: '1px solid #1E2332', borderRadius: 4,
+          border: '1px solid #1E2332', borderRadius: 5,
           padding: 8, maxHeight: 220, overflowY: 'auto',
-          fontFamily: 'monospace', fontSize: 10, color: '#94A3B8',
+          fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 10, color: '#94A3B8',
         }}>
           <div style={{
             display: 'grid',
@@ -460,11 +541,158 @@ function DailyPipelinePanel({
           })}
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
 // ── Backfill Historical Data Panel ────────────────────────────────────────────
+
+type OverallProgress = {
+  engine: string
+  state: 'running' | 'done' | 'failed' | 'stopped'
+  pct: number
+  phase?: string | null
+  phase_index?: number | null
+  phases_total?: number | null
+  done?: number | null
+  total?: number | null
+  label?: string | null
+  unit?: string | null
+  detail?: string | null
+  elapsed_s?: number
+  elapsed?: string | null
+  eta_s?: number | null
+  eta?: string | null
+  eta_clock?: string | null
+  duration?: string | null
+}
+
+// Coverage strings from /data/status can be very long (e.g. 24 quarter labels).
+// Keep backfill rows dense: show a compact range and keep the full text in title.
+function compactCoverage(value?: string | null): { text: string; full: string } {
+  const full = value ?? ''
+  if (!full) return { text: '--', full: '' }
+  if (full.length <= 36) return { text: full, full }
+  const parts = full.split(',').map(p => p.trim()).filter(Boolean)
+  if (parts.length > 2) return { text: `${parts[0]} … ${parts[parts.length - 1]} (${parts.length})`, full }
+  return { text: `${full.slice(0, 33)}…`, full }
+}
+
+function phaseLabel(prog: OverallProgress): string {
+  const idx = prog.phase_index ?? null
+  const tot = prog.phases_total ?? null
+  const prefix = idx && tot ? `Phase ${idx}/${tot}` : ''
+  if (prefix && prog.phase) return `${prefix}: ${prog.phase}`
+  return prefix || prog.phase || ''
+}
+
+function progressHeadline(prog: OverallProgress): string {
+  const total = prog.total ?? 0
+  const done = prog.done ?? 0
+  const unit = prog.unit ?? ''
+  if (total > 0) {
+    if (unit === 'window' || unit === 'quarter' || unit === 'batch') {
+      const current = Math.min(total, done < total ? done + 1 : total)
+      const word = unit.charAt(0).toUpperCase() + unit.slice(1)
+      return `${word} ${current} / ${total}${prog.label ? ` · ${prog.label}` : ''}`
+    }
+    const word = unit === 'symbol' ? 'symbols' : unit === 'file' ? 'files' : (unit || 'steps')
+    const showLabel = prog.label && !prog.label.includes(String(total))
+    return `${done} / ${total} ${word}${showLabel ? ` · ${prog.label}` : ''}`
+  }
+  return phaseLabel(prog) || 'Running'
+}
+
+function BackfillProgressCell({
+  engineKey, prog, dataInfo,
+}: {
+  engineKey: string
+  prog?: OverallProgress
+  dataInfo?: ModuleInfo
+}) {
+  const coverage = compactCoverage(dataInfo?.coverage ?? dataInfo?.as_of_date)
+  const idleSub = dataInfo
+    ? `${dataInfo.records}${coverage.text !== '--' ? ` · ${coverage.text}` : ''}`
+    : 'No data record available'
+
+  // Running: live aggregate progress from backend overall_progress events
+  if (prog && prog.state === 'running') {
+    const pct = Math.max(0, Math.min(100, Number.isFinite(prog.pct) ? prog.pct : 0))
+    const subParts: string[] = []
+    const ph = phaseLabel(prog)
+    if (ph) subParts.push(ph)
+    subParts.push(`${prog.elapsed ?? fmtClock(prog.elapsed_s ?? 0)} elapsed`)
+    if (prog.eta_clock) subParts.push(`est. completion ${prog.eta_clock}`)
+    if (prog.detail) subParts.push(prog.detail)
+    return (
+      <div data-testid={`backfill-progress-${engineKey}`} data-state="running">
+        <div className="dc-prog-line">
+          <span style={{ color: '#CBD5E1', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {progressHeadline(prog)}
+          </span>
+          <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+            <b>{Math.round(pct)}%</b>
+            <span>{prog.eta ? `ETA ${prog.eta}` : 'ETA estimating'}</span>
+          </span>
+        </div>
+        <div className="dc-prog-track">
+          <i style={{ width: `${pct}%`, background: 'linear-gradient(90deg,#D97706,#FBBF24)' }} />
+        </div>
+        <div className="dc-prog-sub" title={subParts.join(' · ')}>{subParts.join(' · ')}</div>
+      </div>
+    )
+  }
+
+  // Finished in this session (done / failed / stopped)
+  if (prog && (prog.state === 'done' || prog.state === 'failed' || prog.state === 'stopped')) {
+    const pct = prog.state === 'done' ? 100 : Math.max(0, Math.min(100, prog.pct || 0))
+    const col = prog.state === 'done' ? '#22C55E' : prog.state === 'failed' ? '#EF4444' : '#64748B'
+    const grad: [string, string] = prog.state === 'done' ? ['#15803D', '#22C55E']
+      : prog.state === 'failed' ? ['#B91C1C', '#EF4444'] : ['#334155', '#64748B']
+    const headline = prog.state === 'done' ? 'Completed' : prog.state === 'failed' ? 'Failed' : 'Stopped'
+    const took = prog.duration ?? fmtClock(prog.elapsed_s ?? 0)
+    const sub = prog.state === 'done' && dataInfo
+      ? `${dataInfo.records}${coverage.text !== '--' ? ` · ${coverage.text}` : ''}`
+      : [phaseLabel(prog), prog.detail].filter(Boolean).join(' · ') || `${took} elapsed`
+    return (
+      <div data-testid={`backfill-progress-${engineKey}`} data-state={prog.state}>
+        <div className="dc-prog-line">
+          <span style={{ color: '#CBD5E1', fontWeight: 600 }}>{headline}</span>
+          <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+            <b style={{ color: col }}>{Math.round(pct)}%</b>
+            <span>took {took}</span>
+          </span>
+        </div>
+        <div className="dc-prog-track">
+          <i style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${grad[0]}, ${grad[1]})` }} />
+        </div>
+        <div className="dc-prog-sub" title={sub}>{sub}</div>
+      </div>
+    )
+  }
+
+  // Idle: no run in this session — mirror current dataset health, never fake a run time
+  const ok = dataInfo?.status === 'OK'
+  const col = ok ? '#15803D' : dataInfo?.status === 'PARTIAL' ? '#D97706' : '#334155'
+  const headline = dataInfo ? (ok ? 'Idle · data present' : `Idle · data ${dataInfo.status.toLowerCase()}`) : 'Not run in this session'
+  const right = ok ? '100%' : '0%'
+  const tail = ok ? 'ready' : dataInfo ? 'run to refresh' : 'no data record'
+  return (
+    <div data-testid={`backfill-progress-${engineKey}`} data-state="idle">
+      <div className="dc-prog-line">
+        <span style={{ color: '#94A3B8' }}>{headline}</span>
+        <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+          <b style={{ color: ok ? '#4ADE80' : '#64748B' }}>{right}</b>
+          <span>{tail}</span>
+        </span>
+      </div>
+      <div className="dc-prog-track">
+        <i style={{ width: ok ? '100%' : '0%', background: `linear-gradient(90deg, ${col}, ${ok ? '#22C55E' : '#64748B'})` }} />
+      </div>
+      <div className="dc-prog-sub" title={coverage.full ? `${dataInfo?.records ?? ''} · ${coverage.full}` : idleSub}>{idleSub}</div>
+    </div>
+  )
+}
 
 function BackfillPanel({
   allStatus,
@@ -473,184 +701,245 @@ function BackfillPanel({
   allStatus: Record<string, ModuleInfo>
   onRunComplete: () => void
 }) {
-  const [running, setRunning]   = useState<string | null>(null)
-  const [logs, setLogs]         = useState<Record<string, string[]>>({})
-  const [openLog, setOpenLog]   = useState<string | null>(null)
+  const [running, setRunning]       = useState<string | null>(null)
+  const [logs, setLogs]             = useState<Record<string, string[]>>({})
+  const [progress, setProgress]     = useState<Record<string, OverallProgress>>({})
+  const [drawerEngine, setDrawerEngine] = useState<string | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const activeAbort = useRef<AbortController | null>(null)
   const streamSeq = useRef(0)
 
-  function streamEngine(key: string, onLine: (l: string) => void, onDone: () => void) {
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+  }, [logs, drawerEngine])
+
+  function streamEngine(key: string, onEvent: (data: SseMessage) => void, onDone: (allDone: boolean) => void) {
     activeAbort.current?.abort()
     const seq = ++streamSeq.current
     const controller = new AbortController()
     activeAbort.current = controller
     let finished = false
+    let allDone = false
     const finish = () => {
       if (finished || seq !== streamSeq.current) return
       finished = true
       if (activeAbort.current === controller) activeAbort.current = null
-      onDone()
+      onDone(allDone)
     }
     streamSse(`/data/run/${key}`, (data) => {
       if (data.ping) return
-      if (data.line !== undefined) onLine(String(data.line))
-      if (data.all_done) finish()
+      if (data.all_done) allDone = true
+      onEvent(data)
     }, controller.signal).then(finish).catch(finish)
   }
 
   function runEngine(key: string) {
     setRunning(key)
+    setDrawerEngine(key)
     setLogs(prev => ({ ...prev, [key]: [`Starting ${key}...`] }))
-    setOpenLog(key)
-    streamEngine(
-      key,
-      (line) => {
-        setLogs(prev => ({ ...prev, [key]: [...(prev[key] ?? []), line] }))
-        if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+    setProgress(prev => ({
+      ...prev,
+      [key]: {
+        engine: key, state: 'running', pct: 0, phase: 'Starting',
+        elapsed_s: 0, elapsed: '00:00', eta: null, eta_clock: null,
       },
-      () => { setRunning(null); onRunComplete() },
-    )
+    }))
+    let terminal = false
+    streamEngine(key, (data) => {
+      if (data.type === 'overall_progress') {
+        const evt = data as unknown as OverallProgress
+        if (evt.state === 'done' || evt.state === 'failed' || evt.state === 'stopped') terminal = true
+        setProgress(prev => ({ ...prev, [key]: { ...(prev[key] ?? { engine: key }), ...evt, engine: key } }))
+        return
+      }
+      if (data.line !== undefined && data.type !== 'progress') {
+        setLogs(prev => ({ ...prev, [key]: [...(prev[key] ?? []), String(data.line)] }))
+      }
+    }, (allDone) => {
+      if (!terminal) {
+        setProgress(prev => {
+          const cur = prev[key]
+          if (!cur || cur.state !== 'running') return prev
+          const nextState: OverallProgress['state'] = allDone ? 'done' : 'stopped'
+          return {
+            ...prev,
+            [key]: {
+              ...cur,
+              state: nextState,
+              pct: nextState === 'done' ? 100 : cur.pct,
+              eta: null,
+              eta_clock: null,
+              duration: nextState === 'done' ? (cur.elapsed ?? fmtClock(cur.elapsed_s ?? 0)) : cur.duration,
+            },
+          }
+        })
+      }
+      setRunning(null)
+      onRunComplete()
+    })
   }
 
   function stopAll() {
+    const key = running
     streamSeq.current++
     activeAbort.current?.abort()
     activeAbort.current = null
     killBackend()
     setRunning(null)
-  }
-
-  // Map engine key to status data key
-  const ENGINE_TO_STATUS: Record<string, string> = {
-    results_acquisition:              'quarterly_results',
-    results_acquisition_full:         'quarterly_results',
-    valuation_15b:                    'valuation_scores',
-    extended_financials_15b:          'valuation_scores',
-    extended_financials_15b_backfill: 'valuation_scores',
-    shp_acquisition:                  'shareholding',
-    shp_acquisition_full:             'shareholding',
-    stock_history_full:               'stock_history_cache',
+    if (key) {
+      setProgress(prev => {
+        const cur = prev[key]
+        if (!cur || cur.state !== 'running') return prev
+        return { ...prev, [key]: { ...cur, state: 'stopped', eta: null, eta_clock: null } }
+      })
+      setLogs(prev => ({ ...prev, [key]: [...(prev[key] ?? []), 'Stopped by user.'] }))
+    }
   }
 
   const busy = running !== null
+  const drawerMeta = drawerEngine ? BACKFILL_ENGINES.find(e => e.key === drawerEngine) : undefined
+  const drawerProg = drawerEngine ? progress[drawerEngine] : undefined
+  const drawerLines = drawerEngine ? (logs[drawerEngine] ?? []) : []
 
   return (
-    <div style={{
-      backgroundColor: '#141720', border: '1px solid #1E2332',
-      borderRadius: 6, padding: 16, marginBottom: 28,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-        <h2 style={{ color: '#E2E8F0', fontSize: 13, fontWeight: 700, letterSpacing: 2, margin: 0 }}>
-          BACKFILL HISTORICAL DATA
-        </h2>
-        <div style={{ flex: 1, height: 1, background: '#1E2332' }} />
-        <span style={{ fontSize: 10, color: '#64748B' }}>Run manually only — not part of daily schedule</span>
-        {busy && (
-          <button onClick={stopAll} style={{
-            padding: '3px 14px', borderRadius: 4,
-            border: '1px solid #EF4444', backgroundColor: '#EF444422',
-            color: '#EF4444', cursor: 'pointer', fontSize: 10, fontWeight: 700,
-          }}>STOP</button>
-        )}
+    <section className="dc-card" data-testid="backfill-panel">
+      <div className="dc-card-head">
+        <h2 className="dc-card-title">BACKFILL HISTORICAL DATA</h2>
+        <span className="dc-hint">
+          Manual runs only — not part of daily schedule · verbose logs open in a side drawer, rows stay compact
+        </span>
+        <span className="dc-spacer" />
+        <span className="dc-hint">Per-engine overall progress + ETA</span>
+        {busy && <button onClick={stopAll} className="dc-btn red xs">STOP</button>}
       </div>
 
-      <table style={{ width: '100%', fontSize: 10, borderCollapse: 'collapse' }}>
-        <thead>
-          <tr style={{ borderBottom: '1px solid #1E2332', color: '#475569' }}>
-            <th style={{ textAlign: 'left',   padding: '3px 6px', width: '26%' }}>Engine</th>
-            <th style={{ textAlign: 'left',   padding: '3px 6px', width: '28%' }}>Description</th>
-            <th style={{ textAlign: 'center', padding: '3px 6px', width: '9%'  }}>Status</th>
-            <th style={{ textAlign: 'left',   padding: '3px 6px', width: '19%' }}>Records</th>
-            <th style={{ textAlign: 'left',   padding: '3px 6px', width: '12%' }}>Coverage</th>
-            <th style={{ textAlign: 'center', padding: '3px 6px', width: '6%'  }}>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {BACKFILL_ENGINES.map(({ key, label, desc }) => {
-            const dataKey  = ENGINE_TO_STATUS[key]
-            const dataInfo = dataKey ? allStatus[dataKey] : undefined
-            const isRun    = running === key
-            const hasLogs  = (logs[key] ?? []).length > 0
-            return (
-              <>
-                <tr key={key} style={{ borderBottom: '1px solid #1E233218' }}>
-                  <td style={{ padding: '5px 6px', color: isRun ? '#F59E0B' : '#E2E8F0', fontWeight: 600 }}>
-                    {label}
+      <div className="dc-table-wrap">
+        <table className="dc-table" style={{ minWidth: 1060, tableLayout: 'fixed' }}>
+          <thead>
+            <tr>
+              <th style={{ width: '18%' }}>ENGINE</th>
+              <th style={{ width: '16%' }}>DESCRIPTION</th>
+              <th style={{ width: '7%' }}>STATUS</th>
+              <th style={{ width: '9%' }}>RECORDS</th>
+              <th style={{ width: '12%' }}>COVERAGE</th>
+              <th style={{ width: '29%' }}>OVERALL PROGRESS / ETA</th>
+              <th style={{ width: '9%', textAlign: 'center' }}>ACTION</th>
+            </tr>
+          </thead>
+          <tbody>
+            {BACKFILL_ENGINES.map(({ key, label, desc }) => {
+              const dataKey  = ENGINE_TO_STATUS[key]
+              const dataInfo = dataKey ? allStatus[dataKey] : undefined
+              const prog     = progress[key]
+              const rowActive = running === key
+              const hasLogs  = (logs[key] ?? []).length > 0
+              const statusFor = rowActive ? 'RUNNING' : (prog?.state === 'failed' ? 'FAILED' : dataInfo?.status)
+              const cov = compactCoverage(dataInfo?.coverage ?? dataInfo?.as_of_date)
+              return (
+                <tr key={key} data-testid={`backfill-row-${key}`} className={rowActive ? 'dc-row-running' : undefined}>
+                  <td>
+                    <div style={{ color: rowActive ? '#F59E0B' : '#E2E8F0', fontWeight: 700, lineHeight: 1.3 }}>{label}</div>
+                    <div style={{ color: '#64748B', fontSize: 8.5, marginTop: 1, whiteSpace: 'nowrap' }}>{key}</div>
                   </td>
-                  <td style={{ padding: '5px 6px', color: '#64748B' }}>{desc}</td>
-                  <td style={{ padding: '5px 6px', textAlign: 'center' }}>
-                    {dataInfo ? <StatusBadge status={dataInfo.status} /> : <span style={{ color: '#475569' }}>--</span>}
+                  <td title={desc} style={{ color: '#64748B', fontSize: 9.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{desc}</td>
+                  <td className="c">
+                    {statusFor === 'RUNNING'
+                      ? <StatusBadge status="RUNNING" />
+                      : statusFor === 'FAILED'
+                        ? <StatusBadge status="EMPTY" label="FAILED" />
+                        : dataInfo
+                          ? <StatusBadge status={dataInfo.status} />
+                          : <span style={{ color: '#475569' }}>--</span>}
                   </td>
-                  <td style={{ padding: '5px 6px', color: '#94A3B8', fontSize: 9 }}>
-                    {dataInfo?.records ?? '--'}
+                  <td className="num" title={dataInfo?.records} style={{ color: '#94A3B8', fontSize: 9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dataInfo?.records ?? '--'}</td>
+                  <td title={cov.full} style={{ color: '#64748B', fontSize: 9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cov.text}</td>
+                  <td>
+                    <BackfillProgressCell engineKey={key} prog={prog} dataInfo={dataInfo} />
                   </td>
-                  <td style={{ padding: '5px 6px', color: '#64748B', fontSize: 9 }}>
-                    {dataInfo?.coverage ?? dataInfo?.as_of_date ?? '--'}
-                  </td>
-                  <td style={{ padding: '5px 6px', textAlign: 'center' }}>
+                  <td className="c">
                     <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                      <button
-                        onClick={() => runEngine(key)}
-                        disabled={busy}
-                        style={{
-                          padding: '2px 10px', borderRadius: 4,
-                          border: '1px solid #22C55E',
-                          backgroundColor: isRun ? '#22C55E22' : 'transparent',
-                          color: '#22C55E',
-                          cursor: busy ? 'not-allowed' : 'pointer',
-                          fontSize: 10, fontWeight: 700,
-                        }}
-                      >
-                        {isRun ? 'Running...' : 'Run'}
-                      </button>
-                      {hasLogs && (
-                        <button
-                          onClick={() => setOpenLog(openLog === key ? null : key)}
-                          style={{
-                            padding: '2px 8px', borderRadius: 4,
-                            border: '1px solid #334155',
-                            backgroundColor: 'transparent', color: '#64748B',
-                            cursor: 'pointer', fontSize: 10,
-                          }}
-                        >
-                          {openLog === key ? 'Hide' : 'Log'}
-                        </button>
+                      {rowActive ? (
+                        <>
+                          <button data-testid={`backfill-log-${key}`} onClick={() => setDrawerEngine(key)} className="dc-btn xs">Log</button>
+                          <button data-testid={`backfill-stop-${key}`} onClick={stopAll} className="dc-btn red xs">Stop</button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            data-testid={`backfill-run-${key}`}
+                            onClick={() => runEngine(key)}
+                            disabled={busy}
+                            className="dc-btn green xs"
+                          >
+                            Run
+                          </button>
+                          {hasLogs && (
+                            <button data-testid={`backfill-log-${key}`} onClick={() => setDrawerEngine(key)} className="dc-btn xs">Log</button>
+                          )}
+                        </>
                       )}
                     </div>
                   </td>
                 </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
 
-                {openLog === key && hasLogs && (
-                  <tr key={`${key}_log`}>
-                    <td colSpan={6} style={{ padding: '0 6px 8px 6px' }}>
-                      <div ref={logRef} style={{
-                        backgroundColor: '#0A0D14', border: '1px solid #1E2332',
-                        borderRadius: 4, padding: 8,
-                        maxHeight: 160, overflowY: 'auto',
-                        fontFamily: 'monospace', fontSize: 10,
-                        color: '#94A3B8', whiteSpace: 'pre-wrap',
-                      }}>
-                        {(logs[key] ?? []).map((line, i) => (
-                          <div key={i} style={{
-                            color: line.startsWith('ERROR') ? '#EF4444'
-                                 : line.startsWith('---')   ? '#22C55E'
-                                 : '#94A3B8',
-                          }}>
-                            {line || ' '}
-                          </div>
-                        ))}
-                        {isRun && <div style={{ color: '#F59E0B' }}>... running ...</div>}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+      {drawerEngine && (
+        <SideDrawer
+          testId="backfill-log-drawer"
+          title={drawerMeta?.label ?? drawerEngine}
+          subtitle={`${drawerEngine} · ${drawerMeta?.desc ?? ''}`}
+          badge={drawerProg?.state ? drawerProg.state.toUpperCase() : (running === drawerEngine ? 'RUNNING' : undefined)}
+          badgeColor={
+            drawerProg?.state === 'done' ? '#22C55E'
+              : drawerProg?.state === 'failed' ? '#EF4444'
+                : drawerProg?.state === 'stopped' ? '#64748B' : '#F59E0B'
+          }
+          onClose={() => setDrawerEngine(null)}
+          onStop={running === drawerEngine ? stopAll : undefined}
+          headerExtra={drawerProg ? (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 9.5, color: '#94A3B8', marginBottom: 4 }}>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {drawerProg.state === 'running' ? progressHeadline(drawerProg) : phaseLabel(drawerProg) || progressHeadline(drawerProg)}
+                </span>
+                <b style={{ color: drawerProg.state === 'done' ? '#4ADE80' : '#F59E0B' }}>{Math.round(drawerProg.pct ?? 0)}%</b>
+                {drawerProg.state === 'running' && <span>ETA {drawerProg.eta ?? 'estimating'}</span>}
+                {drawerProg.state === 'done' && <span>took {drawerProg.duration ?? fmtClock(drawerProg.elapsed_s ?? 0)}</span>}
+              </div>
+              <ProgressBar
+                pct={drawerProg.state === 'done' ? 100 : drawerProg.pct ?? 0}
+                height={7}
+                gradient={drawerProg.state === 'done' ? ['#15803D', '#22C55E'] : ['#D97706', '#FBBF24']}
+              />
+              <div style={{ fontSize: 8.5, color: '#64748B', marginTop: 4 }}>
+                {[phaseLabel(drawerProg), `${drawerProg.elapsed ?? fmtClock(drawerProg.elapsed_s ?? 0)} elapsed`,
+                  drawerProg.eta_clock ? `est. completion ${drawerProg.eta_clock}` : null,
+                  drawerProg.detail].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+          ) : undefined}
+          footer={`${drawerLines.length} log lines · tqdm batch bars are summarised in the overall progress bar`}
+        >
+          <div ref={logRef} className="dc-log" data-testid="backfill-log-lines">
+            {drawerLines.map((line, i) => (
+              <div key={i} style={{
+                color: line.startsWith('ERROR') ? '#F87171'
+                     : line.startsWith('---')   ? '#4ADE80'
+                     : line.startsWith('Stopped') ? '#F59E0B'
+                     : '#94A3B8',
+              }}>
+                {line || ' '}
+              </div>
+            ))}
+            {running === drawerEngine && <div style={{ color: '#F59E0B' }}>... running ...</div>}
+          </div>
+        </SideDrawer>
+      )}
+    </section>
   )
 }
 
@@ -693,6 +982,10 @@ function BackupPanel() {
   }
   useEffect(() => { loadStatus() }, [])
 
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+  }, [log, showLog])
+
   const runBackup = () => {
     abortRef.current?.abort()
     const seq = ++streamSeq.current
@@ -713,7 +1006,6 @@ function BackupPanel() {
       if (data.ping) return
       if (data.line !== undefined) {
         setLog(prev => [...prev, String(data.line)])
-        if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
       }
       if (data.all_done) finish()
     }, controller.signal).then(finish).catch(finish)
@@ -733,50 +1025,55 @@ function BackupPanel() {
     : '#64748B'
 
   return (
-    <div style={{
-      backgroundColor: '#141720', border: '1px solid #1E2332',
-      borderRadius: 6, padding: 16, marginBottom: 28,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-        <h2 style={{ color: '#E2E8F0', fontSize: 13, fontWeight: 700, letterSpacing: 2, margin: 0 }}>
-          DATA BACKUP
-        </h2>
-        <div style={{ flex: 1, height: 1, background: '#1E2332' }} />
-        <span style={{ fontSize: 10, color: '#64748B' }}>
+    <section className="dc-card" data-testid="backup-panel">
+      <div className="dc-card-head">
+        <h2 className="dc-card-title">DATA BACKUP</h2>
+        <span className="dc-hint">
           Mirrors raw data to external drive — also runs {status?.schedule?.toLowerCase() ?? 'weekly'}
         </span>
+        <span className="dc-spacer" />
         {running && (
-          <button onClick={stopBackup} style={{
-            padding: '3px 14px', borderRadius: 4,
-            border: '1px solid #EF4444', backgroundColor: '#EF444422',
-            color: '#EF4444', cursor: 'pointer', fontSize: 10, fontWeight: 700,
-          }}>STOP</button>
+          <button onClick={stopBackup} className="dc-btn red xs">STOP</button>
+        )}
+        <button
+          onClick={runBackup}
+          disabled={running || !status?.drive_available}
+          title={
+            status === null ? (statusErr || 'Waiting for backup status...')
+            : !status.drive_available ? 'Plug in the external drive first'
+            : 'Mirror + verify raw data now'
+          }
+          className="dc-btn green"
+        >
+          {running ? 'Backing up...' : 'Run Backup Now'}
+        </button>
+        {log.length > 0 && !running && (
+          <button onClick={() => setShowLog(v => !v)} className="dc-btn">
+            {showLog ? 'Hide Log' : 'Log'}
+          </button>
         )}
       </div>
 
       {/* Status endpoint unavailable — distinct from drive-not-found */}
       {statusErr && (
-        <div style={{
-          marginBottom: 10, padding: '6px 12px', borderRadius: 4, fontSize: 10,
-          border: '1px solid #F59E0B44', background: '#F59E0B11', color: '#F59E0B',
-        }}>
+        <div className="dc-warn" style={{ whiteSpace: 'normal', marginBottom: 8, marginTop: 0 }}>
           {statusErr}
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontSize: 10 }}>
         {/* Drive status — three states: unknown / connected / not found */}
-        <div style={{ fontSize: 11 }}>
+        <div>
           <span style={{ color: '#64748B' }}>Target: </span>
-          <span style={{ color: '#94A3B8', fontFamily: 'monospace' }}>{status?.target ?? '—'}</span>
+          <span data-testid="backup-target" style={{ color: '#94A3B8' }}>{status?.target ?? '—'}</span>
           {status === null ? (
             <span style={{
-              marginLeft: 8, fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10,
+              marginLeft: 8, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 4,
               color: '#64748B', border: '1px solid #64748B55', background: '#64748B15',
             }}>STATUS UNKNOWN</span>
           ) : (
             <span style={{
-              marginLeft: 8, fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10,
+              marginLeft: 8, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 4,
               color:      status.drive_available ? '#22C55E' : '#EF4444',
               border:     `1px solid ${status.drive_available ? '#22C55E' : '#EF4444'}55`,
               background: (status.drive_available ? '#22C55E' : '#EF4444') + '15',
@@ -787,7 +1084,7 @@ function BackupPanel() {
         </div>
 
         {/* Last run */}
-        <div style={{ fontSize: 11 }}>
+        <div>
           <span style={{ color: '#64748B' }}>Last backup: </span>
           <span style={{ color: resultColor, fontWeight: 700 }}>
             {status?.last_result === 'NEVER_RUN' ? 'never run' : `${status?.last_result}`}
@@ -795,67 +1092,46 @@ function BackupPanel() {
           {status?.last_run && <span style={{ color: '#64748B' }}> · {status.last_run}</span>}
         </div>
 
-        <div style={{ flex: 1 }} />
-
-        <button
-          onClick={runBackup}
-          disabled={running || !status?.drive_available}
-          title={
-            status === null ? (statusErr || 'Waiting for backup status...')
-            : !status.drive_available ? 'Plug in the external drive first'
-            : 'Mirror + verify raw data now'
-          }
-          style={{
-            padding: '5px 18px', borderRadius: 4,
-            border: '1px solid #22C55E',
-            backgroundColor: running ? '#22C55E22' : 'transparent',
-            color: running || !status?.drive_available ? '#33415588' : '#22C55E',
-            cursor: running || !status?.drive_available ? 'not-allowed' : 'pointer',
-            fontSize: 11, fontWeight: 700,
-          }}
-        >
-          {running ? 'Backing up...' : 'Run Backup Now'}
-        </button>
-        {log.length > 0 && !running && (
-          <button onClick={() => setShowLog(v => !v)} style={{
-            padding: '5px 12px', borderRadius: 4, border: '1px solid #334155',
-            backgroundColor: 'transparent', color: '#64748B', cursor: 'pointer', fontSize: 10,
-          }}>{showLog ? 'Hide Log' : 'Log'}</button>
+        {/* Verified dirs from last run */}
+        {(status?.verified_dirs?.length ?? 0) > 0 && (
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            {status!.verified_dirs.map((d, i) => (
+              <span key={i} style={{
+                fontSize: 8.5, padding: '1px 7px', borderRadius: 4,
+                color: d.includes('MISMATCH') ? '#EF4444' : '#64748B',
+                border: '1px solid #1E2332', background: '#0A0D14',
+              }}>{d}</span>
+            ))}
+          </div>
         )}
       </div>
 
-      {/* Verified dirs from last run */}
-      {(status?.verified_dirs?.length ?? 0) > 0 && (
-        <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {status!.verified_dirs.map((d, i) => (
-            <span key={i} style={{
-              fontSize: 9, padding: '2px 8px', borderRadius: 3,
-              color: d.includes('MISMATCH') ? '#EF4444' : '#64748B',
-              border: '1px solid #1E2332', background: '#0A0D14', fontFamily: 'monospace',
-            }}>{d}</span>
-          ))}
-        </div>
+      {/* Live stream log in side drawer (same pattern as backfill) */}
+      {showLog && (log.length > 0 || running) && (
+        <SideDrawer
+          testId="backup-log-drawer"
+          title="Data Backup"
+          subtitle="pipeline_backup · raw data mirror + verification"
+          badge={running ? 'RUNNING' : 'LOG'}
+          badgeColor={running ? '#F59E0B' : '#64748B'}
+          onClose={() => setShowLog(false)}
+          onStop={running ? stopBackup : undefined}
+          footer={`${log.length} log lines`}
+        >
+          <div ref={logRef} className="dc-log" data-testid="backup-log-lines">
+            {log.map((line, i) => (
+              <div key={i} style={{
+                color: line.includes('ERROR') || line.includes('FAIL') || line.includes('MISMATCH') ? '#F87171'
+                     : line.includes('VERIFIED') || line.includes('COMPLETE') ? '#4ADE80'
+                     : line.startsWith('---') ? '#60A5FA'
+                     : '#94A3B8',
+              }}>{line || ' '}</div>
+            ))}
+            {running && <div style={{ color: '#F59E0B' }}>... running ...</div>}
+          </div>
+        </SideDrawer>
       )}
-
-      {/* Live stream log */}
-      {showLog && log.length > 0 && (
-        <div ref={logRef} style={{
-          marginTop: 10, backgroundColor: '#0A0D14', border: '1px solid #1E2332',
-          borderRadius: 4, padding: 8, maxHeight: 200, overflowY: 'auto',
-          fontFamily: 'monospace', fontSize: 10, color: '#94A3B8', whiteSpace: 'pre-wrap',
-        }}>
-          {log.map((line, i) => (
-            <div key={i} style={{
-              color: line.includes('ERROR') || line.includes('FAIL') || line.includes('MISMATCH') ? '#EF4444'
-                   : line.includes('VERIFIED') || line.includes('COMPLETE') ? '#22C55E'
-                   : line.startsWith('---') ? '#3B82F6'
-                   : '#94A3B8',
-            }}>{line || ' '}</div>
-          ))}
-          {running && <div style={{ color: '#F59E0B' }}>... running ...</div>}
-        </div>
-      )}
-    </div>
+    </section>
   )
 }
 
@@ -890,144 +1166,131 @@ export function DataControlPage() {
   const total    = acqLen + intLen
   const totalOk  = acqOk + intOk
   const pct      = total > 0 ? Math.round((totalOk / total) * 100) : 0
+  const notOk    = Object.values(allStatus).filter(m => m.status !== 'OK').length
+  const healthColor = pct === 100 ? '#22C55E' : pct > 70 ? '#F59E0B' : '#EF4444'
+  const healthGrad: [string, string] = pct === 100 ? ['#15803D', '#22C55E'] : pct > 70 ? ['#D97706', '#FBBF24'] : ['#B91C1C', '#EF4444']
+  const rsiDrops = rsiStatus?.suspect_drops ?? []
+  const rsiHealthy = !!rsiStatus && (rsiStatus.errors?.length ?? 0) === 0
 
   return (
-    <div style={{ maxWidth: 1200 }}>
-
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ color: '#E2E8F0', fontSize: 16, fontWeight: 700, letterSpacing: 3, margin: 0 }}>
-          DATA CONTROL
-        </h1>
+    <div className="dc-page" data-testid="data-control-page">
+      {/* Topbar */}
+      <div className="dc-topbar">
+        <div>
+          <h1 className="dc-title">DATA CONTROL</h1>
+          <div className="dc-sub">Platform health · data quality · daily pipeline · historical backfill</div>
+        </div>
+        <span className="dc-spacer" />
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          style={{
-            padding: '4px 14px', borderRadius: 4,
-            border: '1px solid #334155', backgroundColor: 'transparent',
-            color: isFetching ? '#22C55E' : '#64748B',
-            cursor: isFetching ? 'not-allowed' : 'pointer',
-            fontSize: 11, transition: 'color 0.2s',
-          }}
+          className="dc-btn"
+          style={{ color: isFetching ? '#22C55E' : '#94A3B8' }}
         >
           {isFetching ? 'Refreshing...' : 'Refresh Status'}
         </button>
       </div>
 
-      {/* Overall health tile */}
-      <div style={{
-        backgroundColor: '#141720', border: '1px solid #1E2332',
-        borderRadius: 6, padding: 16, marginBottom: 24,
-        display: 'flex', alignItems: 'center', gap: 16,
-      }}>
-        <div style={{
-          fontSize: 28, fontWeight: 700,
-          color: pct === 100 ? '#22C55E' : pct > 70 ? '#F59E0B' : '#EF4444',
-        }}>
-          {pct}%
-        </div>
-        <div style={{ flex: 1 }}>
-          <div style={{ color: '#94A3B8', fontSize: 12, marginBottom: 6 }}>
-            Platform Health — {totalOk}/{total} data modules operational
+      {/* Health + RSI quality side-by-side */}
+      <div className="dc-grid2">
+        <section className="dc-card" data-testid="platform-health">
+          <div className="dc-card-head">
+            <h2 className="dc-card-title">PLATFORM HEALTH</h2>
+            <span className="dc-hint">{totalOk}/{total} modules operational</span>
           </div>
-          <div style={{ height: 8, backgroundColor: '#1E2332', borderRadius: 4 }}>
-            <div style={{
-              width: `${pct}%`, height: 8, borderRadius: 4,
-              backgroundColor: pct === 100 ? '#22C55E' : pct > 70 ? '#F59E0B' : '#EF4444',
-            }} />
-          </div>
-        </div>
-        <div style={{ fontSize: 11, color: '#64748B', textAlign: 'right' }}>
-          <div>Acquisition: {acqOk}/{acqLen}</div>
-          <div>Intelligence: {intOk}/{intLen}</div>
-        </div>
-      </div>
-
-      {/* RSI Cross derived data quality (Phase 3 visibility) */}
-      <div style={{
-        backgroundColor: '#141720', border: '1px solid #1E2332',
-        borderRadius: 6, padding: 16, marginBottom: 24,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <h2 style={{ color: '#E2E8F0', fontSize: 12, fontWeight: 700, letterSpacing: 2, margin: 0 }}>
-            RSI CROSS DATA QUALITY
-          </h2>
-          <div style={{ flex: 1 }} />
-          <a href="/rsi-cross" style={{ color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>
-            Open workspace
-          </a>
-        </div>
-        {rsiStatus ? (
-          <>
-            <div style={{
-              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: 10, fontSize: 10, marginBottom: (rsiStatus.suspect_drops?.length ?? 0) > 0 ? 10 : 0,
-            }}>
-              <div>
-                <div style={{ color: '#64748B' }}>LATEST BAR</div>
-                <div style={{ color: '#E2E8F0', fontWeight: 700, marginTop: 2 }}>{rsiStatus.latest_date ?? '—'}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1 }}>
+            <div data-testid="health-pct" style={{ fontSize: 28, fontWeight: 800, color: healthColor, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+              {pct}%
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="dc-bar" style={{ marginTop: 0, height: 8 }}>
+                <i style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${healthGrad[0]}, ${healthGrad[1]})` }} />
               </div>
-              <div>
-                <div style={{ color: '#64748B' }}>FUTURES STORE</div>
-                <div style={{ color: '#E2E8F0', fontWeight: 700, marginTop: 2 }}>
-                  {rsiStatus.active_symbols} active · {(rsiStatus.total_bars ?? 0).toLocaleString()} bars
-                </div>
-              </div>
-              <div>
-                <div style={{ color: '#64748B' }}>NIFTY REGIME</div>
-                <div style={{
-                  fontWeight: 700, marginTop: 2,
-                  color: rsiStatus.nifty?.regime?.startsWith('Above') ? '#22C55E'
-                    : rsiStatus.nifty?.regime?.startsWith('Below') ? '#EF4444' : '#64748B',
-                }}>
-                  {rsiStatus.nifty?.regime ?? '—'}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: '#64748B' }}>SUSPECT DROPS</div>
-                <div style={{
-                  fontWeight: 700, marginTop: 2,
-                  color: (rsiStatus.suspect_drops?.length ?? 0) > 0 ? '#F59E0B' : '#22C55E',
-                }}>
-                  {(rsiStatus.suspect_drops?.length ?? 0) > 0
-                    ? `${rsiStatus.suspect_drops.length} flagged`
-                    : 'none flagged'}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: '#64748B' }}>BUILD</div>
-                <div style={{ color: '#94A3B8', marginTop: 2 }}>
-                  {rsiStatus.mode ?? '—'} · {rsiStatus.schema_version ?? '—'}
-                </div>
+              <div style={{ display: 'flex', gap: 12, marginTop: 6, fontSize: 9, color: '#64748B', flexWrap: 'wrap' }}>
+                <span>Acquisition {acqOk}/{acqLen}</span>
+                <span>Intelligence {intOk}/{intLen}</span>
+                {notOk > 0 && <span style={{ color: '#F59E0B', marginLeft: 'auto' }}>{notOk} not OK</span>}
               </div>
             </div>
-            {(rsiStatus.suspect_drops?.length ?? 0) > 0 && (
-              <div style={{
-                fontSize: 9, color: '#F59E0B', border: '1px solid #F59E0B33',
-                background: '#F59E0B0D', borderRadius: 4, padding: '6px 10px',
-              }}>
-                {rsiStatus.suspect_drops.slice(0, 4).map(d => (
-                  <span key={`${d.symbol}-${d.date}`} style={{ marginRight: 12 }}>
-                    {d.symbol} {d.date} ({d.return_pct != null ? `${d.return_pct.toFixed(1)}%` : '—'})
-                  </span>
-                ))}
-                {rsiStatus.suspect_drops.length > 4 && <span>+{rsiStatus.suspect_drops.length - 4} more</span>}
-              </div>
+          </div>
+        </section>
+
+        {/* RSI Cross derived data quality (Phase 3 visibility) */}
+        <section className="dc-card" data-testid="rsi-quality">
+          <div className="dc-card-head">
+            <h2 className="dc-card-title">RSI CROSS DATA QUALITY</h2>
+            {rsiStatus && (
+              <span style={{
+                fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 4,
+                border: `1px solid ${rsiHealthy ? '#166534' : '#5B4218'}`,
+                color: rsiHealthy ? '#4ADE80' : '#F59E0B',
+                background: rsiHealthy ? 'rgba(34,197,94,.08)' : 'rgba(245,158,11,.08)',
+              }}>{rsiHealthy ? 'STORE OK' : 'CHECK WARNINGS'}</span>
             )}
-          </>
-        ) : (
-          <div style={{ color: '#64748B', fontSize: 11 }}>RSI Cross status unavailable.</div>
-        )}
+            <span className="dc-hint">
+              built {rsiStatus?.mode ?? '—'} · {rsiStatus?.schema_version ?? '—'}
+            </span>
+            <span className="dc-spacer" />
+            <a href="/rsi-cross" className="dc-btn green" style={{ textDecoration: 'none', display: 'inline-block' }}>
+              Open workspace
+            </a>
+          </div>
+          {rsiStatus ? (
+            <>
+              <div className="dc-metrics" style={{ marginBottom: rsiDrops.length > 0 ? 2 : 0 }}>
+                <div>
+                  <div className="dc-m-label">Latest Bar</div>
+                  <div className="dc-m-val">{rsiStatus.latest_date ?? '—'}</div>
+                </div>
+                <div>
+                  <div className="dc-m-label">Futures Store</div>
+                  <div className="dc-m-val">
+                    {rsiStatus.active_symbols} active · {(rsiStatus.total_bars ?? 0).toLocaleString()} bars
+                  </div>
+                </div>
+                <div>
+                  <div className="dc-m-label">Nifty Regime</div>
+                  <div className="dc-m-val" style={{
+                    color: rsiStatus.nifty?.regime?.startsWith('Above') ? '#4ADE80'
+                      : rsiStatus.nifty?.regime?.startsWith('Below') ? '#F87171' : '#94A3B8',
+                  }}>
+                    {rsiStatus.nifty?.regime ?? '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="dc-m-label">Suspect Drops</div>
+                  <div className="dc-m-val" style={{ color: rsiDrops.length > 0 ? '#F59E0B' : '#4ADE80' }}>
+                    {rsiDrops.length > 0 ? `${rsiDrops.length} flagged` : 'none flagged'}
+                  </div>
+                </div>
+              </div>
+              {rsiDrops.length > 0 && (() => {
+                const dropText = rsiDrops.map(d =>
+                  `${d.symbol} ${d.date} (${d.return_pct != null ? `${d.return_pct.toFixed(1)}%` : '—'})`,
+                )
+                const shown = dropText.slice(0, 4).join(' · ')
+                const more = dropText.length > 4 ? ` · +${dropText.length - 4} more` : ''
+                return (
+                  <div className="dc-warn" title={dropText.join(' · ')}>
+                    {shown}{more}
+                  </div>
+                )
+              })()}
+            </>
+          ) : (
+            <div style={{ color: '#64748B', fontSize: 10 }}>RSI Cross status unavailable.</div>
+          )}
+        </section>
       </div>
 
-      {/* Daily Pipeline — 3 sections: Acquisition + Intelligence + Backfill */}
+      {/* Daily Pipeline */}
       <DailyPipelinePanel allStatus={allStatus} />
 
+      {/* Backfill Historical Data — per-engine overall progress + ETA, logs in side drawer */}
       <BackfillPanel allStatus={allStatus} onRunComplete={refetch} />
 
       {/* Data Backup — manual trigger for backup.ps1 (Phase R1-D1) */}
       <BackupPanel />
-
     </div>
   )
 }

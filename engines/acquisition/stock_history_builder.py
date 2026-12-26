@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
+from engines.common.run_progress import emit_progress
 
 logger = get_logger("stock_history_builder")
 
@@ -232,6 +233,11 @@ class StockHistoryBuilder:
 
             if not pending:
                 print(f"Stock history cache is up to date (last date: {last_date}).")
+                emit_progress(
+                    phase="Cache up to date", phase_index=1, phases_total=1,
+                    done=1, total=1, unit="file", label=last_date,
+                    detail="no new bhavcopy files",
+                )
                 return True
             print(f"Incremental mode : {len(pending)} new files to process (after {last_date})", flush=True)
         else:
@@ -252,10 +258,23 @@ class StockHistoryBuilder:
         batches = [pending[i:i+BATCH_SIZE] for i in range(0, len(pending), BATCH_SIZE)]
         print(f"Read batches     : {len(batches)}", flush=True)
 
+        total_batches = len(batches)
+
+        def _emit_read(done: int, label) -> None:
+            emit_progress(
+                phase="Reading bhavcopy batches", phase_index=1, phases_total=2,
+                done=done, total=total_batches, unit="batch", label=label,
+                detail=f"{len(pending)} adjusted files",
+            )
+
+        _emit_read(0, f"Batch 1/{total_batches}" if total_batches else None)
+
         symbol_frames: dict[str, list] = defaultdict(list)
         all_dates: list[str] = []
 
         for batch_idx, batch in enumerate(batches):
+            batch_label = f"Batch {batch_idx + 1}/{total_batches}"
+            _emit_read(batch_idx, batch_label)
             print(f"Reading batch {batch_idx + 1}/{len(batches)}  ({len(batch)} files) ...", flush=True)
 
             dfs: list[pd.DataFrame] = []
@@ -269,16 +288,21 @@ class StockHistoryBuilder:
                         pbar.update(1)
 
             if not dfs:
+                _emit_read(batch_idx + 1, batch_label)
                 continue
 
             batch_df = pd.concat(dfs, ignore_index=True)
             if batch_df.empty:
+                _emit_read(batch_idx + 1, batch_label)
                 continue
 
             all_dates.extend(batch_df["date"].dropna().tolist())
 
             for sym, grp in batch_df.groupby("symbol"):
                 symbol_frames[sym].append(grp.drop(columns=["symbol"]).copy())
+            _emit_read(batch_idx + 1, batch_label)
+
+        _emit_read(total_batches, f"Batch {total_batches}/{total_batches}" if total_batches else None)
 
         if not symbol_frames:
             print("No new data found in pending files.", flush=True)
@@ -295,6 +319,12 @@ class StockHistoryBuilder:
             _write_symbol_parquet(sym, new_df)
 
         items = list(symbol_frames.items())
+        total_items = len(items)
+        emit_progress(
+            phase="Writing symbol cache", phase_index=2, phases_total=2,
+            done=0, total=total_items, unit="symbol", label=f"{total_items} symbols",
+            detail="one pass per symbol",
+        )
         with progress(total=len(items), desc="  Writing") as pbar:
             with ThreadPoolExecutor(max_workers=WORKERS) as ex:
                 futures = [ex.submit(_merge_and_write, sym, frames) for sym, frames in items]
@@ -304,6 +334,11 @@ class StockHistoryBuilder:
                     except Exception as exc:
                         logger.warning("[Builder] Write error: %s", exc)
                     pbar.update(1)
+        emit_progress(
+            phase="Writing symbol cache", phase_index=2, phases_total=2,
+            done=total_items, total=total_items, unit="symbol", label=f"{total_items} symbols",
+            detail="one pass per symbol",
+        )
 
         # ── Manifest ──────────────────────────────────────────────────────────
         symbol_count   = len(list(OUTPUT_DIR.glob("*.parquet")))

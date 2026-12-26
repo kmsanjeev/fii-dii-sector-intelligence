@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataControlPage } from '../pages/DataControlPage'
@@ -137,6 +137,75 @@ describe('DataControlPage functional revamp', () => {
     expect(apiMock.post).not.toHaveBeenCalledWith('/data/kill')
     expect(apiMock.post).not.toHaveBeenCalled()
     expect(screen.queryByText('F:\\Projects\\fii-dii-backup')).not.toBeInTheDocument()
+  })
+
+  it('renders per-engine overall progress with ETA and keeps verbose backfill logs in a side drawer', async () => {
+    let push: null | ((msg: Record<string, unknown>) => void) = null
+    let resolveStream: null | (() => void) = null
+    streamSseMock.mockImplementation((_url: string, onMessage: (msg: Record<string, unknown>) => void) => {
+      push = onMessage
+      return new Promise<void>((resolve) => { resolveStream = resolve })
+    })
+    renderPage()
+    await screen.findByText('RSI CROSS DATA QUALITY')
+    expect(screen.getByTestId('backfill-progress-results_acquisition_full').textContent)
+      .toContain('Not run in this session')
+
+    fireEvent.click(screen.getByTestId('backfill-run-results_acquisition_full'))
+    expect(streamSseMock).toHaveBeenCalledWith(
+      '/data/run/results_acquisition_full', expect.any(Function), expect.any(AbortSignal),
+    )
+
+    const emit = (msg: Record<string, unknown>) => { (push as null | ((m: Record<string, unknown>) => void))?.(msg) }
+    act(() => {
+      emit({
+        type: 'overall_progress', engine: 'results_acquisition_full', state: 'running', pct: 64,
+        phase: 'Full backfill: filing windows', phase_index: 1, phases_total: 1,
+        done: 11, total: 22, label: 'Q4FY23', unit: 'window', detail: '22 windows',
+        elapsed: '07:10', elapsed_s: 430, eta: '02:35', eta_s: 155, eta_clock: '11:47 IST',
+      })
+      emit({ line: '--- Starting Financial Results ---', engine: 'results_acquisition_full' })
+      emit({ type: 'progress', line: 'XBRL Q4FY23:  50%|#####     | 5/10 [00:01<00:01]', pct: 50 })
+    })
+
+    const cell = screen.getByTestId('backfill-progress-results_acquisition_full')
+    expect(cell.getAttribute('data-state')).toBe('running')
+    expect(cell.textContent).toContain('Window 12 / 22')
+    expect(cell.textContent).toContain('Q4FY23')
+    expect(cell.textContent).toContain('64%')
+    expect(cell.textContent).toContain('ETA 02:35')
+    expect(cell.textContent).toContain('Phase 1/1: Full backfill: filing windows')
+    expect(cell.textContent).toContain('est. completion 11:47 IST')
+    expect(screen.getByTestId('backfill-row-results_acquisition_full').textContent).toContain('RUNNING')
+
+    // Logs render in the side drawer; rows stay compact (no inline log expansion).
+    const drawer = screen.getByTestId('backfill-log-drawer')
+    expect(drawer.textContent).toContain('--- Starting Financial Results ---')
+    expect(cell.textContent).not.toContain('Starting Financial Results')
+    expect(screen.queryByText(/XBRL Q4FY23/)).not.toBeInTheDocument()
+
+    act(() => {
+      emit({ type: 'overall_progress', engine: 'results_acquisition_full', state: 'done', pct: 100, elapsed_s: 500, duration: '08:20' })
+      emit({ line: 'Results: 100 records', engine: 'results_acquisition_full' })
+      emit({ all_done: true })
+      ;(resolveStream as null | (() => void))?.()
+    })
+    await waitFor(() => expect(
+      screen.getByTestId('backfill-progress-results_acquisition_full').getAttribute('data-state'),
+    ).toBe('done'))
+    const doneCell = screen.getByTestId('backfill-progress-results_acquisition_full')
+    expect(doneCell.textContent).toContain('100%')
+    expect(doneCell.textContent).toContain('took 08:20')
+    expect(screen.getByTestId('backfill-run-results_acquisition_full')).toBeInTheDocument()
+  })
+
+  it('marks a running backfill stopped when STOP is pressed', async () => {
+    streamSseMock.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await screen.findByText('RSI CROSS DATA QUALITY')
+    fireEvent.click(screen.getByTestId('backfill-run-shp_acquisition_full'))
+    fireEvent.click(screen.getByTestId('backfill-stop-shp_acquisition_full'))
+    expect(screen.getByTestId('backfill-progress-shp_acquisition_full').getAttribute('data-state')).toBe('stopped')
   })
 
   it('shows a neutral placeholder instead of a hardcoded backup path when status is unavailable', async () => {

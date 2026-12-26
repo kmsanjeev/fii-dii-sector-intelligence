@@ -28,6 +28,7 @@ import numpy as np
 from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
+from engines.common.run_progress import emit_progress
 
 logger = get_logger(__name__)
 
@@ -59,9 +60,17 @@ class ValuationEngine:
             return False
 
         # Latest quarter per symbol
+        emit_progress(
+            phase="TTM aggregation", phase_index=1, phases_total=3,
+            done=0, total=0, unit="step", detail=f"{len(results)} quarterly rows",
+        )
         ttm = self._compute_ttm(results)
 
         # Get latest close prices from stock history cache
+        emit_progress(
+            phase="Loading prices", phase_index=2, phases_total=3,
+            done=0, total=0, unit="step", detail=f"{len(ttm)} symbols",
+        )
         prices = self._load_prices(ttm["symbol"].tolist())
 
         # Merge
@@ -73,6 +82,10 @@ class ValuationEngine:
             df = df.merge(br, on="symbol", how="left")
 
         # Compute ratios
+        emit_progress(
+            phase="Scoring & saving", phase_index=3, phases_total=3,
+            done=0, total=0, unit="step", detail=f"{len(df)} symbols",
+        )
         df = self._compute_ratios(df)
         df = self._score(df)
 
