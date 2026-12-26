@@ -58,6 +58,10 @@ export type OhlcvResponse = {
   indicator?: { rsi: number; ma: number }
   supported_timeframes?: string[]
   unavailable_reason?: string | null
+  source?: 'broker_mcp' | 'yfinance' | string
+  provider?: string | null
+  provider_label?: string | null
+  fallback_reason?: string | null
 }
 
 export type ChartCorpAction = {
@@ -558,6 +562,13 @@ export function SharedPriceChart({
             )}
             {ohlcv && (
               <span style={{ marginLeft: 'auto', color: P.dim }}>
+                {ohlcv.source && (
+                  <span title={ohlcv.fallback_reason ? `fallback: ${ohlcv.fallback_reason}` : undefined}>
+                    {ohlcv.source === 'broker_mcp'
+                      ? (ohlcv.provider_label || 'Broker MCP')
+                      : 'yfinance fallback'}{' | '}
+                  </span>
+                )}
                 {ohlcv.count} bars | {fmtOhlcTime(ohlcv.from)} - {fmtOhlcTime(ohlcv.to)}
               </span>
             )}

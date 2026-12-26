@@ -7,13 +7,18 @@
 > [`BROKER_INTEGRATIONS_TOP12.md`](BROKER_INTEGRATIONS_TOP12.md) for the full 12-broker matrix.
 
 Status: implemented 2026-12-25 (`feat/broker-mcp-connections`, ADR-027).
-Scope: read-only holdings/trade sync into the existing Portfolio/Broker pipeline.
+Scope: read-only holdings/trade sync into the existing Portfolio/Broker pipeline, plus
+read-only broker-MCP market data for intraday charts (Kite → INDmoney → HDFC Sky, with
+yfinance fallback; see [`INTRADAY_CHART_DATA.md`](INTRADAY_CHART_DATA.md)).
 No orders, no alert creation, no trading tools.
 
 ## User flow (Settings → Broker Connections)
 
 ### Dhan
-1. Click **Connect with Dhan MCP**.
+1. Click **Connect with Dhan MCP**. (Each attempt registers a fresh Dhan DCR client:
+   Dhan server-side client IDs expire/invalidate, and a stale cached ID fails at
+   `/authorize` with `{"error":"invalid_client"}`. Old Dhan OAuth tabs with a previous
+   client ID must be closed and re-opened from Settings.)
 2. A new tab opens Dhan's OAuth page (`https://mcp.dhan.co/authorize?...` with PKCE +
    state via dynamic client registration).
 3. Complete Dhan login/consent. Dhan redirects to
@@ -197,7 +202,12 @@ the legacy REST adapter; the MCP path uses browser OAuth instead.
   100/hour per IP); the client registration is cached encrypted and reused while the
   redirect URI is unchanged.
 - HDFC session lifetime is controlled by HDFC Sky; expired sessions require reconnect.
-- HDFC Sky and Kite market-data/research MCP tools are allowlisted for future read-only use
-  but RSI Cross intraday charting remains gated on data validation per ADR-026/ADR-027.
+- HDFC Sky and Kite market-data/research MCP tools are allowlisted for read-only use.
+  Intraday charts use connected broker MCP (`market(historical)` on Kite,
+  `get_indian_stocks_ohlc` on INDmoney, `getCandleData` on HDFC Sky) through
+  `mcp_broker.call_readonly_tool`, with yfinance as the explicit fallback; see
+  [`INTRADAY_CHART_DATA.md`](INTRADAY_CHART_DATA.md). Live candle/latency validation still
+  requires reconnecting a broker session in Settings on a trading day; Dhan historical MCP
+  stays gated until its session is reconnected and its agent-tool schema is verified.
 - Risk panels on the Portfolio page call `/api/risk/*` endpoints that currently return 404
   (separate risk-engine workstream); this does not affect portfolio positions or broker sync.

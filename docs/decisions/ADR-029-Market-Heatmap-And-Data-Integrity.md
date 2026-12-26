@@ -76,9 +76,11 @@ that heat, and failing checks must stop plotting rather than silently display st
   provenance sidecar `nifty50_daily.meta.json` (`source`, `as_of`, `rows`, `merged_older_cache`).
 * Official Nifty 50 was verified at 2026-12-24 close 25,280.40; 1W -1.48%, prior 1W -0.23%.
 * Chart timeframes: added **`1m` (minute, lowercase)**; `1M` (uppercase) remains 1 Month and
-  is displayed as `1Mo` in UI to avoid collision. 1m/5m/15m/1H still use the legacy
-  query-time yfinance chart path until the broker-MCP market-data gate is verified;
-  yfinance is NOT removed from charts yet. 1D/1W/1M/3M remain local bhavcopy resamples.
+  is displayed as `1Mo` in UI to avoid collision. **Implemented 2026-12-26:** intraday
+  `1m/5M/15M/1H` now use connected broker MCP candles first (Zerodha Kite → INDmoney →
+  HDFC Sky; see `docs/modules/INTRADAY_CHART_DATA.md`) and fall back to yfinance when no
+  broker is connected or all connected providers fail. yfinance is kept as the explicit
+  fallback, not removed. 1D/1W/1M/3M remain local bhavcopy resamples.
 
 ### 4. Classification v5 + constituents refresh
 
@@ -153,8 +155,13 @@ All 12 snapshot checkpoints report **PASS** after the 2026-12-26 backfill.
   SME/other-series (`SM`/`ST`) or inactive classification names (reported as
   `outside_eq_universe_count`); `etf_excluded` reports the true ETF count in the candidate
   universe, not `universe − loaded`.
-* Intraday chart provider migration (yfinance → broker MCP market-data) awaits provider
-  capability/entitlement verification; only 1m adoption is live now (legacy path).
+* Intraday chart provider migration is **implemented** (2026-12-26): broker MCP primary
+  chain Kite → INDmoney → HDFC Sky with yfinance fallback; see
+  `docs/modules/INTRADAY_CHART_DATA.md`. Live broker-success validation (candles/latency)
+  still requires owner reconnect on a trading day; Dhan MCP remains gated until the stored
+  OAuth session is reconnected and its historical agent-tool schema is verified. NSE MCP
+  was rechecked: it exposes live snapshots (1–3 min delayed) and daily EOD only, no
+  historical intraday candles, so it is not an intraday-chart provider.
 * FPI legacy date 2012-12-31 is resolved via month-end alias to NSDL's published 2012-12-30
   report; recovery queue is empty (353 dates, 2012-04-15 → 2026-12-15).
 * NIFTY 50 official cache continues to use NSE MCP + merged older nselib/cache history.

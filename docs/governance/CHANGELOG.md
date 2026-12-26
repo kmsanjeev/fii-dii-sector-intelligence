@@ -1,5 +1,88 @@
 # CHANGELOG
 
+## 2026-12-26 - DHAN-MCP-OAUTH-CLIENT-FIX
+
+- **Root cause of Dhan MCP connect failure:** `mcp.dhan.co/authorize` returned
+  `{"error":"invalid_client"}` because the DCR `client_id` cached in
+  `broker_mcp_auth.json` (registered `2026-12-25T14:52:18`) was no longer valid
+  server-side. A fresh `POST https://mcp.dhan.co/register` with the same payload/redirect URI
+  returns a working client and `/authorize` responds `302` →
+  `https://auth.dhan.co/consent-login?consentId=...` instead of `invalid_client`.
+- **Fix:** `OAUTH_PROVIDERS["dhan"]` now sets `"ephemeral_client": True`;
+  `_register_oauth_client` skips the cached DCR client for ephemeral providers and always
+  registers a fresh client per Connect attempt (stores `registered_at_ts` for all clients).
+  Kite/Groww/Upstox/INDmoney continue to reuse their cached DCR clients.
+- **Tests:** new `tests/test_broker_mcp.py::test_dhan_connect_registers_fresh_client_every_attempt`
+  (two consecutive connects get two fresh client IDs; pending/encrypted store updated).
+  Targeted suite now **61 passed** (incl. 14 intraday chart tests, RSI chart-mode
+  compatibility and broker MCP/REST suites).
+- **Live:** backend restarted on `:8001`; `POST /api/broker/mcp/dhan/connect` returned a
+  fresh `client_id` whose authorize URL resolved `302` to Dhan consent-login. Old browser
+  tab with the stale client ID must be closed and **Connect with Dhan MCP** clicked again.
+
+## 2026-12-26 - INTRADAY-CHART-BROKER-MCP
+
+- **Intraday chart source migrated:** `GET /api/charts/ohlcv` for `1m/5M/15M/1H` now uses
+  connected official **broker MCP** candles first and keeps **yfinance as explicit fallback**
+  when no broker is connected or every connected provider fails. Daily+ (`1D/1W/1M/3M`)
+  unchanged.
+  - New `engines/broker/mcp_intraday.py` provider chain:
+    1. **Zerodha Kite MCP** (`market(mode=search)` → cached `instrument_token`, then
+       `market(mode=historical)`): intervals `minute/5minute/15minute/60minute`; per-request
+       caps 60/100/200/400 days → current windows use 1/1/1/2 calls (1m 7d, 5M 7d, 15M 60d,
+       1H 730d); parses array/object candles; CA-adjusted data.
+    2. **INDmoney MCP**: `lookup_ind_keys` → `get_indian_stocks_ohlc`, arguments mapped from
+       live `tools/list` JSON schema (no guessed contract); exact read-only tool allowlist
+       (`DYNAMIC_MARKET_READ_TOOLS["indmoney"]`); 1-year lookback cap.
+    3. **HDFC Sky MCP**: `search` → scrip token, `getCandleData(MINUTE, series=EQ)` in
+       31-day chunks, 8-column row parser, resample to 5M/15M/1H anchored 09:15 IST; expired
+       session marks `requires_reauth` and falls through to yfinance.
+  - `engines/broker/mcp_broker.py`: new guarded `call_readonly_tool(provider, connection,
+    tool, args)` used by market data; all tool/mode allowlists still apply. INDmoney
+    `is_allowed_read_tool` permits only `get_indian_stocks_ohlc` and `lookup_ind_keys`
+    (mutating regex unchanged; other providers cannot use them).
+  - `backend/routers/charts.py`: `_fetch_intraday_yfinance` preserved as fallback;
+    `_resolve_intraday_bars` tries broker MCP then yfinance and returns sanitized source
+    metadata: broker success `{"source":"broker_mcp","provider":"zerodha-kite",
+    "provider_label":"Zerodha Kite MCP"}`; fallback
+    `{"source":"yfinance","fallback_reason":"NO_BROKER_CONNECTED" |
+    "BROKER_MCP_UNAVAILABLE" | <exception>}`; yfinance error propagates when both fail.
+  - `frontend/src/components/platform/SharedPriceChart.tsx`: `OhlcvResponse` adds optional
+    source/provider/fallback fields; footer shows the active source (`Zerodha Kite MCP` /
+    `yfinance fallback`, fallback reason in title).
+- **Feasibility / NSE MCP recheck (2026-12-26):** official NSE MCP exposes two servers
+  (`cm-market` 18 tools, `nse-bhavcopy` 25 tools, fully paginated) — no candle/chart tool;
+  `cm-market` is current-day snapshot data delayed **1–3 minutes** (refreshed ~1 min, stale
+  outside 09:15–15:30 IST), `nse-bhavcopy` is daily EOD only. NSE MCP therefore cannot serve
+  historical intraday charts. Dhan MCP remains gated: stored OAuth token refresh failed
+  (`requires_reauth`), account Data API plan `DEACTIVE`, historical agent-tool
+  action/payload schema unverified. Kotak Neo (`get_quote` only), Motilal Oswal (LTP/EOD
+  only) and Upstox MCP (documented account data only) are not used; Groww MCP tool list is
+  auth-gated and not wired. HDFC stored session was already expired and is now marked
+  `requires_reauth` by the first live fallback probe.
+- **Tests:** new `tests/test_mcp_intraday.py` (8 tests: Kite token cache/chunking/parsing,
+  HDFC 31-day chunks + 09:15 resampling, INDmoney dynamic schema + guard, provider fallback
+  order, no-broker/all-fail codes) and `tests/test_charts_intraday_fallback.py` (6 tests:
+  broker preferred, yfinance fallback cases, both-fail propagation, endpoint metadata) →
+  **14 new tests; 61 passed** together with `test_broker_mcp.py`,
+  `test_broker_mcp_expanded.py`, `test_broker_security.py`, `test_rest_brokers.py`,
+  `test_broker_holdings_portfolio.py` and `tests/rsi_cross/test_charts_mode.py` (3 RSI
+  chart-mode compatibility tests).
+  Frontend: `tsc --noEmit` clean, oxlint no errors (pre-existing fast-refresh warnings),
+  Vitest **15 files / 84 tests** passed (`--maxWorkers=1 --pool=forks`; default parallel
+  workers hit a worker startup timeout on this machine).
+- **Live fallback check:** with no healthy broker connected (HDFC stored session expired),
+  `_resolve_intraday_bars("RELIANCE","1m")` attempted HDFC → marked reauth → yfinance
+  returned 2,625 bars with `source=yfinance`, `fallback_reason=BROKER_MCP_UNAVAILABLE`.
+  Live broker-success candle/latency validation requires owner reconnect in Settings on a
+  trading day.
+- **Docs:** new `docs/modules/INTRADAY_CHART_DATA.md`; updated
+  `docs/decisions/ADR-029-Market-Heatmap-And-Data-Integrity.md`,
+  `docs/modules/BROKER_MCP_CONNECTIONS.md` and this changelog.
+- **Open:** owner must reconnect Zerodha Kite (recommended primary), INDmoney, Dhan or HDFC
+  to validate live broker candles/latency; Dhan historical MCP adapter waits on reconnect +
+  schema verification; Groww MCP market tools need authenticated tools/list audit.
+
 ## 2026-12-26 - DATA-INTEGRITY-BACKFILL
 
 - **Raw 2026 bhavcopy full schema:** `nse_equity_acquisition_engine` now maps UDiFF column

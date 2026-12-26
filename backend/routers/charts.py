@@ -6,7 +6,10 @@ GET /api/charts/symbols  -- symbol autocomplete list
 GET /api/charts/movers   -- top gainers / losers (live)
 
 Data strategy (hybrid):
-  1m / 5M / 15M / 1H -- intraday candles via legacy chart provider (max available history)
+  1m / 5M / 15M / 1H -- PRIMARY: connected broker MCP intraday candles
+                        (Zerodha Kite > INDmoney > HDFC Sky read-only tools)
+                        FALLBACK: yfinance when no broker is connected or the
+                        broker MCP call fails
   1D / 1W / 1M / 3M -- PRIMARY: bhavcopy parquet cache (full history, 1995+)
                         TOP-UP:  nselib live bar for today if cache is stale
                         FALLBACK: nselib 5Y fetch if symbol not in cache
@@ -15,6 +18,7 @@ Timeframe = candle resolution, not date range. Max available history always retu
 """
 
 import sys
+import threading
 import time
 import warnings
 from datetime import date, timedelta
@@ -250,15 +254,14 @@ def _fetch_nselib(symbol: str, years: int = 5) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Intraday via yfinance
+# Intraday: broker MCP primary, yfinance fallback
 # ---------------------------------------------------------------------------
 
-def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
-    """Fetch intraday bars for 1m / 5M / 15M / 1H timeframes.
+def _fetch_intraday_yfinance(symbol: str, timeframe: str) -> list[dict]:
+    """Fallback intraday bars (1m / 5M / 15M / 1H) from yfinance.
 
-    LEGACY QUERY-TIME SOURCE: yfinance. Official provider replacement
-    (broker MCP market-data / NSE live) is tracked by the chart source gate;
-    until that gate is green, 1m history is limited to ~7 calendar days.
+    Used only when no broker MCP is connected or every connected broker MCP
+    provider fails; keeps the chart available without broker credentials.
     """
     try:
         import yfinance as yf
@@ -332,6 +335,55 @@ def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
     return sorted(bars, key=lambda x: x["time"])
 
 
+def _resolve_intraday_bars(symbol: str, timeframe: str) -> tuple[list[dict], dict]:
+    """Return intraday bars plus source metadata.
+
+    Priority: connected broker MCP (Kite > INDmoney > HDFC Sky) -> yfinance.
+    Broker errors never break the chart; they are logged sanitized and the
+    response falls back to yfinance with a ``fallback_reason`` code.
+    """
+    fallback_code: str | None = None
+    try:
+        from engines.broker import mcp_intraday
+
+        result = mcp_intraday.fetch_intraday_bars(symbol, timeframe)
+        bars = result.get("bars") or []
+        if bars:
+            return bars, {
+                "source": "broker_mcp",
+                "provider": result.get("provider"),
+                "provider_label": result.get("provider_label") or result.get("provider"),
+            }
+        fallback_code = "BROKER_MCP_EMPTY"
+    except Exception as exc:  # noqa: BLE001 - fallback must always run
+        fallback_code = getattr(exc, "code", None) or type(exc).__name__
+        if fallback_code == "NO_BROKER_CONNECTED":
+            logger.info(
+                "[charts] Intraday %s %s: no broker MCP connected -> yfinance fallback",
+                symbol, timeframe,
+            )
+        else:
+            logger.warning(
+                "[charts] Broker MCP intraday failed for %s %s (%s) -> yfinance fallback",
+                symbol, timeframe, fallback_code,
+            )
+
+    bars = _fetch_intraday_yfinance(symbol, timeframe)
+    return bars, {"source": "yfinance", "fallback_reason": fallback_code}
+
+
+# Per-request source metadata for the bars-only ``_fetch_intraday`` hook (kept
+# for backwards compatibility with callers/tests that monkeypatch it).
+_INTRADAY_META = threading.local()
+
+
+def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
+    """Backward-compatible bars-only intraday helper (broker MCP -> yfinance)."""
+    bars, meta = _resolve_intraday_bars(symbol, timeframe)
+    _INTRADAY_META.value = meta
+    return bars
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher
 # ---------------------------------------------------------------------------
@@ -340,7 +392,7 @@ def _fetch_ohlcv(symbol: str, timeframe: str) -> list[dict]:
     """
     Return OHLCV bars for the requested candle timeframe.
 
-    Intraday (1m/5M/15M/1H) -> legacy chart provider (yfinance until gate cutover)
+    Intraday (1m/5M/15M/1H) -> broker MCP primary, yfinance fallback
     Daily+  (1D/1W/1M/3M)   -> bhavcopy parquet cache (primary)
                               + nselib live top-up (if today missing)
                               + nselib 5Y fallback (if not in cache)
@@ -516,7 +568,8 @@ def get_ohlcv(
     OHLCV candlestick bars for a symbol.
 
     Daily+ timeframes use the full bhavcopy parquet cache (1995+) with a live
-    nselib top-up for today's bar. Intraday uses yfinance.
+    nselib top-up for today's bar. Intraday timeframes use the connected broker
+    MCP (Kite / INDmoney / HDFC Sky) with a yfinance fallback.
 
     ``mode=rsi_futures`` returns RSI Cross continuous stock-futures bars from
     the RSI Cross DuckDB (1D/1W/1M/3M) with RSI(14)/SMA(14) + cross flags for the
@@ -537,7 +590,13 @@ def get_ohlcv(
     if mode_key == "rsi_futures":
         return _get_rsi_futures_ohlcv(symbol, tf, from_date=from_date, to_date=to_date)
 
-    bars = _fetch_ohlcv(symbol, tf)
+    intraday_meta: dict | None = None
+    if tf in _INTRADAY:
+        _INTRADAY_META.value = None
+        bars = _fetch_ohlcv(symbol, tf)
+        intraday_meta = getattr(_INTRADAY_META, "value", None)
+    else:
+        bars = _fetch_ohlcv(symbol, tf)
 
     # Apply date-range filter for daily+ bars (time field is "YYYY-MM-DD" string)
     if bars and tf not in _INTRADAY:
@@ -546,7 +605,7 @@ def get_ohlcv(
         if to_date:
             bars = [b for b in bars if str(b["time"]) <= to_date]
 
-    return {
+    response = {
         "symbol":    symbol.upper(),
         "timeframe": tf,
         "bars":      bars,
@@ -554,6 +613,9 @@ def get_ohlcv(
         "from":      bars[0]["time"]  if bars else None,
         "to":        bars[-1]["time"] if bars else None,
     }
+    if intraday_meta:
+        response.update(intraday_meta)
+    return response
 
 
 @router.get("/signals")

@@ -141,6 +141,10 @@ OAUTH_PROVIDERS: dict[str, dict] = {
         },
         "supports_refresh": True,
         "expires_in_default": 3600,
+        # Dhan's dynamic client registrations are server-side and expire/invalidate
+        # (a cached client_id older than ~a day returns {"error":"invalid_client"}
+        # at /authorize). Register a fresh client for every connect attempt.
+        "ephemeral_client": True,
         "connect_message": "Open the Dhan OAuth page, finish login/consent, then return here.",
     },
     "zerodha-kite": {
@@ -315,6 +319,13 @@ _TRADES_TOOL_RE = re.compile(r"(?:trades?|trade_?book|order_?history|orders?$)",
 
 DYNAMIC_OAUTH_PROVIDERS = ("groww", "upstox", "indmoney")
 
+# Exact market-data read tools verified/documented for dynamic OAuth MCPs.
+# Only INDmoney currently exposes an official OHLC candle tool; tools outside
+# this allowlist never fall through the generic holdings/positions regexes.
+DYNAMIC_MARKET_READ_TOOLS: dict[str, frozenset[str]] = {
+    "indmoney": frozenset({"get_indian_stocks_ohlc", "lookup_ind_keys"}),
+}
+
 DHAN_MCP_FABRIC_CAPABILITIES = frozenset({
     Capability.HOLDINGS, Capability.POSITIONS, Capability.FUNDS,
     Capability.TRADES, Capability.ORDER_HISTORY,
@@ -432,6 +443,8 @@ def is_allowed_read_tool(provider: str, tool: str) -> bool:
     if provider in DYNAMIC_OAUTH_PROVIDERS:
         if _READ_TOOL_MUTATING_RE.search(name):
             return False
+        if name in DYNAMIC_MARKET_READ_TOOLS.get(provider, frozenset()):
+            return True
         return bool(
             _HOLDINGS_TOOL_RE.search(name)
             or _POSITIONS_TOOL_RE.search(name)
@@ -443,6 +456,38 @@ def is_allowed_read_tool(provider: str, tool: str) -> bool:
     if provider == "motilal-oswal":
         return name in MOSL_READ_ONLY_TOOLS
     return name in allowed_tools(provider)
+
+
+def call_readonly_tool(
+    provider: str,
+    connection: dict,
+    tool: str,
+    arguments: Optional[dict] = None,
+) -> tuple[dict, str]:
+    """Guarded entry point for any read-only broker MCP tool.
+
+    Used by market-data callers (intraday charts) so every provider still goes
+    through the same tool/mode allowlists and read-only guards before any
+    network call. Mutating/order/alert tools are rejected with 403.
+    """
+    provider = validate_provider(provider)
+    if not is_allowed_read_tool(provider, tool):
+        raise MCPBrokerError(
+            f"Tool '{tool}' is not allowed for read-only broker access.",
+            code="MCP_TOOL_BLOCKED",
+            status_code=403,
+        )
+    if provider == "zerodha-kite":
+        return _kite_call(connection, tool, arguments)
+    if provider == "hdfc-sky":
+        return _hdfc_call(connection, tool, arguments)
+    if provider == "dhan":
+        return _dhan_call(connection, tool, arguments)
+    if provider in DYNAMIC_OAUTH_PROVIDERS:
+        return _oauth_call(provider, connection, tool, arguments)
+    if provider == "kotak-neo":
+        return _kotak_call(connection, tool, arguments)
+    return _mosl_call(connection, tool, arguments)
 
 
 def validate_provider(provider: str) -> str:
@@ -870,7 +915,8 @@ def _register_oauth_client(provider: str, store: dict) -> dict:
     needs_secret = conf.get("token_auth") in ("client_secret_basic", "client_secret_post")
     cached = (store.get("clients") or {}).get(provider) or {}
     if (
-        cached.get("client_id")
+        not conf.get("ephemeral_client")
+        and cached.get("client_id")
         and cached.get("redirect_uri") == redirect_uri
         and (not needs_secret or cached.get("client_secret"))
     ):
@@ -902,7 +948,12 @@ def _register_oauth_client(provider: str, store: dict) -> dict:
     client_id = str(data.get("client_id") or "")
     if not client_id:
         raise MCPBrokerError(f"{label} MCP registration did not return a client_id", code="MCP_REGISTER_FAILED")
-    client = {"client_id": client_id, "redirect_uri": redirect_uri, "registered_at": _now_iso()}
+    client = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "registered_at": _now_iso(),
+        "registered_at_ts": time.time(),
+    }
     if data.get("client_secret"):
         client["client_secret"] = str(data["client_secret"])
     # Groww returns a shared client whose registered redirect list includes the

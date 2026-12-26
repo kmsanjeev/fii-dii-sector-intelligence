@@ -1027,3 +1027,32 @@ def test_dhan_tool_failure_text_and_unparseable_responses(monkeypatch, isolated_
     with pytest.raises(mcp_broker.MCPBrokerError) as exc:
         mcp_broker.McpBrokerAdapter(conn).get_trade_history("2026-12-01", "2026-12-31")
     assert exc.value.code == "MCP_UNPARSEABLE_TRADES"
+
+
+def test_dhan_connect_registers_fresh_client_every_attempt(monkeypatch, isolated_broker_storage):
+    """Dhan DCR client_ids expire server-side; a cached id gave invalid_client."""
+    register_calls = 0
+
+    def fake_post(url, **kwargs):
+        nonlocal register_calls
+        if url == mcp_broker.DHAN_OAUTH_REGISTER:
+            register_calls += 1
+            return _FakeResponse(201, {"client_id": f"dhan-fresh-{register_calls}"})
+        raise AssertionError(f"unexpected POST {url}")
+
+    monkeypatch.setattr(mcp_broker.requests, "post", fake_post)
+    first = mcp_broker.begin_dhan_connect()
+    second = mcp_broker.begin_dhan_connect()
+    first_qs = parse_qs(urlparse(first["auth_url"]).query)
+    second_qs = parse_qs(urlparse(second["auth_url"]).query)
+    assert first_qs["client_id"] == ["dhan-fresh-1"]
+    assert second_qs["client_id"] == ["dhan-fresh-2"]
+    assert first_qs["redirect_uri"] == ["http://127.0.0.1:8001/api/broker/mcp/dhan/callback"]
+    assert second_qs["redirect_uri"] == ["http://127.0.0.1:8001/api/broker/mcp/dhan/callback"]
+    assert register_calls == 2
+    # Pending state is encrypted at rest and references only the latest client.
+    store = mcp_broker._load_store()
+    assert store["clients"]["dhan"]["client_id"] == "dhan-fresh-2"
+    assert store["pending"]["dhan"]["client_id"] == "dhan-fresh-2"
+    raw = mcp_broker._auth_path().read_text(encoding="utf-8")
+    assert "dhan-fresh-2" not in raw
