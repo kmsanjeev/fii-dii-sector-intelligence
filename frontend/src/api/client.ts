@@ -228,6 +228,10 @@ export type MarketRegime = {
   regime: string
   smart_money_score: number
   fii_conviction_pct: number
+  dii_conviction_pct?: number | null
+  client_conviction_pct?: number | null
+  retail_score?: number | null
+  retail_cash_flow_score?: number | null
   flow_scores: { FII: number; DII: number; PRO: number; CLIENT: number }
   data_date: string
 }
@@ -362,6 +366,7 @@ export type Stock = {
   catalyst?: { event_date: string; purpose_type: string; catalyst_score: number | null }
   analyst_insights?: string[]
   quarterly_results?: Record<string, string | number | null>[]
+  quarterly_history?: Record<string, string | number | null>[]
   // Phase F alt-data
   news?:    Record<string, string | number | null>
   insider?: Record<string, string | number | null>
@@ -534,12 +539,388 @@ export const fetchAllStocks     = (page = 1, per_page = 100, label?: string, sec
   if (search?.trim()) params.set('search', search.trim())
   return api.get<{ stocks: Stock[]; total: number; page: number }>(`/stocks?${params}`).then(r => r.data)
 }
-export type IndexTick = { name: string; ret_30d: number; ret_365d: number; momentum_score: number }
+export type IndexTick = {
+  name: string
+  ret_30d: number
+  ret_365d: number
+  momentum_score: number
+  live_price?: number | null
+  live_change?: number | null
+  live_change_pct?: number | null
+  live_prev_close?: number | null
+  live_timestamp?: string | null
+  live_source?: string | null
+}
+export type IndicesTickerResponse = {
+  indices: IndexTick[]
+  count: number
+  mode?: 'live' | 'static'
+  market_open?: boolean
+  source?: string
+  as_of?: string | null
+  fetched_at_ist?: string
+  stale?: boolean
+  fallback?: boolean
+  refresh_seconds?: number
+  warnings?: string[]
+}
 export const fetchIndicesTicker = () =>
-  api.get<{ indices: IndexTick[]; count: number }>('/market/indices').then(r => r.data)
+  api.get<IndicesTickerResponse>('/market/indices').then(r => r.data)
+
+// Today's Futures Playbook (EOD screening, uncalibrated/paper-only)
+export type PlaybookPlan = {
+  symbol: string
+  sector: string
+  direction: 'LONG' | 'SHORT'
+  setup: string
+  confidence: {
+    screening_score: number
+    grade: string
+    status: string
+    note: string
+  }
+  entry: { trigger: number; zone_low: number; zone_high: number }
+  stop_loss: number
+  stop_distance_pct: number
+  targets: { t1: number; t2: number; target_r1: number; target_r2: number }
+  reward_risk: { t1: number; t2: number }
+  sizing: {
+    lot_size: number | null
+    lots: number | null
+    qty: number | null
+    risk_budget_inr: number
+    one_lot_risk_inr: number | null
+    max_loss_inr: number | null
+    reward_t1_inr: number | null
+    reward_t2_inr: number | null
+    tradable: boolean
+    note: string
+  }
+  rationale: string[]
+  invalidation: string[]
+  data: {
+    close: number
+    atr_14: number
+    atr_pct: number
+    trend: string
+    rsi: number | null
+    ret_30d: number | null
+    fno_oi_signal: string
+    sector_rotation: string
+    as_of_technical?: string | null
+    as_of_fno?: string | null
+  }
+  paper_only: boolean
+}
+
+export type FuturesPlaybookResponse = {
+  contract_version: string
+  as_of: {
+    technical?: string | null
+    fno?: string | null
+    rotation?: string | null
+    participant?: string | null
+    generated_at?: string
+  }
+  market_context: {
+    regime: string
+    smart_money_score: number | null
+    rotation_counts: Record<string, number>
+    stance?: string
+  }
+  inputs: {
+    capital: number
+    risk_per_trade_pct: number
+    risk_budget_inr: number
+    per_side: number
+    min_score: number
+  }
+  universe_scanned: number
+  universe_eligible: number
+  scored_long: number
+  scored_short: number
+  longs: PlaybookPlan[]
+  shorts: PlaybookPlan[]
+  no_trade: boolean
+  no_trade_reason?: string | null
+  validation: { status: string; paper_only: boolean; note: string }
+  warnings: string[]
+}
+
+export const fetchFuturesPlaybook = (params: {
+  capital: number
+  risk_pct: number
+  per_side: number
+}) => api.get<FuturesPlaybookResponse>('/futures-playbook', { params }).then(r => r.data)
+
+export type PlaybookQuote = {
+  price: number | null
+  source: string
+  eod_close: number | null
+  change_pct: number | null
+  live?: boolean
+  market_open?: boolean
+  quote_date?: string | null
+  quote_time?: string | null
+  timestamp?: string | null
+  stale?: boolean
+}
+
+export type PlaybookQuotesResponse = {
+  quotes: Record<string, PlaybookQuote>
+  market_open?: boolean
+  status?: 'live' | 'closed'
+  fetched_at: string
+  updated_at?: string
+  warnings: string[]
+}
+
+export const fetchPlaybookQuotes = (symbols: string[]) =>
+  api.get<PlaybookQuotesResponse>('/futures-playbook/quotes', {
+    params: { symbols: symbols.join(',') },
+  }).then(r => r.data)
+
+export type PlaybookPaperTrade = {
+  id: string
+  created_at: string
+  symbol: string
+  sector: string
+  direction: 'LONG' | 'SHORT'
+  setup: string
+  status: string
+  entry_trigger: number
+  entry_price: number | null
+  stop_loss: number
+  target1: number
+  target2: number
+  lot_size: number
+  lots: number
+  qty: number
+  risk_budget_inr: number | null
+  planned_risk_inr: number
+  planned_reward_t1_inr: number | null
+  planned_reward_t2_inr: number | null
+  last_price: number | null
+  last_price_source: string | null
+  last_checked_at: string | null
+  mtm_pnl: number
+  mtm_r: number
+  t1_hit: boolean
+  mfe_r: number
+  mae_r: number
+  exit_price: number | null
+  exit_reason: string | null
+  closed_at: string | null
+  realized_pnl: number | null
+  realized_r: number | null
+  gross_pnl?: number | null
+  costs_inr?: number | null
+  confirmation?: PlaybookConfirmation | null
+  updates: { at: string; note: string }[]
+  is_open?: boolean
+}
+
+export type PlaybookConfirmation = {
+  status: string
+  checked_at: string
+  session_date: string
+  price: number | null
+  entry_trigger: number | null
+  bar_interval: string
+  bar_time: string | null
+  bar_close: number | null
+  vwap: number | null
+  or_high: number | null
+  or_low: number | null
+  rel_volume: number | null
+  min_rel_volume: number
+  checks: { trigger: boolean; vwap: boolean; orb: boolean; rvol: boolean }
+  reasons: string[]
+}
+
+export type PaperBookSummary = {
+  open_count: number
+  armed_count: number
+  active_count: number
+  closed_count: number
+  unrealized_pnl_inr: number
+  realized_pnl_inr: number
+  total_pnl_inr: number
+  total_costs_inr?: number
+  open_planned_risk_inr: number
+  closed_expectancy_r: number | null
+  closed_win_rate_pct: number | null
+  closed_total_r: number
+}
+
+export type PaperBookGuards = {
+  trades_today: number
+  max_trades_per_day: number
+  open_trades: number
+  max_open_trades: number
+  open_planned_risk_inr: number
+  max_open_risk_inr: number
+  today_realized_pnl_inr: number
+  max_daily_loss_inr: number
+  kill_switch_active: boolean
+  entry_cutoff_ist: string
+}
+
+export type PaperBookResponse = {
+  contract_version: string
+  updated_at: string
+  trades: PlaybookPaperTrade[]
+  open_trades: PlaybookPaperTrade[]
+  closed_trades: PlaybookPaperTrade[]
+  summary: PaperBookSummary
+  guards?: PaperBookGuards
+  quotes_used?: Record<string, number>
+  quote_sources?: Record<string, string>
+  warnings?: string[]
+}
+
+export type ReplayCoverageRow = {
+  symbol: string
+  interval: string
+  rows: number
+  sessions: number
+  start: string | null
+  end: string | null
+  sources: string[]
+  last_ingested_at: string | null
+}
+
+export type ReplayPaperTrade = {
+  id: string
+  created_at: string
+  symbol: string
+  direction: 'LONG' | 'SHORT'
+  status: string
+  exit_reason: string
+  entry_price: number
+  exit_price: number
+  stop_loss: number
+  target1: number
+  target2: number
+  qty: number
+  planned_risk_inr: number
+  gross_pnl: number
+  costs_inr: number
+  realized_pnl: number
+  realized_r: number
+  replay: boolean
+}
+
+export type ReplaySummary = {
+  total_trades: number
+  wins: number
+  losses: number
+  win_rate_pct: number | null
+  total_r: number
+  expectancy_r: number | null
+  profit_factor: number | null
+  net_pnl_inr: number
+  max_drawdown_r: number
+  long_trades: number
+  short_trades: number
+}
+
+export type PlaybookReplayResponse = {
+  contract_version: string
+  generated_at: string
+  interval: string
+  available: boolean
+  qty_mode?: string
+  qty_per_trade?: number | null
+  lot_sizes_used?: Record<string, number>
+  missing_lot_size_symbols?: string[]
+  bars: {
+    rows: number
+    symbols: string[]
+    sessions: number
+    start: string | null
+    end: string | null
+    sources: string[]
+  }
+  backtest?: { metrics?: Record<string, unknown>; warnings?: string[] }
+  paper_trades: ReplayPaperTrade[]
+  paper_summary: ReplaySummary
+  validation: { status: string; paper_only: boolean; note: string }
+  warnings: string[]
+}
+
+export type ReplayStatusResponse = {
+  contract_version: string
+  coverage: ReplayCoverageRow[]
+  available_bars: number
+  last_replay: PlaybookReplayResponse | null
+  updated_at: string
+}
+
+export const fetchReplayStatus = () =>
+  api.get<ReplayStatusResponse>('/futures-playbook/replay').then(r => r.data)
+
+export const runPlaybookReplay = (payload: {
+  interval: string
+  symbols?: string[]
+  start?: string
+  end?: string
+  qty?: number
+  slippage_bps?: number
+  fee_bps?: number
+  vwap_exit?: boolean
+}) => api.post<PlaybookReplayResponse>('/futures-playbook/replay', payload, { timeout: 300000 }).then(r => r.data)
+
+export type ReplayJobResponse = {
+  job_id: string
+  status: 'running' | 'done' | 'failed'
+  started_at?: string
+  finished_at?: string | null
+  error?: string | null
+  result?: PlaybookReplayResponse | null
+}
+
+export const startPlaybookReplay = (payload: {
+  interval: string
+  symbols?: string[]
+  start?: string
+  end?: string
+  qty?: number
+  slippage_bps?: number
+  fee_bps?: number
+  vwap_exit?: boolean
+}) => api.post<ReplayJobResponse>('/futures-playbook/replay/start', payload).then(r => r.data)
+
+export const fetchReplayJob = (jobId: string) =>
+  api.get<ReplayJobResponse>(`/futures-playbook/replay/jobs/${jobId}`).then(r => r.data)
+
+export const snapshotPaperJournal = () =>
+  api.post<{ date: string; trade_count: number; generated_at: string }>(
+    '/futures-playbook/paper/journal/snapshot', {},
+  ).then(r => r.data)
+
+export const fetchPlaybookPaper = () =>
+  api.get<PaperBookResponse>('/futures-playbook/paper').then(r => r.data)
+
+export const createPlaybookPaperTrade = (payload: {
+  symbol: string
+  direction: 'LONG' | 'SHORT'
+  capital: number
+  risk_pct: number
+  per_side: number
+}) => api.post<PlaybookPaperTrade>('/futures-playbook/paper/trades', payload).then(r => r.data)
+
+export const markPlaybookPaper = (quotes?: Record<string, number>) =>
+  api.post<PaperBookResponse>('/futures-playbook/paper/mark', quotes ? { quotes } : {}, { timeout: 45000 }).then(r => r.data)
+
+export const closePlaybookPaperTrade = (tradeId: string, price?: number) =>
+  api.post<PaperBookResponse>(`/futures-playbook/paper/trades/${tradeId}/close`, price ? { price } : {}).then(r => r.data)
+
+export const cancelPlaybookPaperTrade = (tradeId: string) =>
+  api.post<PaperBookResponse>(`/futures-playbook/paper/trades/${tradeId}/cancel`, {}).then(r => r.data)
 
 export const fetchHealth        = () => api.get('/health').then(r => r.data)
-export const fetchDataStatus    = () => api.get('/data/status').then(r => r.data)
+export const fetchDataStatus    = () => api.get('/data/status', { timeout: 60000 }).then(r => r.data)
 export const fetchEngineList    = () => api.get('/data/engines').then(r => r.data)
 
 // Social Pulse -- X (Twitter) intelligence ticker
