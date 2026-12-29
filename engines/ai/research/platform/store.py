@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -9,7 +10,6 @@ from typing import Any, Iterable, Iterator
 from engines.ai.research.platform.contracts import (
     ApprovalStatus,
     CoreVersionState,
-    IndexSyncStatus,
     KnowledgeZone,
     MissionStatus,
     ResearchApprovalRecord,
@@ -34,14 +34,30 @@ from engines.ai.research.platform.contracts import (
 from engines.common import config as cfg
 
 
+_DEFAULT_SQLITE_PATH = Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
+
+
 class ResearchPlatformStore:
     def __init__(self, db_path: Path | None = None):
-        self.db_path = Path(db_path or cfg.VEDA_RESEARCH_PLATFORM_DB)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        requested = Path(db_path) if db_path is not None else Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
+        self.db_path = requested
+        self._use_postgres = (
+            bool((os.environ.get("DATABASE_URL") or "").strip())
+            and requested == _DEFAULT_SQLITE_PATH
+        )
+        if not self._use_postgres:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     @contextmanager
-    def _conn(self) -> Iterator[sqlite3.Connection]:
+    def _conn(self) -> Iterator[Any]:
+        if self._use_postgres:
+            from backend.db.compat import PgCompatConnection
+            from backend.db.engine import get_psycopg_dsn
+
+            with PgCompatConnection(get_psycopg_dsn()) as con:
+                yield con
+            return
         con = sqlite3.connect(str(self.db_path), check_same_thread=False)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA foreign_keys = ON")
@@ -55,13 +71,29 @@ class ResearchPlatformStore:
         finally:
             con.close()
 
-    def _ensure_column(self, con: sqlite3.Connection, table_name: str, column_name: str, ddl: str) -> None:
+    def _ensure_column(self, con: Any, table_name: str, column_name: str, ddl: str) -> None:
+        if self._use_postgres:
+            # PostgreSQL schema is created/upgraded through Alembic.
+            return
         rows = con.execute(f"PRAGMA table_info({table_name})").fetchall()
         if any(str(row["name"]) == column_name for row in rows):
             return
         con.execute(f"ALTER TABLE {table_name} ADD COLUMN {ddl}")
 
     def _init_db(self) -> None:
+        if self._use_postgres:
+            from sqlalchemy import text as sa_text
+
+            from backend.db.engine import get_engine
+            from backend.db.schema import metadata as sa_metadata
+
+            engine = get_engine()
+            with engine.begin() as c:
+                c.execute(sa_text("CREATE SCHEMA IF NOT EXISTS research"))
+            for key, table in sa_metadata.tables.items():
+                if key.startswith("research."):
+                    table.create(engine, checkfirst=True)
+            return
         with self._conn() as con:
             con.executescript(
                 """
@@ -334,7 +366,7 @@ class ResearchPlatformStore:
             payload = model
         return json.dumps(payload)
 
-    def _load(self, row: sqlite3.Row | None, model_cls):
+    def _load(self, row: Any, model_cls):
         if row is None:
             return None
         return model_cls.model_validate(json.loads(row["payload"]))
@@ -1020,7 +1052,8 @@ class ResearchPlatformStore:
 
     def try_acquire_lease(self, state_key: str, *, owner_id: str, now: str, expires_at: str) -> bool:
         with self._conn() as con:
-            con.execute("BEGIN IMMEDIATE")
+            if not self._use_postgres:
+                con.execute("BEGIN IMMEDIATE")
             row = con.execute(
                 "SELECT payload FROM research_runtime_state WHERE state_key = ?",
                 (state_key,),

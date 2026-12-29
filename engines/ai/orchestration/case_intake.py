@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -15,6 +16,8 @@ from engines.common import config as cfg
 
 from .cases import CaseRecord, CaseRegistry, assess_quality, normalize_case
 from .persistence import EVENT_TYPES
+
+_DEFAULT_SQLITE_PATH = Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
 
 IMPORT_STATUSES = (
     "UPLOADED", "PARSED", "MAPPED", "VALIDATED", "READY_FOR_REVIEW",
@@ -206,18 +209,41 @@ class CaseIntakeService:
     """Intake orchestration; raw cases remain in pred_cases on the PRED store."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        self.db_path = Path(db_path or cfg.VEDA_RESEARCH_PLATFORM_DB)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        requested = Path(db_path) if db_path is not None else Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
+        self.db_path = requested
+        self._use_postgres = (
+            bool((os.environ.get("DATABASE_URL") or "").strip())
+            and requested == _DEFAULT_SQLITE_PATH
+        )
+        if not self._use_postgres:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.registry = CaseRegistry(self.db_path)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self._use_postgres:
+            from backend.db.compat import PgCompatConnection
+            from backend.db.engine import get_psycopg_dsn
+
+            return PgCompatConnection(get_psycopg_dsn())
         con = sqlite3.connect(str(self.db_path), timeout=30)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA foreign_keys=ON")
         return con
 
     def _init_db(self) -> None:
+        if self._use_postgres:
+            from sqlalchemy import text as sa_text
+
+            from backend.db.engine import get_engine
+            from backend.db.schema import metadata as sa_metadata
+
+            engine = get_engine()
+            with engine.begin() as c:
+                c.execute(sa_text("CREATE SCHEMA IF NOT EXISTS research"))
+            for table_name in ("empirical_imports", "empirical_import_rows", "empirical_case_audit"):
+                sa_metadata.tables[f"research.{table_name}"].create(engine, checkfirst=True)
+            return
         with self._connect() as con:
             con.executescript("""
             CREATE TABLE IF NOT EXISTS empirical_imports (
@@ -303,8 +329,19 @@ class CaseIntakeService:
             validation = validate_case(case, raw=row, duplicate_state=_duplicate_state(case, existing))
             results.append({"row_number": index, "status": validation["status"], "severity": validation["status"], "validation": validation, "payload": row, "case_id": case.case_id})
         summary = self._summary(results)
+        params = (import_id, filename, file_type, fingerprint, _now(), actor, len(results), _json(mapping), "READY_FOR_REVIEW", _json(summary))
         with self._connect() as con:
-            con.execute("INSERT OR REPLACE INTO empirical_imports VALUES (?,?,?,?,?,?,?,?,?,?)", (import_id, filename, file_type, fingerprint, _now(), actor, len(results), _json(mapping), "READY_FOR_REVIEW", _json(summary)))
+            if self._use_postgres:
+                con.execute(
+                    "INSERT INTO empirical_imports (import_id, filename, file_type, content_fingerprint, uploaded_at, uploaded_by, row_count, mapping, status, summary) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(import_id) DO UPDATE SET "
+                    "filename=EXCLUDED.filename, file_type=EXCLUDED.file_type, content_fingerprint=EXCLUDED.content_fingerprint, "
+                    "uploaded_at=EXCLUDED.uploaded_at, uploaded_by=EXCLUDED.uploaded_by, row_count=EXCLUDED.row_count, "
+                    "mapping=EXCLUDED.mapping, status=EXCLUDED.status, summary=EXCLUDED.summary",
+                    params,
+                )
+            else:
+                con.execute("INSERT OR REPLACE INTO empirical_imports VALUES (?,?,?,?,?,?,?,?,?,?)", params)
             con.execute("DELETE FROM empirical_import_rows WHERE import_id=?", (import_id,))
             for item in results:
                 con.execute("INSERT INTO empirical_import_rows VALUES (?,?,?,?,?,?,?)", (import_id, item["row_number"], item["status"], item["severity"], _json(item["payload"]), _json(item["validation"]), item["case_id"]))
@@ -366,8 +403,12 @@ class CaseIntakeService:
         return {**dict(item), "mapping": json.loads(item["mapping"]), "summary": json.loads(item["summary"]), "rows": [{**dict(row), "payload": json.loads(row["payload"]), "validation": json.loads(row["validation"])} for row in rows]}
 
     def list_cases(self, limit: int = 100) -> list[dict[str, Any]]:
+        order_sql = "(payload::jsonb ->> 'ingested_at') DESC, case_id DESC" if self._use_postgres else "rowid DESC"
         with self._connect() as con:
-            rows = con.execute("SELECT case_id, case_class, quality, leakage_status, payload FROM pred_cases ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+            rows = con.execute(
+                f"SELECT case_id, case_class, quality, leakage_status, payload FROM pred_cases ORDER BY {order_sql} LIMIT ?",
+                (limit,),
+            ).fetchall()
         return [{**json.loads(row["payload"]), "case_id": row["case_id"], "quality": row["quality"], "leakage_status": row["leakage_status"]} for row in rows]
 
     def case_detail(self, case_id: str) -> dict[str, Any]:
@@ -381,10 +422,15 @@ class CaseIntakeService:
         return case
 
     def counts(self) -> dict[str, int]:
+        def _first_count(row: Any) -> int:
+            if isinstance(row, dict):
+                return int(row.get("count") or next(iter(row.values())))
+            return int(row[0])
+
         with self._connect() as con:
-            total = con.execute("SELECT COUNT(*) FROM pred_cases").fetchone()[0]
-            eligible = con.execute("SELECT COUNT(*) FROM pred_cases WHERE case_class IN ('HISTORICAL_VERIFIED','PROSPECTIVE_VERIFIED') AND quality IN ('HIGH','MODERATE') AND leakage_status='VALID'").fetchone()[0]
-        return {"cases": int(total), "eligible": int(eligible)}
+            total = _first_count(con.execute("SELECT COUNT(*) FROM pred_cases").fetchone())
+            eligible = _first_count(con.execute("SELECT COUNT(*) FROM pred_cases WHERE case_class IN ('HISTORICAL_VERIFIED','PROSPECTIVE_VERIFIED') AND quality IN ('HIGH','MODERATE') AND leakage_status='VALID'").fetchone())
+        return {"cases": total, "eligible": eligible}
 
 
 def template_csv() -> str:

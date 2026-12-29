@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 import sqlite3
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from engines.common import config as cfg
+
+_DEFAULT_SQLITE_PATH = Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
 
 CASE_CLASSES = (
     "PROSPECTIVE_VERIFIED", "PROSPECTIVE_PENDING", "HISTORICAL_VERIFIED",
@@ -121,34 +125,83 @@ def assess_quality(case: CaseRecord) -> str:
     return "HIGH" if score >= 4 else "MODERATE" if score >= 2 else "LOW" if score else "UNVERIFIED"
 
 
+def _row_value(row: Any, key: str, index: int = 0) -> Any:
+    if isinstance(row, dict):
+        return row.get(key)
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return row[index]
+
+
 class CaseRegistry:
     """Raw cases live beside PRED-001 records; no second case database."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        self.db_path = Path(db_path or cfg.VEDA_RESEARCH_PLATFORM_DB)
+        requested = Path(db_path) if db_path is not None else Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
+        self.db_path = requested
+        self._use_postgres = (
+            bool((os.environ.get("DATABASE_URL") or "").strip())
+            and requested == _DEFAULT_SQLITE_PATH
+        )
+        if self._use_postgres:
+            from sqlalchemy import text as sa_text
+
+            from backend.db.engine import get_engine
+            from backend.db.schema import metadata as sa_metadata
+
+            engine = get_engine()
+            with engine.begin() as c:
+                c.execute(sa_text("CREATE SCHEMA IF NOT EXISTS research"))
+            sa_metadata.tables["research.pred_cases"].create(engine, checkfirst=True)
+            return
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(str(self.db_path)) as con:
             con.execute("CREATE TABLE IF NOT EXISTS pred_cases (case_id TEXT PRIMARY KEY, case_family TEXT, independent_source_family TEXT, case_class TEXT NOT NULL, quality TEXT NOT NULL, leakage_status TEXT NOT NULL, payload TEXT NOT NULL)")
             con.execute("CREATE INDEX IF NOT EXISTS idx_pred_cases_family ON pred_cases(case_family)")
 
+    @contextmanager
+    def _conn(self) -> Iterator[Any]:
+        if self._use_postgres:
+            from backend.db.compat import PgCompatConnection
+            from backend.db.engine import get_psycopg_dsn
+
+            with PgCompatConnection(get_psycopg_dsn()) as con:
+                yield con
+            return
+        con = sqlite3.connect(str(self.db_path), timeout=30)
+        con.row_factory = sqlite3.Row
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
     def add(self, case: CaseRecord) -> tuple[CaseRecord, str]:
         case.quality = assess_quality(case) if case.quality == "UNVERIFIED" else case.quality
-        with sqlite3.connect(str(self.db_path)) as con:
+        with self._conn() as con:
             duplicate = con.execute("SELECT payload FROM pred_cases WHERE case_family=? AND independent_source_family=?", (case.case_family, case.independent_source_family)).fetchone()
             if duplicate:
-                return normalize_case(json.loads(duplicate[0])), "DUPLICATE_CASE_FAMILY"
+                return normalize_case(json.loads(_row_value(duplicate, "payload"))), "DUPLICATE_CASE_FAMILY"
             con.execute("INSERT OR IGNORE INTO pred_cases VALUES (?,?,?,?,?,?,?)", (case.case_id, case.case_family, case.independent_source_family, case.case_class, case.quality, case.leakage_status, _json(case.to_dict())))
         return case, "ADDED"
 
     def counts(self) -> dict[str, int]:
-        with sqlite3.connect(str(self.db_path)) as con:
+        with self._conn() as con:
             rows = con.execute("SELECT case_class, COUNT(*) FROM pred_cases GROUP BY case_class").fetchall()
-        return {str(key): int(value) for key, value in rows}
+        return {
+            str(_row_value(row, "case_class", 0)): int(_row_value(row, "count", 1))
+            for row in rows
+        }
 
     def eligible(self) -> list[CaseRecord]:
-        with sqlite3.connect(str(self.db_path)) as con:
+        with self._conn() as con:
             rows = con.execute("SELECT payload FROM pred_cases WHERE case_class IN ('PROSPECTIVE_VERIFIED','HISTORICAL_VERIFIED') AND quality IN ('HIGH','MODERATE') AND leakage_status='VALID'").fetchall()
-        return [normalize_case(json.loads(row[0])) for row in rows if normalize_case(json.loads(row[0])).empirical_eligible]
+        cases = [normalize_case(json.loads(_row_value(row, "payload"))) for row in rows]
+        return [case for case in cases if case.empirical_eligible]
 
 
 __all__ = ["CASE_CLASSES", "QUALITY_STATES", "EMPIRICAL_CLASSES", "CaseRecord", "CaseRegistry", "case_id_for", "normalize_case", "assess_quality"]

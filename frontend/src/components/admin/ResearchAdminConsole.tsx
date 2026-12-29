@@ -49,18 +49,36 @@ type Section =
   | 'analytics'
 
 const SURFACE: CSSProperties = {
-  background: '#141720',
+  background: '#10141E',
   border: '1px solid #1E2332',
-  borderRadius: 8,
+  borderRadius: 7,
+}
+
+const PANEL: CSSProperties = {
+  background: '#0D111A',
+  border: '1px solid #1E2332',
+  borderRadius: 6,
 }
 
 const muted = '#64748B'
+const dim = '#475569'
 const text = '#E2E8F0'
 const line = '#1E2332'
 const accent = '#22C55E'
 const warn = '#F59E0B'
 const danger = '#EF4444'
 const info = '#60A5FA'
+
+const sectionHeadStyle: CSSProperties = {
+  color: '#94A3B8',
+  fontSize: 10,
+  fontWeight: 700,
+  letterSpacing: 1.3,
+  textTransform: 'uppercase',
+  marginBottom: 8,
+  paddingBottom: 6,
+  borderBottom: `1px solid ${line}`,
+}
 
 const sectionTabs: Array<{ key: Section; label: string }> = [
   { key: 'dashboard', label: 'Dashboard' },
@@ -78,38 +96,42 @@ const sectionTabs: Array<{ key: Section; label: string }> = [
 function cardStyle(clickable = false): CSSProperties {
   return {
     ...SURFACE,
-    padding: 14,
+    padding: '9px 11px',
     cursor: clickable ? 'pointer' : 'default',
   }
 }
 
 function buttonStyle(tone: 'default' | 'accent' | 'warning' | 'danger' | 'info' = 'default'): CSSProperties {
   const colors = {
-    default: { border: '#2D3348', color: '#94A3B8', bg: 'transparent' },
-    accent: { border: accent, color: accent, bg: `${accent}16` },
-    warning: { border: warn, color: warn, bg: `${warn}14` },
-    danger: { border: danger, color: danger, bg: `${danger}14` },
-    info: { border: info, color: info, bg: `${info}14` },
+    default: { border: '#263043', color: '#94A3B8', bg: 'transparent' },
+    accent: { border: '#166534', color: '#4ADE80', bg: 'rgba(34,197,94,.10)' },
+    warning: { border: '#78350F', color: '#FBBF24', bg: 'rgba(245,158,11,.10)' },
+    danger: { border: '#7F1D1D', color: '#F87171', bg: 'rgba(239,68,68,.08)' },
+    info: { border: '#1E3A5F', color: '#93C5FD', bg: 'rgba(59,130,246,.10)' },
   }[tone]
   return {
-    padding: '7px 12px',
-    borderRadius: 6,
+    padding: '4px 9px',
+    borderRadius: 4,
     border: `1px solid ${colors.border}`,
     background: colors.bg,
     color: colors.color,
     cursor: 'pointer',
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: 700,
+    lineHeight: 1.4,
+    whiteSpace: 'nowrap',
   }
 }
 
 const inputStyle: CSSProperties = {
   background: '#0A0D14',
-  border: '1px solid #2D3348',
-  borderRadius: 6,
+  border: '1px solid #263043',
+  borderRadius: 4,
   color: text,
-  padding: '8px 10px',
-  fontSize: 12,
+  padding: '5px 8px',
+  fontSize: 10.5,
+  outline: 'none',
+  boxSizing: 'border-box',
 }
 
 function formatStamp(value?: string | null) {
@@ -149,13 +171,14 @@ function priorityColor(priority?: string) {
 function Badge({ label, color }: { label: string; color: string }) {
   return (
     <span style={{
-      border: `1px solid ${color}44`,
-      background: `${color}18`,
+      border: `1px solid ${color}55`,
+      background: `${color}14`,
       color,
-      fontSize: 10,
+      fontSize: 8.5,
       fontWeight: 700,
-      borderRadius: 999,
-      padding: '2px 8px',
+      letterSpacing: 0.3,
+      borderRadius: 3,
+      padding: '1px 6px',
       whiteSpace: 'nowrap',
     }}>
       {label}
@@ -165,9 +188,27 @@ function Badge({ label, color }: { label: string; color: string }) {
 
 function StatTile({ label, value, tone = accent, onClick }: { label: string; value: string | number; tone?: string; onClick?: () => void }) {
   return (
-    <div onClick={onClick} style={{ ...cardStyle(Boolean(onClick)), minWidth: 0 }}>
-      <div style={{ color: muted, fontSize: 11, marginBottom: 6 }}>{label}</div>
-      <div style={{ color: tone, fontSize: 22, fontWeight: 700 }}>{value}</div>
+    <div
+      onClick={onClick}
+      style={{
+        ...PANEL,
+        padding: '8px 10px',
+        minWidth: 0,
+        cursor: onClick ? 'pointer' : 'default',
+        borderColor: onClick ? '#263043' : line,
+      }}
+    >
+      <div
+        title={label}
+        style={{
+          color: muted, fontSize: 8.5, letterSpacing: 1.1, fontWeight: 600,
+          textTransform: 'uppercase', marginBottom: 3,
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </div>
+      <div style={{ color: tone, fontSize: 18, fontWeight: 800, lineHeight: 1.2 }}>{value}</div>
     </div>
   )
 }
@@ -176,9 +217,19 @@ function SectionButton({ active, label, onClick }: { active: boolean; label: str
   return (
     <button
       onClick={onClick}
+      aria-current={active ? 'page' : undefined}
       style={{
-        ...buttonStyle(active ? 'accent' : 'default'),
-        padding: '8px 12px',
+        background: 'transparent',
+        border: 'none',
+        borderBottom: `2px solid ${active ? accent : 'transparent'}`,
+        color: active ? '#E2E8F0' : '#94A3B8',
+        padding: '5px 7px',
+        marginBottom: -1,
+        font: 'inherit',
+        fontSize: 10.5,
+        fontWeight: active ? 700 : 500,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
       }}
     >
       {label}
@@ -188,12 +239,15 @@ function SectionButton({ active, label, onClick }: { active: boolean; label: str
 
 function NotificationCard({ item, onOpen }: { item: ResearchNotification; onOpen: (item: ResearchNotification) => void }) {
   return (
-    <div onClick={() => onOpen(item)} style={{ ...cardStyle(true), padding: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+    <div
+      onClick={() => onOpen(item)}
+      style={{ ...cardStyle(true), ...PANEL, padding: '8px 10px', borderColor: '#1E3A5F' }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5 }}>
         <Badge label={item.kind.replaceAll('_', ' ')} color={statusColor(item.priority)} />
         <Badge label={item.priority} color={priorityColor(item.priority)} />
       </div>
-      <div style={{ color: text, fontSize: 12 }}>{item.message}</div>
+      <div style={{ color: text, fontSize: 11 }}>{item.message}</div>
     </div>
   )
 }
@@ -217,9 +271,9 @@ function CandidateDecisionPanel({
   const [selectedConflictId, setSelectedConflictId] = useState('')
 
   return (
-    <div style={{ ...SURFACE, padding: 14 }}>
-      <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 12 }}>ADMIN DECISION</div>
-      <div style={{ display: 'grid', gap: 10 }}>
+    <div style={{ ...SURFACE, padding: '10px 12px' }}>
+      <div style={sectionHeadStyle}>ADMIN DECISION</div>
+      <div style={{ display: 'grid', gap: 8 }}>
         <select value={action} onChange={e => setAction(e.target.value)} style={inputStyle}>
           <option value="APPROVE">APPROVE</option>
           <option value="APPROVE_WITH_CONDITIONS">APPROVE WITH CONDITIONS</option>
@@ -263,7 +317,7 @@ function CandidateDecisionPanel({
           </select>
         )}
         {candidate.high_stakes && (
-          <label style={{ display: 'flex', gap: 8, alignItems: 'center', color: warn, fontSize: 12 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', color: warn, fontSize: 11 }}>
             <input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />
             Explicitly acknowledge high-stakes review.
           </label>
@@ -350,13 +404,13 @@ function CandidateDetail({
   })
 
   if (!candidateId) {
-    return <div style={{ ...SURFACE, padding: 18, color: muted, fontSize: 12 }}>Select a candidate to inspect evidence, contradictions, source quality, and decision history.</div>
+    return <div style={{ ...SURFACE, padding: '16px 14px', color: muted, fontSize: 11 }}>Select a candidate to inspect evidence, contradictions, source quality, and decision history.</div>
   }
   if (detailQuery.isLoading) {
-    return <div style={{ ...SURFACE, padding: 18, color: muted, fontSize: 12 }}>Loading candidate detail…</div>
+    return <div style={{ ...SURFACE, padding: '16px 14px', color: muted, fontSize: 11 }}>Loading candidate detail…</div>
   }
   if (detailQuery.isError || !detailQuery.data) {
-    return <div style={{ ...SURFACE, padding: 18, color: danger, fontSize: 12 }}>Candidate detail is unavailable.</div>
+    return <div style={{ ...SURFACE, padding: '16px 14px', color: danger, fontSize: 11 }}>Candidate detail is unavailable.</div>
   }
 
   const detail = detailQuery.data
@@ -367,12 +421,12 @@ function CandidateDetail({
   const canRollback = latestPromotion && ['PROMOTED', 'PROMOTED_WITH_CONDITIONS'].includes(latestPromotion.promotion_status)
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
-      <div style={{ ...SURFACE, padding: 14 }}>
+    <div style={{ display: 'grid', gap: 8 }}>
+      <div style={{ ...SURFACE, padding: '10px 12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
           <div>
             <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 6 }}>{candidate.candidate_id}</div>
-            <div style={{ color: text, fontSize: 16, fontWeight: 700 }}>{candidate.title}</div>
+            <div style={{ color: text, fontSize: 14, fontWeight: 800 }}>{candidate.title}</div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <Badge label={candidate.priority} color={priorityColor(candidate.priority)} />
@@ -390,18 +444,18 @@ function CandidateDetail({
         </div>
       </div>
 
-      <div style={{ ...SURFACE, padding: 14 }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>CURRENT VEDA KNOWLEDGE</div>
+      <div style={{ ...SURFACE, padding: '10px 12px' }}>
+        <div style={sectionHeadStyle}>CURRENT VEDA KNOWLEDGE</div>
         <pre style={{ margin: 0, color: muted, fontSize: 11, whiteSpace: 'pre-wrap' }}>
           {JSON.stringify(detail.current_knowledge_comparison, null, 2)}
         </pre>
       </div>
 
       {(candidate.approval_status.startsWith('APPROVED') || detail.promotion_history.length > 0 || detail.promotion_preflights.length > 0) && (
-        <div style={{ ...SURFACE, padding: 14 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>PROMOTION TO CORE KNOWLEDGE</div>
+        <div style={{ ...SURFACE, padding: '10px 12px' }}>
+          <div style={sectionHeadStyle}>PROMOTION TO CORE KNOWLEDGE</div>
           <div style={{ display: 'grid', gap: 10 }}>
-            <div style={{ color: text, fontSize: 12, lineHeight: 1.6 }}>
+            <div style={{ color: text, fontSize: 11, lineHeight: 1.6 }}>
               Approval and promotion are separate actions. Promotion writes governed Core Knowledge and keeps production astrology behaviour unchanged.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
@@ -411,18 +465,18 @@ function CandidateDetail({
               <StatTile label="Core Versions" value={detail.core_history.length} tone={info} />
             </div>
             {latestPreflight && (
-              <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
+              <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   <Badge label={latestPreflight.status.replaceAll('_', ' ')} color={statusColor(latestPreflight.status)} />
                   <Badge label={latestPreflight.proposed_operation.replaceAll('_', ' ')} color={info} />
                 </div>
                 {latestPreflight.blocking_reasons.length > 0 && (
-                  <div style={{ color: danger, fontSize: 12, marginBottom: 8 }}>
+                  <div style={{ color: danger, fontSize: 11, marginBottom: 8 }}>
                     {latestPreflight.blocking_reasons.join(' ')}
                   </div>
                 )}
                 {latestPreflight.warnings.length > 0 && (
-                  <div style={{ color: warn, fontSize: 12, marginBottom: 8 }}>
+                  <div style={{ color: warn, fontSize: 11, marginBottom: 8 }}>
                     {latestPreflight.warnings.join(' ')}
                   </div>
                 )}
@@ -482,7 +536,7 @@ function CandidateDetail({
                       <Badge label={item.promotion_status} color={statusColor(item.promotion_status)} />
                       <div style={{ color: muted, fontSize: 11 }}>{formatStamp(item.completed_at || item.created_at)}</div>
                     </div>
-                    <div style={{ color: text, fontSize: 12, marginTop: 6 }}>
+                    <div style={{ color: text, fontSize: 11, marginTop: 6 }}>
                       {item.promotion_id} · Index sync {item.index_sync_status.replaceAll('_', ' ')}
                     </div>
                   </div>
@@ -493,13 +547,13 @@ function CandidateDetail({
         </div>
       )}
 
-      <div style={{ ...SURFACE, padding: 14 }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>SUPPORTING SOURCES / PASSAGES</div>
+      <div style={{ ...SURFACE, padding: '10px 12px' }}>
+        <div style={sectionHeadStyle}>SUPPORTING SOURCES / PASSAGES</div>
         <div style={{ display: 'grid', gap: 10 }}>
           {detail.evidence_summary.map(item => (
-            <div key={item.evidence_id} style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
+            <div key={item.evidence_id} style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.source?.source_title ?? item.evidence_id}</div>
+                <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.source?.source_title ?? item.evidence_id}</div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <Badge label={String(item.source?.state ?? 'UNKNOWN')} color={statusColor(String(item.source?.state ?? 'UNKNOWN'))} />
                   <Badge label={String(item.source?.authority_level ?? 'UNSPECIFIED')} color={info} />
@@ -508,19 +562,19 @@ function CandidateDetail({
               <div style={{ display: 'grid', gap: 8 }}>
                 <div>
                   <div style={{ color: muted, fontSize: 10, marginBottom: 4 }}>SOURCE TEXT</div>
-                  <div style={{ color: text, fontSize: 12 }}>{item.presentation.source_text || 'Not captured in this artifact.'}</div>
+                  <div style={{ color: text, fontSize: 11 }}>{item.presentation.source_text || 'Not captured in this artifact.'}</div>
                 </div>
                 <div>
                   <div style={{ color: muted, fontSize: 10, marginBottom: 4 }}>TRANSLATION</div>
-                  <div style={{ color: text, fontSize: 12 }}>{item.presentation.translation || 'Not available.'}</div>
+                  <div style={{ color: text, fontSize: 11 }}>{item.presentation.translation || 'Not available.'}</div>
                 </div>
                 <div>
                   <div style={{ color: muted, fontSize: 10, marginBottom: 4 }}>MODEL SUMMARY</div>
-                  <div style={{ color: text, fontSize: 12 }}>{item.presentation.model_summary || 'Not available.'}</div>
+                  <div style={{ color: text, fontSize: 11 }}>{item.presentation.model_summary || 'Not available.'}</div>
                 </div>
                 <div>
                   <div style={{ color: muted, fontSize: 10, marginBottom: 4 }}>MODEL INFERENCE</div>
-                  <div style={{ color: item.presentation.model_inference ? warn : muted, fontSize: 12 }}>
+                  <div style={{ color: item.presentation.model_inference ? warn : muted, fontSize: 11 }}>
                     {item.presentation.model_inference ? 'Inference present' : 'No inference flag'}
                   </div>
                 </div>
@@ -531,19 +585,19 @@ function CandidateDetail({
       </div>
 
       {detail.conflicts.length > 0 && (
-        <div style={{ ...SURFACE, padding: 14 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>CONTRADICTIONS</div>
+        <div style={{ ...SURFACE, padding: '10px 12px' }}>
+          <div style={sectionHeadStyle}>CONTRADICTIONS</div>
           <div style={{ display: 'grid', gap: 10 }}>
             {detail.conflicts.map(conflict => (
-              <div key={conflict.conflict_id} style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
+              <div key={conflict.conflict_id} style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                  <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{conflict.conflict_id}</div>
+                  <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{conflict.conflict_id}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <Badge label={conflict.conflict_type} color={warn} />
                     <Badge label={conflict.resolution_status} color={statusColor(conflict.resolution_status)} />
                   </div>
                 </div>
-                <div style={{ color: text, fontSize: 12 }}>{conflict.analysis}</div>
+                <div style={{ color: text, fontSize: 11 }}>{conflict.analysis}</div>
               </div>
             ))}
           </div>
@@ -551,8 +605,8 @@ function CandidateDetail({
       )}
 
       {detail.approval_history.length > 0 && (
-        <div style={{ ...SURFACE, padding: 14 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>DECISION HISTORY</div>
+        <div style={{ ...SURFACE, padding: '10px 12px' }}>
+          <div style={sectionHeadStyle}>DECISION HISTORY</div>
           <div style={{ display: 'grid', gap: 8 }}>
             {detail.approval_history.map(item => (
               <div key={item.approval_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
@@ -560,7 +614,7 @@ function CandidateDetail({
                   <Badge label={item.status} color={statusColor(item.status)} />
                   <div style={{ color: muted, fontSize: 11 }}>{formatStamp(item.decided_at)}</div>
                 </div>
-                <div style={{ color: text, fontSize: 12, marginTop: 6 }}>{item.reason}</div>
+                <div style={{ color: text, fontSize: 11, marginTop: 6 }}>{item.reason}</div>
               </div>
             ))}
           </div>
@@ -574,13 +628,13 @@ function CandidateDetail({
         onSubmit={payload => decisionMutation.mutate(payload)}
       />
 
-      <div style={{ ...SURFACE, padding: 14 }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>RESEARCH HISTORY</div>
+      <div style={{ ...SURFACE, padding: '10px 12px' }}>
+        <div style={sectionHeadStyle}>RESEARCH HISTORY</div>
         <div style={{ display: 'grid', gap: 8 }}>
           {detail.ledger.map(item => (
             <div key={item.event_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, borderBottom: `1px solid ${line}`, paddingBottom: 6 }}>
               <div>
-                <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.event_type}</div>
+                <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.event_type}</div>
                 <div style={{ color: muted, fontSize: 11 }}>{item.action}</div>
               </div>
               <div style={{ color: muted, fontSize: 11 }}>{formatStamp(item.timestamp)}</div>
@@ -606,8 +660,8 @@ function DashboardView({
   onOpenGaps: () => void
 }) {
   return (
-    <div style={{ display: 'grid', gap: 14 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
         <StatTile label="Research Engine Status" value={dashboard.engine_status} tone={statusColor(dashboard.engine_status)} />
         <StatTile label="Active Domains" value={dashboard.active_domains} tone={accent} />
         <StatTile label="Active Missions" value={dashboard.active_missions} tone={accent} />
@@ -621,12 +675,12 @@ function DashboardView({
 
       <CareerOverviewTile />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 12 }}>
-        <div style={{ ...SURFACE, padding: 14 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>ATTENTION</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 8 }}>
+        <div style={{ ...SURFACE, padding: '10px 12px' }}>
+          <div style={sectionHeadStyle}>ATTENTION</div>
           <div style={{ display: 'grid', gap: 8 }}>
             {dashboard.notifications.length === 0 && (
-              <div style={{ color: muted, fontSize: 12 }}>No active research attention items.</div>
+              <div style={{ color: muted, fontSize: 11 }}>No active research attention items.</div>
             )}
             {dashboard.notifications.map(item => (
               <NotificationCard key={item.id} item={item} onOpen={onNotificationOpen} />
@@ -634,10 +688,10 @@ function DashboardView({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div style={{ ...SURFACE, padding: 14 }}>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>RESEARCH CONTINUITY</div>
-            <div style={{ color: text, fontSize: 12, lineHeight: 1.6 }}>
+        <div style={{ display: 'grid', gap: 8 }}>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
+            <div style={sectionHeadStyle}>RESEARCH CONTINUITY</div>
+            <div style={{ color: text, fontSize: 11, lineHeight: 1.6 }}>
               Research continues according to mission and schedule policies even if Admin does nothing today.
             </div>
             <div style={{ color: muted, fontSize: 11, marginTop: 8 }}>
@@ -645,13 +699,13 @@ function DashboardView({
               Next expected run: {formatStamp(dashboard.next_expected_run)}
             </div>
           </div>
-          <div style={{ ...SURFACE, padding: 14 }}>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>PROVIDER HEALTH</div>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
+            <div style={sectionHeadStyle}>PROVIDER HEALTH</div>
             <div style={{ display: 'grid', gap: 8 }}>
               {dashboard.provider_health.map(item => (
                 <div key={item.provider_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.provider_id}</div>
+                    <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.provider_id}</div>
                     <Badge label={String(item.status)} color={statusColor(String(item.status))} />
                   </div>
                   <div style={{ color: muted, fontSize: 11 }}>
@@ -856,24 +910,44 @@ export function ResearchAdminConsole() {
   const activeDomainOptions = (dashboard?.domains ?? domainsQuery.data?.domains ?? []).filter(item => item.status !== 'TEST')
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div style={{ ...SURFACE, padding: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div style={{ ...SURFACE, padding: '10px 12px', display: 'grid', gap: 9 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <div>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: 1.6 }}>ADMIN / RESEARCH</div>
-            <div style={{ color: text, fontSize: 18, fontWeight: 700, marginTop: 4 }}>Research Control Centre</div>
+            <div style={{ color: dim, fontSize: 8.5, fontWeight: 700, letterSpacing: 1.4 }}>ADMIN / RESEARCH</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 3 }}>
+              <h2 style={{ color: text, fontSize: 15, fontWeight: 800, letterSpacing: 0.3, margin: 0 }}>
+                Research Control Centre
+              </h2>
+              <Badge
+                label={dashboard?.engine_status ?? healthQuery.data?.status ?? 'LOADING'}
+                color={statusColor(dashboard?.engine_status ?? healthQuery.data?.status ?? 'LOADING')}
+              />
+            </div>
+            <div style={{ color: muted, fontSize: 9.5, marginTop: 3 }}>
+              Governed research missions, evidence review, promotion and retrieval diagnostics
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <select value={domainId ?? ''} onChange={e => setDomainId(e.target.value || undefined)} style={inputStyle}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ color: muted, fontSize: 9 }}>Domain</span>
+            <select
+              aria-label="Research domain"
+              value={domainId ?? ''}
+              onChange={e => setDomainId(e.target.value || undefined)}
+              style={{ ...inputStyle, minWidth: 170 }}
+            >
               <option value="">All Active Domains</option>
               {activeDomainOptions.map(item => (
                 <option key={item.domain_id} value={item.domain_id}>{item.name}</option>
               ))}
             </select>
-            <Badge label={dashboard?.engine_status ?? healthQuery.data?.status ?? 'LOADING'} color={statusColor(dashboard?.engine_status ?? healthQuery.data?.status ?? 'LOADING')} />
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
+        <div style={{
+          display: 'flex', gap: 2, flexWrap: 'wrap',
+          borderTop: `1px solid ${line}`, borderBottom: `1px solid ${line}`,
+          paddingTop: 5,
+        }}>
           {sectionTabs.map(item => (
             <SectionButton key={item.key} active={section === item.key} label={item.label} onClick={() => setSection(item.key)} />
           ))}
@@ -881,11 +955,11 @@ export function ResearchAdminConsole() {
       </div>
 
       {dashboardQuery.isLoading && (
-        <div style={{ ...SURFACE, padding: 18, color: muted, fontSize: 12 }}>Loading research governance data…</div>
+        <div style={{ ...SURFACE, padding: '16px 14px', color: muted, fontSize: 11 }}>Loading research governance data…</div>
       )}
 
       {dashboardQuery.isError && (
-        <div style={{ ...SURFACE, padding: 18, color: danger, fontSize: 12 }}>
+        <div style={{ ...SURFACE, padding: '16px 14px', color: danger, fontSize: 11 }}>
           Research admin surfaces are unavailable. Confirm backend auth and research services are running.
         </div>
       )}
@@ -901,10 +975,10 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'missions' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 14 }}>
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div style={{ ...SURFACE, padding: 14 }}>
-              <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>MANUAL RESEARCH MISSION</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ ...SURFACE, padding: '10px 12px' }}>
+              <div style={sectionHeadStyle}>MANUAL RESEARCH MISSION</div>
               <div style={{ display: 'grid', gap: 10 }}>
                 <textarea value={newMissionQuestion} onChange={e => setNewMissionQuestion(e.target.value)} placeholder="Research question or objective" style={{ ...inputStyle, minHeight: 76, resize: 'vertical' }} />
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -929,7 +1003,7 @@ export function ResearchAdminConsole() {
               </div>
             </div>
 
-            <div style={{ ...SURFACE, padding: 14 }}>
+            <div style={{ ...SURFACE, padding: '10px 12px' }}>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
                 <input value={missionSearch} onChange={e => setMissionSearch(e.target.value)} placeholder="Search mission title or objective" style={{ ...inputStyle, flex: 1, minWidth: 220 }} />
                 <select value={missionStatus} onChange={e => setMissionStatus(e.target.value)} style={inputStyle}>
@@ -942,9 +1016,9 @@ export function ResearchAdminConsole() {
               </div>
               <div style={{ display: 'grid', gap: 8 }}>
                 {missions.map(item => (
-                  <div key={item.mission_id} onClick={() => setSelectedMissionId(item.mission_id)} style={{ ...cardStyle(true), padding: 12, borderColor: selectedMissionId === item.mission_id ? accent : line }}>
+                  <div key={item.mission_id} onClick={() => setSelectedMissionId(item.mission_id)} style={{ ...cardStyle(true), padding: '8px 10px', borderColor: selectedMissionId === item.mission_id ? accent : line }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                      <div style={{ color: text, fontSize: 13, fontWeight: 700 }}>{item.title}</div>
+                      <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.title}</div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <Badge label={item.priority} color={priorityColor(item.priority)} />
                         <Badge label={item.status} color={statusColor(item.status)} />
@@ -962,13 +1036,13 @@ export function ResearchAdminConsole() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gap: 12 }}>
-            {!selectedMissionId && <div style={{ ...SURFACE, padding: 18, color: muted, fontSize: 12 }}>Select a mission to inspect objective, schedule, run history, candidate history, and follow-up work.</div>}
+          <div style={{ display: 'grid', gap: 8 }}>
+            {!selectedMissionId && <div style={{ ...SURFACE, padding: '16px 14px', color: muted, fontSize: 11 }}>Select a mission to inspect objective, schedule, run history, candidate history, and follow-up work.</div>}
             {missionDetailQuery.data && (
               <>
-                <div style={{ ...SURFACE, padding: 14 }}>
+                <div style={{ ...SURFACE, padding: '10px 12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                    <div style={{ color: text, fontSize: 15, fontWeight: 700 }}>{missionDetailQuery.data.mission.title}</div>
+                    <div style={{ color: text, fontSize: 13, fontWeight: 800 }}>{missionDetailQuery.data.mission.title}</div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button style={buttonStyle('warning')} onClick={() => missionActionMutation.mutate({ missionId: selectedMissionId!, action: 'pause' })}>Pause</button>
                       <button style={buttonStyle('accent')} onClick={() => missionActionMutation.mutate({ missionId: selectedMissionId!, action: 'resume' })}>Resume</button>
@@ -976,7 +1050,7 @@ export function ResearchAdminConsole() {
                       <button style={buttonStyle('danger')} onClick={() => missionActionMutation.mutate({ missionId: selectedMissionId!, action: 'archive' })}>Archive</button>
                     </div>
                   </div>
-                  <div style={{ color: text, fontSize: 12, lineHeight: 1.6 }}>{missionDetailQuery.data.mission.objective}</div>
+                  <div style={{ color: text, fontSize: 11, lineHeight: 1.6 }}>{missionDetailQuery.data.mission.objective}</div>
                   <div style={{ display: 'grid', gap: 8, marginTop: 12, color: muted, fontSize: 11 }}>
                     <div>Research Type: {missionDetailQuery.data.mission.research_type}</div>
                     <div>Source Requirements: {missionDetailQuery.data.mission.required_source_classes.join(', ') || 'Not constrained'}</div>
@@ -984,13 +1058,13 @@ export function ResearchAdminConsole() {
                     <div>Schedule: {missionDetailQuery.data.schedule ? `${missionDetailQuery.data.schedule.cadence_type} · next ${formatStamp(missionDetailQuery.data.schedule.next_run_at)}` : 'Manual only'}</div>
                   </div>
                 </div>
-                <div style={{ ...SURFACE, padding: 14 }}>
-                  <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>RUN HISTORY</div>
+                <div style={{ ...SURFACE, padding: '10px 12px' }}>
+                  <div style={sectionHeadStyle}>RUN HISTORY</div>
                   <div style={{ display: 'grid', gap: 8 }}>
                     {missionDetailQuery.data.run_history.map(item => (
                       <div key={item.run_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.run_id}</div>
+                          <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.run_id}</div>
                           <Badge label={item.status} color={statusColor(item.status)} />
                         </div>
                         <div style={{ color: muted, fontSize: 11 }}>{formatStamp(item.started_at)}</div>
@@ -1005,8 +1079,8 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'runs' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-          <div style={{ ...SURFACE, padding: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
               <select value={runStatus} onChange={e => setRunStatus(e.target.value)} style={inputStyle}>
                 <option value="">All Runs</option>
@@ -1018,9 +1092,9 @@ export function ResearchAdminConsole() {
             </div>
             <div style={{ display: 'grid', gap: 8 }}>
               {runs.map(item => (
-                <div key={item.run_id} onClick={() => setSelectedRunId(item.run_id)} style={{ ...cardStyle(true), padding: 12, borderColor: selectedRunId === item.run_id ? accent : line }}>
+                <div key={item.run_id} onClick={() => setSelectedRunId(item.run_id)} style={{ ...cardStyle(true), padding: '8px 10px', borderColor: selectedRunId === item.run_id ? accent : line }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div style={{ color: text, fontSize: 13, fontWeight: 700 }}>{item.run_id}</div>
+                    <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.run_id}</div>
                     <Badge label={item.status} color={statusColor(item.status)} />
                   </div>
                   <div style={{ color: muted, fontSize: 11, marginTop: 6 }}>{item.mission_title}</div>
@@ -1034,13 +1108,13 @@ export function ResearchAdminConsole() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gap: 12 }}>
-            {!selectedRunId && <div style={{ ...SURFACE, padding: 18, color: muted, fontSize: 12 }}>Select a run to inspect timeline, queries, sources, evidence, and candidate creation.</div>}
+          <div style={{ display: 'grid', gap: 8 }}>
+            {!selectedRunId && <div style={{ ...SURFACE, padding: '16px 14px', color: muted, fontSize: 11 }}>Select a run to inspect timeline, queries, sources, evidence, and candidate creation.</div>}
             {runDetailQuery.data && (
               <>
-                <div style={{ ...SURFACE, padding: 14 }}>
+                <div style={{ ...SURFACE, padding: '10px 12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                    <div style={{ color: text, fontSize: 15, fontWeight: 700 }}>{runDetailQuery.data.run.run_id}</div>
+                    <div style={{ color: text, fontSize: 13, fontWeight: 800 }}>{runDetailQuery.data.run.run_id}</div>
                     <Badge label={runDetailQuery.data.run.status} color={statusColor(runDetailQuery.data.run.status)} />
                   </div>
                   <div style={{ color: muted, fontSize: 11, marginBottom: 10 }}>
@@ -1049,19 +1123,19 @@ export function ResearchAdminConsole() {
                   <div style={{ display: 'grid', gap: 8 }}>
                     {runDetailQuery.data.timeline.map(event => (
                       <div key={event.event_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
-                        <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{event.event_type}</div>
+                        <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{event.event_type}</div>
                         <div style={{ color: muted, fontSize: 11 }}>{formatStamp(event.timestamp)} · {event.action}</div>
                       </div>
                     ))}
                   </div>
                 </div>
-                <div style={{ ...SURFACE, padding: 14 }}>
-                  <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>RUN SOURCES</div>
+                <div style={{ ...SURFACE, padding: '10px 12px' }}>
+                  <div style={sectionHeadStyle}>RUN SOURCES</div>
                   <div style={{ display: 'grid', gap: 8 }}>
                     {runDetailQuery.data.observations.map(item => (
                       <div key={item.observation_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                          <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.source_title}</div>
+                          <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.source_title}</div>
                           <Badge label={item.state} color={statusColor(item.state)} />
                         </div>
                         <div style={{ color: muted, fontSize: 11 }}>{item.provider_id} | {item.provider_type || 'unknown provider type'} | {formatStamp(item.retrieved_at)}</div>
@@ -1076,8 +1150,8 @@ export function ResearchAdminConsole() {
       )}
 
       {(section === 'queue' || section === 'contradictions') && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: 14 }}>
-          <div style={{ ...SURFACE, padding: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
               <input
                 value={candidateSearch}
@@ -1124,15 +1198,15 @@ export function ResearchAdminConsole() {
             </div>
             <div style={{ display: 'grid', gap: 8 }}>
               {candidateRows.map(item => (
-                <div key={item.candidate_id} onClick={() => setSelectedCandidateId(item.candidate_id)} style={{ ...cardStyle(true), padding: 12, borderColor: selectedCandidateId === item.candidate_id ? accent : line }}>
+                <div key={item.candidate_id} onClick={() => setSelectedCandidateId(item.candidate_id)} style={{ ...cardStyle(true), padding: '8px 10px', borderColor: selectedCandidateId === item.candidate_id ? accent : line }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                    <div style={{ color: text, fontSize: 13, fontWeight: 700 }}>{item.title}</div>
+                    <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.title}</div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <Badge label={item.priority} color={priorityColor(item.priority)} />
                       <Badge label={item.approval_status} color={statusColor(item.approval_status)} />
                     </div>
                   </div>
-                  <div style={{ color: text, fontSize: 12 }}>{shortText(item.claim, 180)}</div>
+                  <div style={{ color: text, fontSize: 11 }}>{shortText(item.claim, 180)}</div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                     <Badge label={item.novelty_status} color={info} />
                     <Badge label={item.contradiction_status} color={item.contradiction_status === 'NONE' ? muted : warn} />
@@ -1154,7 +1228,7 @@ export function ResearchAdminConsole() {
                 >
                   Previous
                 </button>
-                <div style={{ color: text, fontSize: 12, alignSelf: 'center' }}>Page {candidatePage}</div>
+                <div style={{ color: text, fontSize: 11, alignSelf: 'center' }}>Page {candidatePage}</div>
                 <button
                   style={buttonStyle('default')}
                   disabled={candidatePage * (queueQuery.data?.per_page ?? 20) >= (queueQuery.data?.total ?? 0)}
@@ -1171,14 +1245,14 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'gaps' && (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div style={{ display: 'grid', gap: 8 }}>
           {dashboard?.knowledge_gaps.map((gap: ResearchKnowledgeGap) => {
             const relatedMission = missions.find(item => gap.gap_id && item.known_gap_ids.includes(gap.gap_id))
             return (
-              <div key={gap.gap_id ?? gap.gap} style={{ ...SURFACE, padding: 14 }}>
+              <div key={gap.gap_id ?? gap.gap} style={{ ...SURFACE, padding: '10px 12px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   <div>
-                    <div style={{ color: text, fontSize: 14, fontWeight: 700 }}>{gap.domain}</div>
+                    <div style={{ color: text, fontSize: 11.5, fontWeight: 700 }}>{gap.domain}</div>
                     <div style={{ color: muted, fontSize: 11 }}>{gap.gap}</div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1223,14 +1297,14 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'sources' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-          <div style={{ ...SURFACE, padding: 14 }}>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>SOURCE INTELLIGENCE EXPLORER</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
+            <div style={sectionHeadStyle}>SOURCE INTELLIGENCE EXPLORER</div>
             <div style={{ display: 'grid', gap: 8 }}>
               {sources.map(item => (
-                <div key={item.observation_id} onClick={() => setSelectedSourceId(item.observation_id)} style={{ ...cardStyle(true), padding: 12, borderColor: selectedSourceId === item.observation_id ? accent : line }}>
+                <div key={item.observation_id} onClick={() => setSelectedSourceId(item.observation_id)} style={{ ...cardStyle(true), padding: '8px 10px', borderColor: selectedSourceId === item.observation_id ? accent : line }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div style={{ color: text, fontSize: 13, fontWeight: 700 }}>{item.source_title}</div>
+                    <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.source_title}</div>
                     <Badge label={item.state} color={statusColor(item.state)} />
                   </div>
                   <div style={{ color: muted, fontSize: 11, marginTop: 6 }}>
@@ -1241,12 +1315,12 @@ export function ResearchAdminConsole() {
             </div>
           </div>
 
-          <div style={{ ...SURFACE, padding: 14 }}>
-            {!selectedSource && <div style={{ color: muted, fontSize: 12 }}>Select a source to inspect metadata, claim usage, authority state, and trust flags.</div>}
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
+            {!selectedSource && <div style={{ color: muted, fontSize: 11 }}>Select a source to inspect metadata, claim usage, authority state, and trust flags.</div>}
             {selectedSource && (
               <div style={{ display: 'grid', gap: 10 }}>
                 <div>
-                  <div style={{ color: text, fontSize: 15, fontWeight: 700 }}>{selectedSource.source_title}</div>
+                  <div style={{ color: text, fontSize: 13, fontWeight: 800 }}>{selectedSource.source_title}</div>
                   <div style={{ color: muted, fontSize: 11, marginTop: 6 }}>
                     {selectedSource.author || 'Unknown author'} · {selectedSource.publisher || 'Unknown publisher'}
                   </div>
@@ -1272,7 +1346,7 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'history' && (
-        <div style={{ ...SURFACE, padding: 14 }}>
+        <div style={{ ...SURFACE, padding: '10px 12px' }}>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
             <input value={historySearch} onChange={e => setHistorySearch(e.target.value)} placeholder="Search date, mission, run, candidate, source, event" style={{ ...inputStyle, flex: 1, minWidth: 240 }} />
           </div>
@@ -1280,7 +1354,7 @@ export function ResearchAdminConsole() {
             {(ledgerQuery.data?.events ?? []).map(item => (
               <div key={item.event_id} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.event_type}</div>
+                  <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.event_type}</div>
                   <div style={{ color: muted, fontSize: 11 }}>{formatStamp(item.timestamp)}</div>
                 </div>
                 <div style={{ color: muted, fontSize: 11 }}>
@@ -1293,12 +1367,12 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'schedules' && (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div style={{ display: 'grid', gap: 8 }}>
           {schedules.map((item: ResearchScheduleRow) => (
-            <div key={item.schedule_id} style={{ ...SURFACE, padding: 14 }}>
+            <div key={item.schedule_id} style={{ ...SURFACE, padding: '10px 12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                 <div>
-                  <div style={{ color: text, fontSize: 14, fontWeight: 700 }}>{item.mission_title || item.mission_id}</div>
+                  <div style={{ color: text, fontSize: 11.5, fontWeight: 700 }}>{item.mission_title || item.mission_id}</div>
                   <div style={{ color: muted, fontSize: 11 }}>{item.schedule_id}</div>
                 </div>
                 <Badge label={item.enabled ? 'ENABLED' : 'DISABLED'} color={item.enabled ? accent : muted} />
@@ -1335,8 +1409,8 @@ export function ResearchAdminConsole() {
       )}
 
       {section === 'analytics' && dashboard && (
-        <div style={{ display: 'grid', gap: 14 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
             <StatTile label="Research Missions" value={dashboard.analytics.research_volume.missions} tone={accent} />
             <StatTile label="Research Runs" value={dashboard.analytics.research_volume.runs} tone={info} />
             <StatTile label="Sources" value={dashboard.analytics.research_volume.sources} tone={accent} />
@@ -1346,14 +1420,14 @@ export function ResearchAdminConsole() {
             <StatTile label="Contradictions" value={dashboard.analytics.contradiction_rate} tone={warn} />
             <StatTile label="Avg Review Age (days)" value={dashboard.analytics.average_review_age_days} tone={info} />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div style={{ ...SURFACE, padding: 14 }}>
-              <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>ASTROLOGY COVERAGE</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 8 }}>
+            <div style={{ ...SURFACE, padding: '10px 12px' }}>
+              <div style={sectionHeadStyle}>ASTROLOGY COVERAGE</div>
               <div style={{ display: 'grid', gap: 8 }}>
                 {coverageRows.map((item: ResearchCoverageRow) => (
                   <div key={item.domain} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{item.domain}</div>
+                      <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{item.domain}</div>
                       <Badge label={item.coverage} color={statusColor(item.coverage)} />
                     </div>
                     <div style={{ color: muted, fontSize: 11 }}>
@@ -1363,15 +1437,15 @@ export function ResearchAdminConsole() {
                 ))}
               </div>
             </div>
-            <div style={{ ...SURFACE, padding: 14 }}>
-              <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>LEGACY PROVENANCE PROGRESS</div>
+            <div style={{ ...SURFACE, padding: '10px 12px' }}>
+              <div style={sectionHeadStyle}>LEGACY PROVENANCE PROGRESS</div>
               <pre style={{ margin: 0, color: muted, fontSize: 11, whiteSpace: 'pre-wrap' }}>
                 {JSON.stringify(dashboard.analytics.legacy_rule_provenance_progress, null, 2)}
               </pre>
             </div>
           </div>
-          <div style={{ ...SURFACE, padding: 14 }}>
-            <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 10 }}>ADMIN RAG DIAGNOSTICS</div>
+          <div style={{ ...SURFACE, padding: '10px 12px' }}>
+            <div style={sectionHeadStyle}>ADMIN RAG DIAGNOSTICS</div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
               <input
                 value={ragDiagnosticsQuery}
@@ -1393,7 +1467,7 @@ export function ResearchAdminConsole() {
               </button>
             </div>
             {ragDiagnosticsMutation.isError && (
-              <div style={{ color: danger, fontSize: 12 }}>RAG diagnostics are unavailable right now.</div>
+              <div style={{ color: danger, fontSize: 11 }}>RAG diagnostics are unavailable right now.</div>
             )}
             {ragDiagnosticsMutation.data && (
               <RagDiagnosticsPanel diagnostics={ragDiagnosticsMutation.data} />
@@ -1415,33 +1489,33 @@ function RagDiagnosticsPanel({ diagnostics }: { diagnostics: ResearchRagDiagnost
         <Badge label={`RESULTS ${results.length}`} color={accent} />
         <Badge label={`APPROVED CORE ${diagnostics.approved_core?.result_count ?? 0}`} color={accent} />
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>ONTOLOGY MATCHES</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 8 }}>
+        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
+          <div style={sectionHeadStyle}>ONTOLOGY MATCHES</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
             {(diagnostics.approved_core?.ontology_matches ?? []).map(item => (
               <Badge key={`${item.entity_id}-${item.alias}`} label={`${item.canonical_name || item.entity_id} (${item.alias})`} color={info} />
             ))}
-            {(diagnostics.approved_core?.ontology_matches ?? []).length === 0 && <span style={{ color: muted, fontSize: 12 }}>No governed ontology alias match.</span>}
+            {(diagnostics.approved_core?.ontology_matches ?? []).length === 0 && <span style={{ color: muted, fontSize: 11 }}>No governed ontology alias match.</span>}
           </div>
           <div style={{ color: muted, fontSize: 11 }}>
             Source-class diversity: {JSON.stringify(diagnostics.approved_core?.source_class_diversity ?? {})}
           </div>
         </div>
-        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>RETRIEVAL AUDIT</div>
+        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
+          <div style={sectionHeadStyle}>RETRIEVAL AUDIT</div>
           <pre style={{ margin: 0, color: muted, fontSize: 11, whiteSpace: 'pre-wrap' }}>
             {JSON.stringify(diagnostics.retrieval_audit ?? {}, null, 2)}
           </pre>
         </div>
       </div>
-      <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>RETRIEVED RESULTS</div>
+      <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
+        <div style={sectionHeadStyle}>RETRIEVED RESULTS</div>
         <div style={{ display: 'grid', gap: 8 }}>
           {results.map((item, index) => (
             <div key={String(item.doc_id || index)} style={{ borderBottom: `1px solid ${line}`, paddingBottom: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ color: text, fontSize: 12, fontWeight: 700 }}>{String(item.entity || item.title || item.doc_id || `Result ${index + 1}`)}</div>
+                <div style={{ color: text, fontSize: 11, fontWeight: 700 }}>{String(item.entity || item.title || item.doc_id || `Result ${index + 1}`)}</div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <Badge label={String(item.knowledge_class || 'UNKNOWN')} color={item.knowledge_class === 'APPROVED_CORE' ? accent : info} />
                   {Boolean(item.version_state) && <Badge label={String(item.version_state)} color={statusColor(String(item.version_state))} />}
@@ -1450,7 +1524,7 @@ function RagDiagnosticsPanel({ diagnostics }: { diagnostics: ResearchRagDiagnost
               <div style={{ color: muted, fontSize: 11, marginTop: 6 }}>
                 {String(item.domain || 'UNKNOWN')} | source {String(item.source_type || 'unknown')} | score {Number(item.retrieval_score || item.combined_score || 0).toFixed(3)}
               </div>
-              <div style={{ color: text, fontSize: 12, marginTop: 6 }}>{shortText(String(item.summary || item.text || ''), 220)}</div>
+              <div style={{ color: text, fontSize: 11, marginTop: 6 }}>{shortText(String(item.summary || item.text || ''), 220)}</div>
               {Array.isArray(item.citation_labels) && item.citation_labels.length > 0 && (
                 <div style={{ color: muted, fontSize: 11, marginTop: 6 }}>
                   Citations: {item.citation_labels.slice(0, 3).join(', ')}
@@ -1463,18 +1537,18 @@ function RagDiagnosticsPanel({ diagnostics }: { diagnostics: ResearchRagDiagnost
               )}
             </div>
           ))}
-          {results.length === 0 && <div style={{ color: muted, fontSize: 12 }}>No retrieval results available for this query.</div>}
+          {results.length === 0 && <div style={{ color: muted, fontSize: 11 }}>No retrieval results available for this query.</div>}
         </div>
       </div>
-      <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
-        <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>FINAL CONTEXT</div>
+      <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
+        <div style={sectionHeadStyle}>FINAL CONTEXT</div>
         <pre style={{ margin: 0, color: muted, fontSize: 11, whiteSpace: 'pre-wrap' }}>
           {diagnostics.context}
         </pre>
       </div>
       {approvedCoreMatches.length > 0 && (
-        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: 12 }}>
-          <div style={{ color: '#94A3B8', fontSize: 11, fontWeight: 700, marginBottom: 8 }}>APPROVED CORE MATCHES</div>
+        <div style={{ border: `1px solid ${line}`, borderRadius: 6, padding: '8px 10px' }}>
+          <div style={sectionHeadStyle}>APPROVED CORE MATCHES</div>
           <pre style={{ margin: 0, color: muted, fontSize: 11, whiteSpace: 'pre-wrap' }}>
             {JSON.stringify(approvedCoreMatches, null, 2)}
           </pre>

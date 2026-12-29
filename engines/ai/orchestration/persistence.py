@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import sqlite3
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from engines.common import config as cfg
 
-from .prediction import OutcomeRecord, PredictionRecord, PredictionRegistry, compare_prediction_outcome, utc_now
+from .prediction import OutcomeRecord, PredictionRecord, compare_prediction_outcome, utc_now
+
+_DEFAULT_SQLITE_PATH = Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
 
 CONFIDENCE_BANDS = ("VERY_LOW", "LOW", "MODERATE", "HIGH", "VERY_HIGH")
 VERIFICATION_STATES = ("UNVERIFIED", "USER_REPORTED", "DOCUMENT_VERIFIED", "DATA_VERIFIED", "SYSTEM_VERIFIED", "MULTI_SOURCE_VERIFIED")
@@ -86,16 +89,43 @@ class DurablePredictionRegistry:
     """Raw records are authoritative; all performance tables are rebuildable."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        self.db_path = Path(db_path or cfg.VEDA_RESEARCH_PLATFORM_DB)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        requested = Path(db_path) if db_path is not None else Path(cfg.VEDA_RESEARCH_PLATFORM_DB)
+        self.db_path = requested
+        self._use_postgres = (
+            bool((os.environ.get("DATABASE_URL") or "").strip())
+            and requested == _DEFAULT_SQLITE_PATH
+        )
+        if not self._use_postgres:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self._use_postgres:
+            from backend.db.compat import PgCompatConnection
+            from backend.db.engine import get_psycopg_dsn
+
+            return PgCompatConnection(get_psycopg_dsn())
         con = sqlite3.connect(str(self.db_path), timeout=30)
         con.row_factory = sqlite3.Row
         return con
 
     def _init_db(self) -> None:
+        if self._use_postgres:
+            from sqlalchemy import text as sa_text
+
+            from backend.db.engine import get_engine
+            from backend.db.schema import metadata as sa_metadata
+
+            engine = get_engine()
+            with engine.begin() as c:
+                c.execute(sa_text("CREATE SCHEMA IF NOT EXISTS research"))
+            for table_name in (
+                "pred_predictions", "pred_outcomes", "pred_evaluations",
+                "pred_domain_performance", "pred_signal_performance",
+                "pred_audit_ledger", "pred_human_evaluations",
+            ):
+                sa_metadata.tables[f"research.{table_name}"].create(engine, checkfirst=True)
+            return
         with self._connect() as con:
             con.executescript("""
             CREATE TABLE IF NOT EXISTS pred_predictions (
@@ -217,7 +247,14 @@ class DurablePredictionRegistry:
             for (domain, method), items in grouped.items():
                 count = len(items)
                 payload = {"domain": domain, "method_version": method, "total_predictions": count, "resolved_predictions": count, "pending_predictions": 0, "correct": sum(x[1]["comparison_state"] == "CORRECT" for x in items), "partial": sum(x[1]["comparison_state"] == "PARTIALLY_CORRECT" for x in items), "incorrect": sum(x[1]["comparison_state"] == "INCORRECT" for x in items), "ambiguous": sum(x[1]["comparison_state"] == "AMBIGUOUS_OUTCOME" for x in items), "event_hit_rate": round(sum(bool(x[1]["event_hit"]) for x in items) / count, 3), "direction_hit_rate": round(sum(x[1]["direction_hit"] is True for x in items) / count, 3), "timing_hit_rate": round(sum(x[1]["timing_hit"] is True for x in items) / count, 3), "sample_size": count, "confidence_calibration_state": "INSUFFICIENT_SAMPLE", "last_updated": utc_now()}
-                con.execute("INSERT OR REPLACE INTO pred_domain_performance VALUES (?,?,?)", (domain, method, _json(payload)))
+                if self._use_postgres:
+                    con.execute(
+                        "INSERT INTO pred_domain_performance (domain, method_version, payload) VALUES (?,?,?) "
+                        "ON CONFLICT(domain, method_version) DO UPDATE SET payload=EXCLUDED.payload",
+                        (domain, method, _json(payload)),
+                    )
+                else:
+                    con.execute("INSERT OR REPLACE INTO pred_domain_performance VALUES (?,?,?)", (domain, method, _json(payload)))
                 signals: dict[tuple[str, str], list[dict[str, Any]]] = {}
                 for prediction, evaluation in items:
                     evidence_rows = []
@@ -229,12 +266,28 @@ class DurablePredictionRegistry:
                         signals.setdefault((signal_id, signal_type), []).append(evaluation)
                 for (signal_id, signal_type), evaluations in signals.items():
                     signal_payload = {"identifier": signal_id, "type": signal_type, "domain": domain, "method_version": method, "prediction_count": len(evaluations), "resolved_count": len(evaluations), "supporting_hits": sum(item.get("comparison_state") == "CORRECT" for item in evaluations), "supporting_misses": sum(item.get("comparison_state") in {"INCORRECT", "FALSE_POSITIVE"} for item in evaluations), "conditional_hits": sum(item.get("comparison_state") == "PARTIALLY_CORRECT" for item in evaluations), "sample_size": len(evaluations), "performance_state": "INSUFFICIENT_SAMPLE"}
-                    con.execute("INSERT OR REPLACE INTO pred_signal_performance VALUES (?,?,?,?,?)", (signal_id, signal_type, domain, method, _json(signal_payload)))
+                    if self._use_postgres:
+                        con.execute(
+                            "INSERT INTO pred_signal_performance (signal_id, signal_type, domain, method_version, payload) VALUES (?,?,?,?,?) "
+                            "ON CONFLICT(signal_id, signal_type, domain, method_version) DO UPDATE SET payload=EXCLUDED.payload",
+                            (signal_id, signal_type, domain, method, _json(signal_payload)),
+                        )
+                    else:
+                        con.execute("INSERT OR REPLACE INTO pred_signal_performance VALUES (?,?,?,?,?)", (signal_id, signal_type, domain, method, _json(signal_payload)))
             return {"domains": len(grouped), "evaluations": len(rows), "signals": sum(1 for _ in con.execute("SELECT 1 FROM pred_signal_performance"))}
 
     def counts(self) -> dict[str, int]:
+        def _scalar(row: Any) -> int:
+            if isinstance(row, dict):
+                return int(next(iter(row.values())))
+            return int(row[0])
+
         with self._connect() as con:
-            return {"predictions": con.execute("SELECT COUNT(*) FROM pred_predictions").fetchone()[0], "outcomes": con.execute("SELECT COUNT(*) FROM pred_outcomes").fetchone()[0], "evaluations": con.execute("SELECT COUNT(*) FROM pred_evaluations").fetchone()[0]}
+            return {
+                "predictions": _scalar(con.execute("SELECT COUNT(*) FROM pred_predictions").fetchone()),
+                "outcomes": _scalar(con.execute("SELECT COUNT(*) FROM pred_outcomes").fetchone()),
+                "evaluations": _scalar(con.execute("SELECT COUNT(*) FROM pred_evaluations").fetchone()),
+            }
 
     def record_audit_event(self, event_type: str, payload: dict[str, Any], *, event_id: str | None = None) -> str:
         """Append an idempotent workflow/audit event to the shared ledger."""
