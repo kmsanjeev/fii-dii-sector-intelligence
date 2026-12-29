@@ -1,6 +1,24 @@
 # BROKER MCP CONNECTIONS (Dhan MCP + Zerodha Kite MCP + HDFC Sky MCP)
 
-> **Expanded 2026-12-26:** Settings → Brokers now also integrates Groww, Upstox, INDmoney,
+> **Expanded 2026-12-29:** Settings -> Broker Integration now has a separate
+> **GLOBAL BROKERS** section (separate from the Indian broker table, ready for
+> future foreign venues). It currently lists **Delta Exchange India** (crypto
+> derivatives: perpetuals, futures, options), connected via the official Delta
+> REST API (`api.india.delta.exchange`, HMAC-SHA256 signed read-only GETs:
+> wallet balances + margined positions; no order/cancel/transfer endpoint).
+> Credentials live encrypted in `broker_api_auth.json`; no daily expiry (API
+> key/secret are long-lived). Provider fabric manifest `delta-exchange`
+> (capabilities `POSITIONS`, `FUNDS`). Notes: Delta's hosted MCP
+> (`mcp.delta.exchange/mcp`) is a separate AI-app connector requiring a
+> client-metadata/allowlisted app registration (not used here); Delta docs note
+> account read endpoints may require account-read/Trading permission on the
+> user's API key, so create a dedicated key and whitelist your IP. Tests:
+> `test_delta_exchange_connect_signed_readonly_sync_and_secret_safety` +
+> Settings global-broker UI test.
+>
+> **Expanded 2026-12-28:** Settings → Broker Integration supports multi-account
+> connections across all 8 MCP providers and 3 official Open API providers.
+> **Expanded 2026-12-26:** Settings → Broker Integration now also integrates Groww, Upstox, INDmoney,
 > Kotak Neo and Motilal Oswal via their official read-only MCPs, plus Angel One SmartAPI,
 > ICICI Securities Breeze and Paytm Money Open API via official read-only REST APIs.
 > SBIcap Securities has no public API/MCP and stays CSV-import only. See
@@ -209,5 +227,23 @@ the legacy REST adapter; the MCP path uses browser OAuth instead.
   [`INTRADAY_CHART_DATA.md`](INTRADAY_CHART_DATA.md). Live candle/latency validation still
   requires reconnecting a broker session in Settings on a trading day; Dhan historical MCP
   stays gated until its session is reconnected and its agent-tool schema is verified.
-- Risk panels on the Portfolio page call `/api/risk/*` endpoints that currently return 404
-  (separate risk-engine workstream); this does not affect portfolio positions or broker sync.
+- Portfolio risk panels now call live risk endpoints (`/api/risk/portfolio`, `/api/risk/factors`, `/api/risk/stress`, `/api/risk/simulate` verified 200 on 2026-12-28); earlier 404 caveat is resolved.
+
+
+## Multi-account expansion (2026-12-28)
+
+- All 8 MCP providers and all 3 official REST providers now support account-keyed
+  multi-account connections: `account_key` (primary `provider`, additional
+  `provider-<SHORTCODE>`), mutable `short_code` (2-6 uppercase, unique per broker),
+  optional label, per-account auth/reauth, per-account snapshots and per-account disconnect.
+- Pending OAuth/login-link retries reuse the pending attempt and return a fresh link;
+  duplicate `short_code` is blocked only after an account is committed.
+- Settings → Broker Integration now shows all connected accounts per provider with
+  Rename / Reconnect / Disconnect and Incognito/Private-window guidance + copyable login
+  link for additional accounts.
+- Dhan six REIT/InvIT holdings (EMBASSY, MINDSPACE, BIRET, NXST, KRT, BAGMANE) now have
+  live LTP/value/P&L after the 2026-12-28 RR/IV price-history backfill; earlier cost-fallback
+  caveat is resolved.
+- Live verified accounts: Dhan `PD` (184 holdings), Dhan `SKHUF` (42), HDFC Sky `MAIN`
+  (83 holdings / 27 MTF). Snapshot files are
+  `data/portfolio/broker_holdings_<account_key>.csv` / `broker_positions_<account_key>.csv`.

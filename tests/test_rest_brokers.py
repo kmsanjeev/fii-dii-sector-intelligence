@@ -303,6 +303,82 @@ def test_official_api_routes_and_disconnect(monkeypatch, isolated_broker_storage
     assert res.status_code == 400
 
 
+def test_delta_exchange_connect_signed_readonly_sync_and_secret_safety(monkeypatch, isolated_broker_storage):
+    calls: list[tuple[str, dict]] = []
+
+    def fake_get(url, **kwargs):
+        headers = kwargs["headers"]
+        calls.append((url, headers))
+        ts = headers["timestamp"]
+        path = url.split("https://api.india.delta.exchange", 1)[1]
+        expected = rest_brokers.hmac.new(
+            b"dsecret", f"GET{ts}{path}".encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        assert headers["signature"] == expected
+        assert headers["api-key"] == "dkey"
+        assert headers["User-Agent"]
+        if url.endswith("/v2/wallet/balances"):
+            return _FakeResponse(200, {
+                "success": True,
+                "meta": {"net_equity": "1000"},
+                "result": [{"asset_symbol": "USDT", "balance": "1000", "available_balance": "900"}],
+            })
+        if url.endswith("/v2/positions/margined"):
+            return _FakeResponse(200, {"success": True, "result": [{
+                "product_symbol": "BTCUSD", "product_id": 27, "size": 2,
+                "entry_price": "50000", "mark_price": "51000",
+                "unrealized_pnl": "2000", "contract_type": "perpetual_futures",
+                "product": {"contract_type": "perpetual_futures"},
+            }]})
+        raise AssertionError(f"unexpected GET {url}")
+
+    monkeypatch.setattr(rest_brokers.requests, "get", fake_get)
+
+    connected = rest_brokers.connect_provider("delta-exchange", {
+        "api_key": "dkey", "api_secret": "dsecret", "environment": "india_prod",
+    })
+    assert connected["connected"] is True and connected["mode"] == "official_api"
+    assert connected["holdings_count"] == 0 and connected["positions_count"] == 1
+    assert len(calls) >= 2
+
+    raw = rest_brokers._auth_path().read_text(encoding="utf-8")
+    for secret in ("dkey", "dsecret"):
+        assert secret not in raw
+        assert secret not in json.dumps(rest_brokers.get_status_summary())
+    stored = rest_brokers._load_store()["connections"]["delta-exchange"]["credentials"]
+    assert stored["environment"] == "india_prod"
+
+    conn = rest_brokers.get_connected_connections()["delta-exchange"]
+    adapter = rest_brokers.RestBrokerAdapter(conn)
+    assert adapter.get_holdings() == []
+    positions = adapter.get_positions()
+    assert len(positions) == 1
+    pos = positions[0]
+    assert pos.symbol == "BTCUSD" and pos.exchange == "DELTA" and pos.qty == 2
+    assert pos.avg_cost == pytest.approx(50000) and pos.ltp == pytest.approx(51000)
+    assert pos.pnl == pytest.approx(2000) and pos.product == "PERPETUAL_FUTURES"
+    assert pos.segment == "CRYPTO_DERIVATIVES"
+    assert adapter.ping() is True
+
+    sync_engine.TRANSACTIONS_CSV.parent.mkdir(parents=True, exist_ok=True)
+    sync_engine.TRANSACTIONS_CSV.write_text("date,symbol,action,qty,price,notes\n", encoding="utf-8")
+    result = sync_engine.run(import_trades=False)
+    assert result["status"] == "DONE", result
+    assert result["connection_mode"] == "official_api"
+    assert result["brokers"] == ["delta-exchange"]
+    assert result["holdings_count"] == 0 and result["positions_count"] == 1
+
+    # Missing credentials fail fast and unsupported environment is rejected.
+    with pytest.raises(rest_brokers.MCPBrokerError) as exc:
+        rest_brokers.connect_provider("delta-exchange", {"api_key": "dkey"})
+    assert exc.value.code == "API_FIELDS_REQUIRED"
+    with pytest.raises(rest_brokers.MCPBrokerError) as exc:
+        rest_brokers.connect_provider("delta-exchange", {
+            "api_key": "dkey", "api_secret": "dsecret", "environment": "global_prod",
+        })
+    assert exc.value.code == "API_FIELDS_REQUIRED"
+
+
 def test_angel_one_login_failure_does_not_echo_secrets(monkeypatch, isolated_broker_storage):
     def fake_post(url, **kwargs):
         return _FakeResponse(200, {"status": False, "message": "Invalid credentials", "data": None})

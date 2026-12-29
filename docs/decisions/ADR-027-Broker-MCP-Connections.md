@@ -141,3 +141,18 @@ The platform remains research-only: no orders, no alert creation, no silent fall
   +₹1.94L); `/api/portfolio` 200 (184 positions, invested ₹33.31L, current value ₹35.25L,
   P&L +₹1.94L / +5.82%); browser `/broker` and `/portfolio` render the holdings/positions
   tables. Zerodha Kite post-login sync remains pending owner OAuth.
+
+## Addendum (2026-12-29): Global Brokers section
+
+Settings -> Broker Integration now includes a separate **GLOBAL BROKERS** section
+for international / crypto-derivatives venues (extensible for future foreign
+brokers). Delta Exchange India is integrated via its official read-only REST API
+(`api.india.delta.exchange`, optional testnet) using HMAC-SHA256 signed GET
+requests only (`/v2/wallet/balances`, `/v2/positions/margined`); credentials are
+stored encrypted in `broker_api_auth.json` with no daily expiry and no secret is
+returned by status APIs. Delta's hosted MCP (`mcp.delta.exchange/mcp`) is a
+separate AI-app OAuth connector whose client-metadata app registration is
+allowlisted by Delta; it is not used by this read-only integration. Delta docs
+note account read endpoints may require a key with account-read/Trading
+permission; create a dedicated key and whitelist your IP. No order/cancel/
+transfer endpoint exists in the module.

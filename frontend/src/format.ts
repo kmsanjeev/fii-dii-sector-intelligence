@@ -2,6 +2,7 @@ export const BROKER_SHORT: Record<string, string> = {
   dhan: 'Dhan',
   'hdfc-sky': 'HDFC Sky',
   'zerodha-kite': 'Zerodha Kite',
+  'delta-exchange': 'Delta Exchange',
   csv: 'CSV import',
 }
 

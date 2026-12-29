@@ -1872,8 +1872,9 @@ High
 Native rebuild of the standalone RSI Cross Screener inside the platform:
 TradingView-style RSI(14) + SMA(14) of RSI crosses for NSE cash equities and
 stock futures (EOD + market-hours-gated live cash snapshot). Read-only research
-semantics; no broker orders. Old Flask app at `D:\Projects\rsi-cross` remains
-archived until parity; no old data is imported.
+semantics; no broker orders. Old standalone Flask repo at `D:\Projects\rsi-cross`
+was deleted on 2026-12-29 after native parity (2.66 GB freed); no old data is
+imported and no runtime/data dependency remains. Native module is authoritative.
 
 ---
 
@@ -2103,6 +2104,21 @@ plan and rerun RX1 validation; (3) set production deployment env/HTTPS
 (including `VEDA_PUBLIC_BASE_URL`/`VEDA_FRONTEND_URL`) per the auth runbook
 (local stays auth-disabled).
 
+Global Brokers addendum (2026-12-29): DONE - Settings  Broker Integration adds
+a separate **GLOBAL BROKERS** section for international / crypto-derivatives
+venues (extensible list). Delta Exchange India is integrated in
+`engines/broker/rest_brokers.py` (`delta-exchange`) via official read-only
+HMAC-signed GET endpoints (`/v2/wallet/balances`, `/v2/positions/margined`;
+`api.india.delta.exchange` / testnet), encrypted credentials in
+`broker_api_auth.json` with no daily expiry, provider fabric manifest
+`delta-exchange` (`POSITIONS`, `FUNDS`), existing multi-broker sync/snapshot
+pipeline reused. Limitations: Delta hosted MCP requires allowlisted
+client-metadata app registration; REST account reads may need account-read /
+Trading permission per Delta docs (dedicated key + IP whitelist recommended);
+no holdings/wallet shown as equity holdings (positions only). Tests:
+`tests/test_rest_brokers.py` 6 passed (including signed GET + secret safety +
+sync); `frontend/src/test/SettingsPage.test.tsx` 18 passed; `tsc -b` clean.
+
 Existing fabric docs: `docs/current-state/veda-market-data-provider-fabric-001/`
 and `docs/current-state/veda-market-intraday-provider-access-validation-rx1/`.
 
@@ -2141,3 +2157,30 @@ mcp>=1.27.2,<2.0.0, duckdb>=1.0.0, pandas, pyarrow, nselib, yfinance, fastapi (e
 ## Architecture Reference
 
 docs/modules/RSI_CROSS.md, docs/decisions/ADR-025-RSI-Cross-Native-Integration.md
+
+---
+
+# RECENT DELIVERY UPDATE — 2026-12-29
+
+| Module | Status / Completion | Latest delivery |
+|---|---|---|
+| Live Index Marquee | COMPLETE (2026-12-29) | `backend/services/live_indices.py` + `GET /api/market/indices`: live NSE allIndices levels/change for 13 indices during 09:15-15:30 IST with NSE MCP fallback, background refresh, stale/holiday guards, 30D fallback, cache-busted `_=<ms>` + no-cache headers, 1s cache, 0.8s refresh wait, 10s failure backoff; `IndicesTicker` 1s polling (background enabled), header-only `NSE LIVE`/`STALE`/`30D` (per-symbol tags removed); PID 22296 at that milestone (current backend PID 12316, 20:00 IST), NIFTY values moving across ~1s polls verified; 10 backend + 4 frontend live tests passed, `vite build` passed; NSE Live source, broker index feeds not wired |
+| Today's Futures Playbook | COMPLETE Phase 1 + Paper Book (2026-12-29; PAPER ONLY) | `backend/services/futures_playbook.py` + `GET /api/futures-playbook` + `FuturesPlaybookPage` (`/trade-desk`): EOD long/short plans with trigger/entry zone, ATR/structural stop, T1 1.5R/T2 2.5R, lot-size risk sizing, invalidation, NO TRADE state, uncalibrated boundary, stale F&O warning; `playbook_paper_book.py` + `data/execution/playbook_paper_trades.json` lifecycle ARMED→OPEN→T1_HIT→T2_HIT/STOPPED/SQUARE_OFF/MANUAL_CLOSED/CANCELLED/EXPIRED with Paper Book UI, MTM P&L/R, Refresh prices/Close/Cancel; VEDL SHORT live smoke verified; live **Live price** metric on each plan card via `GET /api/futures-playbook/quotes` sourced from **NSE MCP cm-market** (`backend/services/nse_stock_quotes.py`, 8s TTL + background refresh); only glowing green dot for live / red dot for market closed (no verbose source text), 10s polling, EOD fallback labelled in data; costs/guards/EOD journal (`paper_costs.py`, `playbook_paper_journal.json`); intraday store + broker ingest + replay lab (`intraday_store.py`, `intraday_ingest.py`, `playbook_replay.py`, `GET/POST /replay`, REPLAY / BACKTEST LAB UI); HDFC Sky backfill completed 2026-12-29: 218/218 F&O symbols, 993,011 5m `equity_proxy` bars, 63 sessions (26 MB); full replay 3,023 trades, 32.98% win, -0.063R expectancy, PF 0.85, -191.398R total, max DD 197.012R (negative / NOT validated; real futures bars+OI and strategy redesign pending); intraday confirmation gate (5m ORB+VWAP+RVOL >=1.5x, fail-closed) implemented; backend PID 12316 (20:00 IST) |
+| Intraday Futures Backtest | COMPLETE foundation (2026-12-29) | `engines/backtest/intraday_futures_backtest.py`: event-driven 5m ORB+VWAP+RVOL, next-bar fill, stop-first conservatism, VWAP exit, 15:15 square-off, slippage+fees, expectancy/PF/max drawdown; 6 synthetic tests passed; real intraday futures data ingestion pending |
+| Data Control Last-Run History | COMPLETE (2026-12-29) | `GET /api/data/runs` persisted history (`data/cache/data_ops_run_history.json`) + artifact mtime fallback; backfill rows show `Last successful run` past date, duration, records/coverage, failed-attempt warning, `Never run` only when none; `/api/data/status` scan optimized + extended_financials; tests 3+7 backend + 7 frontend passed; `results_acquisition_full` restarted under checkpoint PID 3920 at that milestone (current backend PID 12316, 20:00 IST) |
+| PostgreSQL Data Layer | Phases 1/2 COMPLETE (2026-12-28) | Governed DB on `veda-postgres` (`127.0.0.1:5433`; port 5432 untouched); pipeline run `20261227_211645` 56/56 DONE; bhavcopy/adjusted_equity remain file-backed pending migration |
+| Classification / Sector Intelligence | COMPLETE — v5 | `company_classification_v5.csv` 3,119 rows; 816 OTHER -> 446 stocks + 370 ETFs; ETF registry + sector engine v5 ETF exclusion; sanity-file rotation bug fixed; 27/27 sectors restored; lifecycle grouping intentional |
+| Stock Intelligence (REIT/InvIT) | COMPLETE update | `RR`/`IV` retained in history; 252-session bhavcopy + 19 trust parquet backfill; technical/key levels/momentum/bull-run/ML refreshed with v5; six Dhan REITs live valued |
+| Broker Integrations | COMPLETE — all 11 connectable providers multi-account | 8 MCP + 3 official REST providers account-keyed (`account_key`, `short_code`, `label`); per-account auth/reauth/snapshots/rename/disconnect; Incognito guidance; SBIcap CSV-only |
+| Portfolio Engine / UI | COMPLETE update | Dashboard first tab with independent broker gizmos in connection sequence; one book per account; unified Cash/MTF table + separate F&O card; sortable headers + Long SL/Target1/Target2; Ledger tab retired to Dashboard fallback |
+| Broker Assets | COMPLETE | `frontend/public/broker-logos/` (12 firms) + `BrokerLogo` component used in Portfolio/Broker/Settings |
+| GUI Platform / Settings | COMPLETE — redesign | Settings hub sidebar (Broker Integration default, Platform & Session, AI Provider Chain, Data & Notes, Admin Console link); select dark-theme fix |
+| Admin Console / Research / Empirical | COMPLETE — redesign | Compact dark theme shell for `/admin`; Research Control Centre and Empirical Case Intake restyled with template cards, metric tiles, sub-tabs, grouped case form, staged bulk preview |
+| Auth / Login UI | COMPLETE — updated | RSI Cross split login screen + copied fonts; top status-line animated 3D login avatar aligned above Veda; local role switch while auth disabled; production auth semantics unchanged |
+| Verification | PASS at 2026-12-28 | Backend broker suites incl. `test_dhan_multi_account.py` 4 passed; frontend Settings/Portfolio/Broker 25 passed, AdminPage 2 passed, Research/Empirical 5 passed, Auth/Route 21 passed (broader run 38); `npx tsc -b` clean; `vite build` passed; live 3 broker books |
+
+See `docs/PROJECT_MASTER_STATE.md`, `docs/governance/MASTER_CHECKLIST.md` (Sections 29-31),
+`docs/governance/CHANGELOG.md`, `docs/modules/BROKER_INTEGRATIONS_TOP12.md`,
+`docs/modules/BROKER_MCP_CONNECTIONS.md`, `docs/modules/GUI_PLATFORM.md`,
+`docs/modules/SECTOR_INTELLIGENCE.md`, `docs/modules/STOCK_INTELLIGENCE.md`, and
+`docs/modules/AUTH_HARDENING.md` for details.

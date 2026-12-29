@@ -6,6 +6,7 @@ import { SettingsPage } from '../pages/SettingsPage'
 const apiMock = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  patch: vi.fn(),
   delete: vi.fn(),
 }))
 const fetchHealthMock = vi.hoisted(() => vi.fn())
@@ -130,6 +131,10 @@ const DISCONNECTED_MCP = {
   },
   'paytm-money': {
     provider: 'paytm-money', display_name: 'Paytm Money Open API', connected: false,
+    requires_reauth: false, connected_at: null, validated_at: null, mode: 'official_api', active: false, last_error: null,
+  },
+  'delta-exchange': {
+    provider: 'delta-exchange', display_name: 'Delta Exchange India API', connected: false,
     requires_reauth: false, connected_at: null, validated_at: null, mode: 'official_api', active: false, last_error: null,
   },
 }
@@ -295,7 +300,12 @@ function mockApi(options: { brokerStatus?: Record<string, unknown>; verifyConnec
     }
     return Promise.reject(new Error(`unexpected POST ${url}`))
   })
+  apiMock.patch.mockImplementation((url: string) => {
+    if (startswith(url, '/broker/accounts/')) return Promise.resolve({ data: { status: 'UPDATED' } })
+    return Promise.reject(new Error(`unexpected PATCH ${url}`))
+  })
   apiMock.delete.mockImplementation((url: string) => {
+    if (startswith(url, '/broker/accounts/')) return Promise.resolve({ data: { status: 'DISCONNECTED' } })
     if (startswith(url, '/broker/mcp/')) return Promise.resolve({ data: { status: 'DISCONNECTED' } })
     if (startswith(url, '/broker/official-api/')) return Promise.resolve({ data: { status: 'DISCONNECTED' } })
     return Promise.reject(new Error(`unexpected DELETE ${url}`))
@@ -330,10 +340,17 @@ describe('SettingsPage functional revamp', () => {
   it('renders live platform status, top-12 broker catalog, AI provider chain and provider fabric', async () => {
     renderSettings()
 
-    // Default Brokers & Platform tab: KPI rail + compact platform panel + alphabetical top-12 catalog.
+    // Settings hub: sidebar groups sections, with Broker Integration as the default section.
     expect(await screen.findByText('41 / 43')).toBeInTheDocument()
     expect(screen.getByText('DISABLED (local/dev)')).toBeInTheDocument()
-    expect(screen.getByText(/DONE · last 2026-12-25 00:33:45 IST · next 2026-12-25 18:00 IST/)).toBeInTheDocument()
+    expect(screen.getByTestId('settings-tab-brokers')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('settings-tab-brokers').textContent).toContain('Broker Integration')
+    expect(screen.getByTestId('settings-tab-providers').textContent).toContain('Market Data Providers')
+    expect(screen.getByTestId('settings-tab-ai').textContent).toContain('AI Provider Chain')
+    expect(screen.getByTestId('settings-tab-platform').textContent).toContain('Platform & Session')
+    expect(screen.getByTestId('settings-tab-notes').textContent).toContain('Data & Notes')
+    expect(screen.getByTestId('settings-admin-link')).toHaveAttribute('href', '/admin')
+    expect(screen.getByText('SETTINGS')).toBeInTheDocument()
 
     const rows = await screen.findAllByTestId(/^broker-row-/)
     expect(rows.map(r => r.getAttribute('data-testid'))).toEqual([
@@ -376,6 +393,13 @@ describe('SettingsPage functional revamp', () => {
     fireEvent.click(screen.getByTestId('broker-action-zerodha-kite'))
     fireEvent.click(screen.getByTestId('broker-action-hdfc-sky'))
     expect(screen.getByRole('button', { name: 'Connect with HDFC Sky MCP' })).toBeInTheDocument()
+
+    // Platform & Session moved out of Broker Integration into its own settings section.
+    fireEvent.click(screen.getByTestId('settings-tab-platform'))
+    expect(screen.getByText('PLATFORM & SESSION')).toBeInTheDocument()
+    expect(screen.getByText(/DONE · last 2026-12-25 00:33:45 IST · next 2026-12-25 18:00 IST/)).toBeInTheDocument()
+    expect(screen.getByText(/ORDER_EXECUTE is prohibited/)).toBeInTheDocument()
+    expect(screen.queryByTestId('broker-row-Dhan')).not.toBeInTheDocument()
 
     // Provider fabric tab keeps its existing resolve UI.
     fireEvent.click(screen.getByTestId('settings-tab-providers'))
@@ -642,6 +666,28 @@ describe('SettingsPage functional revamp', () => {
     expect(await screen.findByText('Paytm Money Open API connected · 2 holdings.')).toBeInTheDocument()
   })
 
+  it('lists Delta Exchange in the separate Global Brokers section and connects via read-only API key', async () => {
+    renderSettings()
+    expect(await screen.findByTestId('global-brokers-section')).toBeInTheDocument()
+    expect(screen.getByText('GLOBAL BROKERS')).toBeInTheDocument()
+    const globalRows = await screen.findAllByTestId(/^global-broker-row-/)
+    expect(globalRows.map(r => r.getAttribute('data-testid'))).toEqual(['global-broker-row-Delta Exchange'])
+    expect(globalRows[0].querySelector('img')?.getAttribute('src')).toBe('/broker-logos/delta-exchange.png')
+    expect(screen.getByText('DELTA API · READ-ONLY GET')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('global-broker-action-delta-exchange'))
+    expect(screen.getByText(/Global broker · Delta Exchange India/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'dkey' } })
+    fireEvent.change(screen.getByLabelText('API secret'), { target: { value: 'dsecret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Delta Exchange API' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/broker/official-api/delta-exchange/connect', {
+        api_key: 'dkey', api_secret: 'dsecret', environment: 'india_prod',
+      })
+    })
+    expect(await screen.findByText('Delta Exchange India API connected · 2 holdings.')).toBeInTheDocument()
+  })
+
   it('shows connected official API state and disconnects it', async () => {
     mockApi({
       brokerStatus: {
@@ -667,6 +713,82 @@ describe('SettingsPage functional revamp', () => {
       expect(apiMock.delete).toHaveBeenCalledWith('/broker/official-api/angel-one')
     })
     expect(await screen.findByText('Angel One SmartAPI disconnected.')).toBeInTheDocument()
+  })
+
+  it('manages multiple Dhan accounts with initials, rename, incognito link and per-account disconnect', async () => {
+    mockApi({
+      brokerStatus: {
+        connected: true, broker: 'dhan', connection_mode: 'mcp',
+        mcp_active_provider: 'dhan', active_account: 'dhan', holdings_count: 420,
+        mcp_connections: {
+          ...DISCONNECTED_MCP,
+          dhan: {
+            provider: 'dhan', display_name: 'Dhan MCP', connected: true, requires_reauth: false,
+            connected_at: '2026-12-28T10:00:00', validated_at: '2026-12-28T10:00:00',
+            mode: 'mcp', active: true, last_error: null, account_count: 2,
+          },
+        },
+        accounts: [
+          {
+            provider: 'dhan', account_key: 'dhan', short_code: 'SK', label: null,
+            connected: true, requires_reauth: false, active: true,
+            holdings_count: 184, positions_count: 0, last_error: null,
+          },
+          {
+            provider: 'dhan', account_key: 'dhan-PD', short_code: 'PD', label: null,
+            connected: true, requires_reauth: false, active: false,
+            holdings_count: 236, positions_count: 0, last_error: null,
+          },
+        ],
+      },
+    })
+    vi.clearAllMocks()
+    renderSettings()
+    fireEvent.click(screen.getByTestId('broker-action-dhan'))
+
+    expect(await screen.findByText('CONNECTED DHAN ACCOUNTS (2)')).toBeInTheDocument()
+    expect(screen.getAllByText('SK').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('PD').length).toBeGreaterThanOrEqual(1)
+
+    // Rename an account's initials (immutable account key stays dhan-PD/dhan).
+    const renameButtons = screen.getAllByRole('button', { name: 'Rename' })
+    fireEvent.click(renameButtons[0])
+    fireEvent.change(screen.getByLabelText('Account initials for SK'), { target: { value: 'me' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/broker/accounts/dhan', { short_code: 'ME' })
+    })
+
+    // Adding another account requires initials and asks for an Incognito window.
+    fireEvent.click(screen.getByRole('button', { name: 'Add another Dhan account' }))
+    expect(await screen.findByText(/Enter account initials/)).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('dhan-account-code'), { target: { value: 'PD2' } })
+    apiMock.post.mockResolvedValueOnce({
+      data: {
+        provider: 'dhan', connected: false, mode: 'oauth',
+        auth_url: 'https://mcp.dhan.co/authorize?client_id=test&state=pd2',
+        account_key: 'dhan-PD2', short_code: 'PD2',
+        message: 'Open the Dhan OAuth page, finish login/consent, then return here.',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add another Dhan account' }))
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith(
+        '/broker/mcp/dhan/connect', { short_code: 'PD2' }, { params: undefined },
+      )
+    })
+    expect(await screen.findByTestId('account-incognito-note')).toBeInTheDocument()
+    expect(window.open).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Reopen login page' })).toHaveAttribute(
+      'href', 'https://mcp.dhan.co/authorize?client_id=test&state=pd2',
+    )
+
+    // Per-account disconnect calls the account endpoint, not the whole provider.
+    const disconnectButtons = screen.getAllByRole('button', { name: 'Disconnect' })
+    fireEvent.click(disconnectButtons[1])
+    await waitFor(() => {
+      expect(apiMock.delete).toHaveBeenCalledWith('/broker/accounts/dhan-PD')
+    })
   })
 
   it('shows connected MCP broker state and disconnects the active provider', async () => {
