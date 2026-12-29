@@ -29,9 +29,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       .then(res => {
         if (cancelled) return
         if (!res.enabled) {
-          clearAuthSession('silent')
+          // Backend auth is disabled (local/dev). Do not clear a locally stored
+          // login session so the header Login / role switcher still works.
           setEnabled(false)
-          setUser(null)
+          setUser(getStoredAuthUser())
           setPhase('ready')
           return
         }

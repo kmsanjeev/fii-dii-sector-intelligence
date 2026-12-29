@@ -8,7 +8,7 @@ FII/DII Capital Flow Intelligence Platform
 
 # Status
 
-COMPLETE - 2026-12-25 (auth remains disabled by default in local config)
+COMPLETE - 2026-12-25, updated 2026-12-28 (auth remains disabled by default in local config)
 
 ---
 
@@ -29,13 +29,21 @@ authentication. Research-only semantics unchanged; no broker order changes.
   outside `/auth/login`, `/auth/setup`, `/auth/me`.
 - `AuthGate` (`frontend/src/components/auth/AuthGate.tsx`):
   - calls `GET /api/auth/me` on mount;
-  - auth disabled -> renders the app (clears stale local session);
+  - auth disabled -> renders the app and preserves a locally stored login user
+    (no server-side enforcement; allows local role switching/preview);
   - auth enabled + valid user -> renders the app and syncs stored user;
   - auth enabled + no/expired session -> redirects to `/login` preserving the
     intended path in location state;
   - network/5xx verification failure -> fail-closed error state with Retry.
-- `/login` is now a public full-page route outside `AppShell`; logged-in users
-  and auth-disabled environments redirect to `/` or the preserved `from` path.
+- `/login` is a public full-page route outside `AppShell`; when auth is enabled,
+  logged-in users redirect to the preserved `from` path. When auth enforcement is
+  disabled, the login form remains available so an existing local account can
+  sign in and switch roles; the page shows a helper note instead of auto-redirecting.
+- The login screen uses the RSI Cross split desk-paper layout (dark visual rail +
+  warm paper form panel, Instrument Sans / IBM Plex Mono fonts) and a show/hide
+  password toggle. The topmost regime status line carries an icon-only login
+  action aligned above the Veda button when signed out (transparent animated 3D
+  user avatar `public/icons/user-3d-motion.svg`).
 - Logout now sends the stored Bearer token through axios so backend sessions
   are actually revoked (previously raw fetch omitted the Authorization header),
   clears local session, and notifies `AuthGate`/`AppShell`.
@@ -78,8 +86,9 @@ authentication. Research-only semantics unchanged; no broker order changes.
   `EventSource` usages: **0**; global `window.fetch` wrapper removed.
 - Live browser check (auth disabled locally, `auth/me -> {enabled:false,user:null}`):
   13 routes load with no auth/session errors and no failed `/api` calls;
-  `/login` redirects to `/`; all converted pages render real content without
-  401s.
+  all converted pages render real content without 401s. (Historical note: at the
+  time `/login` redirected to `/`; from 2026-12-28 the local login page remains
+  available for local account/role switching.)
 
 ## Live auth-enabled smoke (2026-12-25, PASSED)
 
@@ -133,3 +142,19 @@ admin/trader users; auth was temporarily enabled and then restored.
 - [DONE 2026-12-25] Lazy-gate Veda TTS prefetch for an unauth login page
   (cosmetic 401 console warnings).
 - Legacy pre-existing `/api/health` indicator is now wired via `/api/health`.
+
+## 2026-12-28 — Login UI & Local Role Switch
+
+- **Login page redesigned** to the RSI Cross split desk-paper auth screen; fonts copied
+  to `frontend/public/fonts/` and loaded as Auth Instrument Sans / Auth IBM Plex Mono.
+  Show/hide password toggle added; error alert, submit loading state and `from` redirect
+  preserved.
+- **Login action relocated** to the topmost status line (`RegimeBanner`) at the far right
+  above the Veda button; icon-only, transparent animated 3D user asset, hover zoom-in.
+  Shown when signed out; signed-in users keep role/email/Sign out in header.
+- **Auth-disabled local mode:** `LoginPage` no longer redirects when `/auth/me` returns
+  `enabled:false`; `AuthGate` keeps a locally stored `cfip_user` when enforcement is off.
+  Existing local account can sign in to switch role/preview Admin Console. Backend
+  production auth policy and auth-enabled semantics are unchanged.
+- **Verification:** `AuthHardening.test.tsx` + `AppRouteBaseline.test.tsx` 21 passed;
+  broader frontend auth/settings run 38 passed; `npx tsc -b` clean; `vite build` passed.

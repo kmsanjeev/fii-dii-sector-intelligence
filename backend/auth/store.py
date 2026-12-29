@@ -36,6 +36,10 @@ logger = get_logger(__name__)
 
 AUTH_DIR          = cfg.DATA_DIR / "auth"
 DB_PATH           = AUTH_DIR / "users.db"
+# Captured at import time: production uses PostgreSQL whenever DATABASE_URL is
+# configured and DB_PATH is the default path. Tests/monkeypatched DB_PATH
+# values continue to exercise the isolated SQLite implementation.
+_DEFAULT_DB_PATH  = DB_PATH
 CFG_PATH          = AUTH_DIR / "auth_config.json"
 TOKEN_EXPIRY_DAYS = 7
 TOKEN_EXPIRY_MIN_DAYS = 1
@@ -182,7 +186,16 @@ def validate_runtime_auth_policy(*, user_count_override: Optional[int] = None) -
 
 # ── DB ─────────────────────────────────────────────────────────────────────────
 
-def _conn() -> sqlite3.Connection:
+def _uses_postgres() -> bool:
+    return bool((os.environ.get("DATABASE_URL") or "").strip()) and Path(DB_PATH) == Path(_DEFAULT_DB_PATH)
+
+
+def _conn():
+    if _uses_postgres():
+        from backend.db.compat import PgCompatConnection
+        from backend.db.engine import get_psycopg_dsn
+
+        return PgCompatConnection(get_psycopg_dsn())
     AUTH_DIR.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     con.row_factory = sqlite3.Row
@@ -190,6 +203,33 @@ def _conn() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    if _uses_postgres():
+        from sqlalchemy import text as _sa_text
+
+        from backend.db.engine import get_engine
+        from backend.db.schema import api_keys as _api_keys_table
+        from backend.db.schema import sessions as _sessions_table
+        from backend.db.schema import users as _users_table
+
+        engine = get_engine()
+        with engine.begin() as c:
+            c.execute(_sa_text("CREATE SCHEMA IF NOT EXISTS auth"))
+        _users_table.create(engine, checkfirst=True)
+        _sessions_table.create(engine, checkfirst=True)
+        _api_keys_table.create(engine, checkfirst=True)
+        with _conn() as con:
+            migrated = 0
+            for legacy_role, mapped_role in LEGACY_ROLE_MAP.items():
+                cur = con.execute(
+                    "UPDATE users SET role = ? WHERE role = ?",
+                    (mapped_role, legacy_role),
+                )
+                migrated += cur.rowcount or 0
+        if migrated:
+            logger.info("[Auth] Migrated %s legacy user(s) to current roles", migrated)
+        logger.info("[Auth] DB ready (PostgreSQL)")
+        return
+
     with _conn() as con:
         con.executescript("""
             CREATE TABLE IF NOT EXISTS users (
@@ -276,7 +316,10 @@ def _to_user(row) -> User:
 
 def user_count() -> int:
     with _conn() as con:
-        return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        row = con.execute("SELECT COUNT(*) AS n FROM users").fetchone()
+    if isinstance(row, dict):
+        return int(row["n"])
+    return int(row[0])
 
 
 def create_user(email: str, password: str, role: str = DEFAULT_ROLE) -> User:
@@ -288,8 +331,8 @@ def create_user(email: str, password: str, role: str = DEFAULT_ROLE) -> User:
     ph, salt = _hash_pw(password)
     with _conn() as con:
         con.execute(
-            "INSERT INTO users (id, email, password_hash, salt, role, active, created_at) VALUES (?,?,?,?,?,1,?)",
-            (uid, email.lower().strip(), ph, salt, role, now),
+            "INSERT INTO users (id, email, password_hash, salt, role, active, created_at) VALUES (?,?,?,?,?,?,?)",
+            (uid, email.lower().strip(), ph, salt, role, True, now),
         )
     logger.info("[Auth] User created: %s (%s)", email, role)
     return User(id=uid, email=email.lower().strip(), role=role, active=True, created_at=now)
@@ -320,7 +363,7 @@ def update_user(uid: str, role: Optional[str] = None, active: Optional[bool] = N
         if role is not None:
             con.execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))
         if active is not None:
-            con.execute("UPDATE users SET active = ? WHERE id = ?", (1 if active else 0, uid))
+            con.execute("UPDATE users SET active = ? WHERE id = ?", (bool(active), uid))
     return get_user_by_id(uid)
 
 
@@ -386,8 +429,8 @@ def create_api_key(uid: str, name: str) -> tuple[str, ApiKeyMeta]:
     now      = datetime.now(timezone.utc).isoformat()
     with _conn() as con:
         con.execute(
-            "INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, created_at, active) VALUES (?,?,?,?,?,?,1)",
-            (key_id, uid, name, prefix, key_hash, now),
+            "INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, created_at, active) VALUES (?,?,?,?,?,?,?)",
+            (key_id, uid, name, prefix, key_hash, now, True),
         )
     meta = ApiKeyMeta(id=key_id, user_id=uid, name=name, key_prefix=prefix,
                       created_at=now, last_used_at=None, active=True)
@@ -399,8 +442,8 @@ def verify_api_key(raw_key: str) -> Optional[User]:
     key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
     with _conn() as con:
         row = con.execute(
-            "SELECT user_id FROM api_keys WHERE key_hash = ? AND active = 1",
-            (key_hash,),
+            "SELECT user_id FROM api_keys WHERE key_hash = ? AND active = ?",
+            (key_hash, True),
         ).fetchone()
         if row:
             con.execute(
@@ -413,8 +456,8 @@ def verify_api_key(raw_key: str) -> Optional[User]:
 def list_api_keys(uid: str) -> list[ApiKeyMeta]:
     with _conn() as con:
         rows = con.execute(
-            "SELECT * FROM api_keys WHERE user_id = ? AND active = 1 ORDER BY created_at",
-            (uid,),
+            "SELECT * FROM api_keys WHERE user_id = ? AND active = ? ORDER BY created_at",
+            (uid, True),
         ).fetchall()
     return [ApiKeyMeta(id=r["id"], user_id=r["user_id"], name=r["name"],
                        key_prefix=r["key_prefix"], created_at=r["created_at"],
@@ -425,8 +468,8 @@ def list_api_keys(uid: str) -> list[ApiKeyMeta]:
 def revoke_api_key(key_id: str, uid: str) -> bool:
     with _conn() as con:
         cur = con.execute(
-            "UPDATE api_keys SET active = 0 WHERE id = ? AND user_id = ?",
-            (key_id, uid),
+            "UPDATE api_keys SET active = ? WHERE id = ? AND user_id = ?",
+            (False, key_id, uid),
         )
     return cur.rowcount > 0
 

@@ -165,6 +165,11 @@ py -3.11 -m backend.auth.preflight
 Local stays unchanged: `data/auth/auth_config.json` is `{"enabled": false,
 "token_expiry_days": 7}` (two original local users after smoke cleanup), no
 production auth env vars in `.env`, and `VEDA_RUNTIME_ENV` defaults to `local`.
+As of 2026-12-28, the local UI still shows a sign-in page even when enforcement is
+disabled, and `AuthGate` preserves a locally stored login user so an existing local
+account can switch roles/preview Admin Console. This is a local UI convenience only:
+production still fails closed when auth is disabled and all production rules above
+remain unchanged.
 The temp admin/trader live smoke completed 19/19 checks in commit `2139d785`.
 
 ## Verification in this slice

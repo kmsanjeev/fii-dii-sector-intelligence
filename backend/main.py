@@ -31,6 +31,7 @@ from backend.routers import (
     empirical,
     execution,
     fno,
+    futures_playbook,
     gochar,
     heatmap,
     intraday,
@@ -55,6 +56,23 @@ from backend.routers import (
 from backend.services import data_loader
 from backend.ws.live_ticker import live_ticker_endpoint
 from engines.common import config as cfg
+from engines.common.logger import get_logger
+from engines.orchestration.daily_refresh import register_completion_callback
+
+logger = get_logger(__name__)
+
+
+def _reload_data_after_pipeline(run_id: str, final_state: str) -> None:
+    """Refresh the in-memory API snapshot once a pipeline run completes."""
+    if final_state != "DONE":
+        return
+    try:
+        data_loader.reload(f"pipeline {run_id} completed")
+    except Exception as exc:
+        logger.warning("[DataLoader] Post-pipeline reload failed: %s", exc)
+
+
+register_completion_callback(_reload_data_after_pipeline)
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
@@ -128,6 +146,7 @@ app.include_router(execution.router)
 app.include_router(governed_themes.router)
 app.include_router(themes.router)
 app.include_router(trade_setups.router)
+app.include_router(futures_playbook.router)
 app.include_router(kundli.router)
 app.include_router(gochar.router)
 app.include_router(intraday.router)
