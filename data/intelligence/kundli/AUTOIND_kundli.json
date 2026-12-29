@@ -1,0 +1,1881 @@
+{
+  "entity": {
+    "type": "STOCK",
+    "name": "AUTOIND",
+    "inception_date": "2007-01-31",
+    "inception_time": "10:00:00",
+    "lat": 18.934,
+    "lon": 72.8296,
+    "tz_offset": 5.5
+  },
+  "lagna": {
+    "sign": "Pisces",
+    "sign_num": 11,
+    "degree": 6.5,
+    "lord": "Jupiter",
+    "full_longitude": 336.4963
+  },
+  "planets": {
+    "Sun": {
+      "longitude": 286.9508,
+      "sign": "Capricorn",
+      "sign_num": 9,
+      "degree": 16.95,
+      "house": 11,
+      "nakshatra": "Shravana",
+      "pada": 3,
+      "nakshatra_lord": "Moon",
+      "dignity": "enemy",
+      "retrograde": false
+    },
+    "Moon": {
+      "longitude": 82.6833,
+      "sign": "Gemini",
+      "sign_num": 2,
+      "degree": 22.68,
+      "house": 4,
+      "nakshatra": "Punarvasu",
+      "pada": 1,
+      "nakshatra_lord": "Jupiter",
+      "dignity": "friendly",
+      "retrograde": false
+    },
+    "Mercury": {
+      "longitude": 302.6703,
+      "sign": "Aquarius",
+      "sign_num": 10,
+      "degree": 2.67,
+      "house": 12,
+      "nakshatra": "Dhanishtha",
+      "pada": 3,
+      "nakshatra_lord": "Mars",
+      "dignity": "neutral",
+      "retrograde": false
+    },
+    "Venus": {
+      "longitude": 309.8284,
+      "sign": "Aquarius",
+      "sign_num": 10,
+      "degree": 9.83,
+      "house": 12,
+      "nakshatra": "Shatabhisha",
+      "pada": 1,
+      "nakshatra_lord": "Rahu",
+      "dignity": "friendly",
+      "retrograde": false
+    },
+    "Mars": {
+      "longitude": 256.622,
+      "sign": "Sagittarius",
+      "sign_num": 8,
+      "degree": 16.62,
+      "house": 10,
+      "nakshatra": "Purva Ashadha",
+      "pada": 1,
+      "nakshatra_lord": "Venus",
+      "dignity": "friendly",
+      "retrograde": false
+    },
+    "Jupiter": {
+      "longitude": 229.9059,
+      "sign": "Scorpio",
+      "sign_num": 7,
+      "degree": 19.91,
+      "house": 9,
+      "nakshatra": "Jyeshtha",
+      "pada": 1,
+      "nakshatra_lord": "Mercury",
+      "dignity": "friendly",
+      "retrograde": false
+    },
+    "Saturn": {
+      "longitude": 118.5385,
+      "sign": "Cancer",
+      "sign_num": 3,
+      "degree": 28.54,
+      "house": 5,
+      "nakshatra": "Ashlesha",
+      "pada": 4,
+      "nakshatra_lord": "Mercury",
+      "dignity": "enemy",
+      "retrograde": true
+    },
+    "Uranus": {
+      "longitude": 318.8794,
+      "sign": "Aquarius",
+      "sign_num": 10,
+      "degree": 18.88,
+      "house": 12,
+      "nakshatra": "Shatabhisha",
+      "pada": 4,
+      "nakshatra_lord": "Rahu",
+      "dignity": "neutral",
+      "retrograde": false
+    },
+    "Neptune": {
+      "longitude": 295.2205,
+      "sign": "Capricorn",
+      "sign_num": 9,
+      "degree": 25.22,
+      "house": 11,
+      "nakshatra": "Dhanishtha",
+      "pada": 1,
+      "nakshatra_lord": "Mars",
+      "dignity": "neutral",
+      "retrograde": false
+    },
+    "Rahu": {
+      "longitude": 322.6289,
+      "sign": "Aquarius",
+      "sign_num": 10,
+      "degree": 22.63,
+      "house": 12,
+      "nakshatra": "Purva Bhadra",
+      "pada": 1,
+      "nakshatra_lord": "Jupiter",
+      "dignity": "friendly",
+      "retrograde": true
+    },
+    "Ketu": {
+      "longitude": 142.6289,
+      "sign": "Leo",
+      "sign_num": 4,
+      "degree": 22.63,
+      "house": 6,
+      "nakshatra": "Purva Phalguni",
+      "pada": 3,
+      "nakshatra_lord": "Venus",
+      "dignity": "enemy",
+      "retrograde": true
+    }
+  },
+  "divisional_charts": {
+    "D1": {
+      "Sun": "Capricorn",
+      "Moon": "Gemini",
+      "Mercury": "Aquarius",
+      "Venus": "Aquarius",
+      "Mars": "Sagittarius",
+      "Jupiter": "Scorpio",
+      "Saturn": "Cancer",
+      "Uranus": "Aquarius",
+      "Neptune": "Capricorn",
+      "Rahu": "Aquarius",
+      "Ketu": "Leo"
+    },
+    "D2": {
+      "Sun": "Leo",
+      "Moon": "Cancer",
+      "Mercury": "Leo",
+      "Venus": "Leo",
+      "Mars": "Cancer",
+      "Jupiter": "Leo",
+      "Saturn": "Leo",
+      "Uranus": "Cancer",
+      "Neptune": "Leo",
+      "Rahu": "Cancer",
+      "Ketu": "Cancer"
+    },
+    "D3": {
+      "Sun": "Taurus",
+      "Moon": "Aquarius",
+      "Mercury": "Aquarius",
+      "Venus": "Aquarius",
+      "Mars": "Aries",
+      "Jupiter": "Pisces",
+      "Saturn": "Pisces",
+      "Uranus": "Gemini",
+      "Neptune": "Virgo",
+      "Rahu": "Libra",
+      "Ketu": "Aries"
+    },
+    "D4": {
+      "Sun": "Cancer",
+      "Moon": "Pisces",
+      "Mercury": "Aquarius",
+      "Venus": "Taurus",
+      "Mars": "Gemini",
+      "Jupiter": "Taurus",
+      "Saturn": "Aries",
+      "Uranus": "Leo",
+      "Neptune": "Libra",
+      "Rahu": "Scorpio",
+      "Ketu": "Taurus"
+    },
+    "D7": {
+      "Sun": "Libra",
+      "Moon": "Scorpio",
+      "Mercury": "Aquarius",
+      "Venus": "Aries",
+      "Mars": "Pisces",
+      "Jupiter": "Virgo",
+      "Saturn": "Cancer",
+      "Uranus": "Gemini",
+      "Neptune": "Sagittarius",
+      "Rahu": "Cancer",
+      "Ketu": "Capricorn"
+    },
+    "D9": {
+      "Sun": "Gemini",
+      "Moon": "Aries",
+      "Mercury": "Libra",
+      "Venus": "Sagittarius",
+      "Mars": "Leo",
+      "Jupiter": "Sagittarius",
+      "Saturn": "Pisces",
+      "Uranus": "Pisces",
+      "Neptune": "Leo",
+      "Rahu": "Aries",
+      "Ketu": "Libra"
+    },
+    "D10": {
+      "Sun": "Aquarius",
+      "Moon": "Capricorn",
+      "Mercury": "Aquarius",
+      "Venus": "Taurus",
+      "Mars": "Taurus",
+      "Jupiter": "Capricorn",
+      "Saturn": "Sagittarius",
+      "Uranus": "Leo",
+      "Neptune": "Taurus",
+      "Rahu": "Virgo",
+      "Ketu": "Pisces"
+    },
+    "D11": {
+      "Sun": "Capricorn",
+      "Moon": "Aquarius",
+      "Mercury": "Aquarius",
+      "Venus": "Taurus",
+      "Mars": "Gemini",
+      "Jupiter": "Sagittarius",
+      "Saturn": "Scorpio",
+      "Uranus": "Leo",
+      "Neptune": "Aries",
+      "Rahu": "Libra",
+      "Ketu": "Aries"
+    },
+    "D12": {
+      "Sun": "Cancer",
+      "Moon": "Pisces",
+      "Mercury": "Pisces",
+      "Venus": "Taurus",
+      "Mars": "Gemini",
+      "Jupiter": "Gemini",
+      "Saturn": "Gemini",
+      "Uranus": "Virgo",
+      "Neptune": "Scorpio",
+      "Rahu": "Scorpio",
+      "Ketu": "Taurus"
+    },
+    "D16": {
+      "Sun": "Aries",
+      "Moon": "Gemini",
+      "Mercury": "Pisces",
+      "Venus": "Cancer",
+      "Mars": "Leo",
+      "Jupiter": "Pisces",
+      "Saturn": "Aries",
+      "Uranus": "Sagittarius",
+      "Neptune": "Leo",
+      "Rahu": "Aquarius",
+      "Ketu": "Leo"
+    },
+    "D20": {
+      "Sun": "Pisces",
+      "Moon": "Scorpio",
+      "Mercury": "Capricorn",
+      "Venus": "Gemini",
+      "Mars": "Cancer",
+      "Jupiter": "Capricorn",
+      "Saturn": "Scorpio",
+      "Uranus": "Sagittarius",
+      "Neptune": "Leo",
+      "Rahu": "Pisces",
+      "Ketu": "Pisces"
+    },
+    "D30": {
+      "Sun": "Pisces",
+      "Moon": "Gemini",
+      "Mercury": "Aries",
+      "Venus": "Aquarius",
+      "Mars": "Sagittarius",
+      "Jupiter": "Pisces",
+      "Saturn": "Scorpio",
+      "Uranus": "Gemini",
+      "Neptune": "Scorpio",
+      "Rahu": "Gemini",
+      "Ketu": "Gemini"
+    },
+    "D60": {
+      "Sun": "Aries",
+      "Moon": "Pisces",
+      "Mercury": "Cancer",
+      "Venus": "Virgo",
+      "Mars": "Virgo",
+      "Jupiter": "Leo",
+      "Saturn": "Libra",
+      "Uranus": "Pisces",
+      "Neptune": "Virgo",
+      "Rahu": "Scorpio",
+      "Ketu": "Taurus"
+    }
+  },
+  "varga_metadata": {
+    "D4": {
+      "method_id": "D4_CHATURTHAMSHA_1_4_7_10_V1",
+      "method_version": "1.0",
+      "calculation_status": "VALIDATED",
+      "interpretation_status": "NOT_VALIDATED",
+      "source_ref": "KNOW-PROP-001 / P015-RX"
+    }
+  },
+  "current_dasha": {
+    "mahadasha": {
+      "planet": "Saturn",
+      "start": 2019.862355,
+      "end": 2038.862355,
+      "start_date": "2019-11-11",
+      "end_date": "2038-11-11"
+    },
+    "antardasha": {
+      "planet": "Venus",
+      "start": 2026.670688,
+      "end": 2029.837355,
+      "start_date": "2026-09-02",
+      "end_date": "2029-11-02"
+    },
+    "pratyantardasha": {
+      "planet": "Venus",
+      "start": 2026.670688,
+      "end": 2027.198466,
+      "start_date": "2026-09-02",
+      "end_date": "2027-03-14"
+    },
+    "all_mahadashas": [
+      {
+        "planet": "Jupiter",
+        "start_date": "2007-01-31",
+        "end_date": "2019-11-11"
+      },
+      {
+        "planet": "Saturn",
+        "start_date": "2019-11-11",
+        "end_date": "2038-11-11"
+      },
+      {
+        "planet": "Mercury",
+        "start_date": "2038-11-11",
+        "end_date": "2055-11-11"
+      },
+      {
+        "planet": "Ketu",
+        "start_date": "2055-11-11",
+        "end_date": "2062-11-11"
+      },
+      {
+        "planet": "Venus",
+        "start_date": "2062-11-11",
+        "end_date": "2082-11-11"
+      },
+      {
+        "planet": "Sun",
+        "start_date": "2082-11-11",
+        "end_date": "2088-11-10"
+      },
+      {
+        "planet": "Moon",
+        "start_date": "2088-11-10",
+        "end_date": "2098-11-11"
+      },
+      {
+        "planet": "Mars",
+        "start_date": "2098-11-11",
+        "end_date": "2105-11-11"
+      },
+      {
+        "planet": "Rahu",
+        "start_date": "2105-11-11",
+        "end_date": "2123-11-11"
+      },
+      {
+        "planet": "Jupiter",
+        "start_date": "2123-11-11",
+        "end_date": "2139-11-11"
+      },
+      {
+        "planet": "Saturn",
+        "start_date": "2139-11-11",
+        "end_date": "2158-11-11"
+      },
+      {
+        "planet": "Mercury",
+        "start_date": "2158-11-11",
+        "end_date": "2175-11-11"
+      },
+      {
+        "planet": "Ketu",
+        "start_date": "2175-11-11",
+        "end_date": "2182-11-11"
+      },
+      {
+        "planet": "Venus",
+        "start_date": "2182-11-11",
+        "end_date": "2202-11-11"
+      },
+      {
+        "planet": "Sun",
+        "start_date": "2202-11-11",
+        "end_date": "2208-11-10"
+      },
+      {
+        "planet": "Moon",
+        "start_date": "2208-11-10",
+        "end_date": "2218-11-11"
+      },
+      {
+        "planet": "Mars",
+        "start_date": "2218-11-11",
+        "end_date": "2225-11-11"
+      },
+      {
+        "planet": "Rahu",
+        "start_date": "2225-11-11",
+        "end_date": "2243-11-11"
+      }
+    ]
+  },
+  "financial_houses": {
+    "2H": {
+      "sign": "Aries",
+      "lord": "Mars",
+      "lord_house": 10,
+      "lord_dignity": "friendly",
+      "occupants": [],
+      "strength": "moderate-strong",
+      "signification": "Cash reserves, balance sheet, P&L, accumulated wealth"
+    },
+    "5H": {
+      "sign": "Cancer",
+      "lord": "Moon",
+      "lord_house": 4,
+      "lord_dignity": "friendly",
+      "occupants": [
+        "Saturn"
+      ],
+      "strength": "moderate",
+      "signification": "Speculation, derivatives, creative R&D, investor sentiment"
+    },
+    "8H": {
+      "sign": "Libra",
+      "lord": "Venus",
+      "lord_house": 12,
+      "lord_dignity": "friendly",
+      "occupants": [],
+      "strength": "weak",
+      "signification": "Sudden events, transformation, debt restructuring, M&A target"
+    },
+    "10H": {
+      "sign": "Sagittarius",
+      "lord": "Jupiter",
+      "lord_house": 9,
+      "lord_dignity": "friendly",
+      "occupants": [
+        "Mars"
+      ],
+      "strength": "moderate-strong",
+      "signification": "Management, CEO, government relations, market reputation"
+    },
+    "11H": {
+      "sign": "Capricorn",
+      "lord": "Saturn",
+      "lord_house": 5,
+      "lord_dignity": "enemy",
+      "occupants": [
+        "Sun",
+        "Neptune"
+      ],
+      "strength": "moderate-strong",
+      "signification": "Revenue, profits, cash inflows, shareholder returns"
+    }
+  },
+  "yogas": [
+    {
+      "name": "Parivartana",
+      "planets": [
+        "Jupiter",
+        "Mars"
+      ],
+      "strength": "present",
+      "effect": "Mutual exchange \u2014 complex, context-dependent",
+      "score": 5,
+      "signal": "HOLD"
+    }
+  ],
+  "transits": {
+    "Sun": {
+      "current_sign": "Sagittarius",
+      "natal_sign": "Capricorn",
+      "transit_angle": 325.6,
+      "aspect": "separating",
+      "conjunct_natal": [
+        "Mars"
+      ]
+    },
+    "Moon": {
+      "current_sign": "Leo",
+      "natal_sign": "Gemini",
+      "transit_angle": 51.2,
+      "aspect": "separating",
+      "conjunct_natal": []
+    },
+    "Mercury": {
+      "current_sign": "Sagittarius",
+      "natal_sign": "Aquarius",
+      "transit_angle": 307.4,
+      "aspect": "sextile",
+      "conjunct_natal": [
+        "Mars"
+      ]
+    },
+    "Venus": {
+      "current_sign": "Libra",
+      "natal_sign": "Aquarius",
+      "transit_angle": 256.0,
+      "aspect": "separating",
+      "conjunct_natal": []
+    },
+    "Mars": {
+      "current_sign": "Leo",
+      "natal_sign": "Sagittarius",
+      "transit_angle": 238.5,
+      "aspect": "trine",
+      "conjunct_natal": [
+        "Ketu"
+      ]
+    },
+    "Jupiter": {
+      "current_sign": "Leo",
+      "natal_sign": "Scorpio",
+      "transit_angle": 252.5,
+      "aspect": "separating",
+      "conjunct_natal": [
+        "Saturn"
+      ]
+    },
+    "Saturn": {
+      "current_sign": "Pisces",
+      "natal_sign": "Cancer",
+      "transit_angle": 225.4,
+      "aspect": "separating",
+      "conjunct_natal": []
+    },
+    "Uranus": {
+      "current_sign": "Taurus",
+      "natal_sign": "Aquarius",
+      "transit_angle": 79.3,
+      "aspect": "separating",
+      "conjunct_natal": []
+    },
+    "Neptune": {
+      "current_sign": "Pisces",
+      "natal_sign": "Capricorn",
+      "transit_angle": 42.2,
+      "aspect": "separating",
+      "conjunct_natal": []
+    },
+    "Rahu": {
+      "current_sign": "Capricorn",
+      "natal_sign": "Aquarius",
+      "transit_angle": 334.6,
+      "aspect": "separating",
+      "conjunct_natal": [
+        "Mercury",
+        "Neptune"
+      ]
+    },
+    "Ketu": {
+      "current_sign": "Cancer",
+      "natal_sign": "Leo",
+      "transit_angle": 334.6,
+      "aspect": "separating",
+      "conjunct_natal": [
+        "Saturn"
+      ]
+    }
+  },
+  "shadbala": {
+    "Sun": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-SUN",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 60.0,
+          "normalized_value": 60.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "DIG_BALA",
+          "raw_value": 56.6667,
+          "normalized_value": 56.6667,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "STHANA_BALA",
+          "raw_value": 62.3169,
+          "normalized_value": 62.3169,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "KALA_BALA",
+          "raw_value": 135.0,
+          "normalized_value": 135.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "CHESHTA_BALA",
+          "raw_value": 10.1502,
+          "normalized_value": 10.1502,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SUN",
+          "component": "DRIK_BALA",
+          "raw_value": 0.5,
+          "normalized_value": 0.5,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 324.6338,
+      "total_raw": 324.6338,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Moon": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-MOON",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 51.4286,
+          "normalized_value": 51.4286,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "DIG_BALA",
+          "raw_value": 60.0,
+          "normalized_value": 60.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "STHANA_BALA",
+          "raw_value": 118.4389,
+          "normalized_value": 118.4389,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "KALA_BALA",
+          "raw_value": 105.0,
+          "normalized_value": 105.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "CHESHTA_BALA",
+          "raw_value": 60.0,
+          "normalized_value": 60.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MOON",
+          "component": "DRIK_BALA",
+          "raw_value": 0.5,
+          "normalized_value": 0.5,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 395.3675,
+      "total_raw": 395.3675,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Mercury": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-MERCURY",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 25.7143,
+          "normalized_value": 25.7143,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "DIG_BALA",
+          "raw_value": 56.6667,
+          "normalized_value": 56.6667,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "STHANA_BALA",
+          "raw_value": 44.1099,
+          "normalized_value": 44.1099,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "KALA_BALA",
+          "raw_value": 105.0,
+          "normalized_value": 105.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "CHESHTA_BALA",
+          "raw_value": 15.8079,
+          "normalized_value": 15.8079,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MERCURY",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 247.2988,
+      "total_raw": 247.2988,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Venus": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-VENUS",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 34.2857,
+          "normalized_value": 34.2857,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "DIG_BALA",
+          "raw_value": 43.3333,
+          "normalized_value": 43.3333,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "STHANA_BALA",
+          "raw_value": 74.9428,
+          "normalized_value": 74.9428,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "KALA_BALA",
+          "raw_value": 105.0,
+          "normalized_value": 105.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "CHESHTA_BALA",
+          "raw_value": 12.4446,
+          "normalized_value": 12.4446,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-VENUS",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 270.0064,
+      "total_raw": 270.0064,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Mars": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-MARS",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 17.1429,
+          "normalized_value": 17.1429,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "DIG_BALA",
+          "raw_value": 60.0,
+          "normalized_value": 60.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "STHANA_BALA",
+          "raw_value": 121.2073,
+          "normalized_value": 121.2073,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "KALA_BALA",
+          "raw_value": 135.0,
+          "normalized_value": 135.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "CHESHTA_BALA",
+          "raw_value": 7.4316,
+          "normalized_value": 7.4316,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-MARS",
+          "component": "DRIK_BALA",
+          "raw_value": 1.0,
+          "normalized_value": 1.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 341.7818,
+      "total_raw": 341.7818,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Jupiter": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-JUPITER",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 42.8571,
+          "normalized_value": 42.8571,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "DIG_BALA",
+          "raw_value": 46.6667,
+          "normalized_value": 46.6667,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "STHANA_BALA",
+          "raw_value": 43.3647,
+          "normalized_value": 43.3647,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "KALA_BALA",
+          "raw_value": 135.0,
+          "normalized_value": 135.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "CHESHTA_BALA",
+          "raw_value": 1.6597,
+          "normalized_value": 1.6597,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-JUPITER",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 269.5482,
+      "total_raw": 269.5482,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Saturn": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-SATURN",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": 8.5714,
+          "normalized_value": 8.5714,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "DIG_BALA",
+          "raw_value": 53.3333,
+          "normalized_value": 53.3333,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "DIRECTIONAL_POSITION",
+          "calculation_rule_id": "P018-R2-DIG-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000003"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "STHANA_BALA",
+          "raw_value": 52.5128,
+          "normalized_value": 52.5128,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "KALA_BALA",
+          "raw_value": 135.0,
+          "normalized_value": 135.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "CHESHTA_BALA",
+          "raw_value": 0.788,
+          "normalized_value": 0.788,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-SATURN",
+          "component": "DRIK_BALA",
+          "raw_value": 3.5,
+          "normalized_value": 3.5,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": 253.7055,
+      "total_raw": 253.7055,
+      "status": "IMPLEMENTED_UNVALIDATED",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Uranus": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-URANUS",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "DIG_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": null,
+          "classification": null,
+          "calculation_rule_id": null,
+          "source_claim_ids": [],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "RESEARCH_REQUIRED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "STHANA_BALA",
+          "raw_value": 76.2931,
+          "normalized_value": 76.2931,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "KALA_BALA",
+          "raw_value": 75.0,
+          "normalized_value": 75.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "CHESHTA_BALA",
+          "raw_value": 0.506,
+          "normalized_value": 0.506,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-URANUS",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": null,
+      "total_raw": 151.7991,
+      "status": "BLOCKED_BY_COMPONENTS",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Neptune": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-NEPTUNE",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "DIG_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": null,
+          "classification": null,
+          "calculation_rule_id": null,
+          "source_claim_ids": [],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "RESEARCH_REQUIRED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "STHANA_BALA",
+          "raw_value": 68.4068,
+          "normalized_value": 68.4068,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "KALA_BALA",
+          "raw_value": 75.0,
+          "normalized_value": 75.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "CHESHTA_BALA",
+          "raw_value": 0.3765,
+          "normalized_value": 0.3765,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-NEPTUNE",
+          "component": "DRIK_BALA",
+          "raw_value": 0.5,
+          "normalized_value": 0.5,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": null,
+      "total_raw": 144.2833,
+      "status": "BLOCKED_BY_COMPONENTS",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Rahu": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-RAHU",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "DIG_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": null,
+          "classification": null,
+          "calculation_rule_id": null,
+          "source_claim_ids": [],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "RESEARCH_REQUIRED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "STHANA_BALA",
+          "raw_value": 77.543,
+          "normalized_value": 77.543,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "KALA_BALA",
+          "raw_value": 75.0,
+          "normalized_value": 75.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "CHESHTA_BALA",
+          "raw_value": 1.0842,
+          "normalized_value": 1.0842,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-RAHU",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": null,
+      "total_raw": 153.6272,
+      "status": "BLOCKED_BY_COMPONENTS",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    },
+    "Ketu": {
+      "system": "SHADBALA",
+      "subject_entity": "VEDA-GRAHA-KETU",
+      "components": [
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "NAISARGIKA_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "FIXED_NATURAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-NAISARGIKA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000005"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "DIG_BALA",
+          "raw_value": null,
+          "normalized_value": null,
+          "unit": "RUPA",
+          "threshold": null,
+          "classification": null,
+          "calculation_rule_id": null,
+          "source_claim_ids": [],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "RESEARCH_REQUIRED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "STHANA_BALA",
+          "raw_value": 42.457,
+          "normalized_value": 42.457,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "POSITIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-STHANA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000002"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "KALA_BALA",
+          "raw_value": 75.0,
+          "normalized_value": 75.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "TEMPORAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-KALA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000004"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "CHESHTA_BALA",
+          "raw_value": 1.0842,
+          "normalized_value": 1.0842,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "MOTIONAL_STRENGTH",
+          "calculation_rule_id": "P018-R2-CHESHTA-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000006"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        },
+        {
+          "strength_system": "SHADBALA",
+          "subject_entity": "VEDA-GRAHA-KETU",
+          "component": "DRIK_BALA",
+          "raw_value": 0.0,
+          "normalized_value": 0.0,
+          "unit": "RUPA",
+          "threshold": 0.0,
+          "classification": "ASPECTUAL_STRENGTH",
+          "calculation_rule_id": "P018-DRIK-001",
+          "source_claim_ids": [
+            "VEDA-R2-CLM-000007"
+          ],
+          "runtime_version": "P012_CANONICAL_RUNTIME",
+          "validation_status": "IMPLEMENTED_UNVALIDATED",
+          "interpretation_status": "RESEARCH_REQUIRED"
+        }
+      ],
+      "total": null,
+      "total_raw": 118.5412,
+      "status": "BLOCKED_BY_COMPONENTS",
+      "calculation_version": "P018-R2-SHADBALA-001",
+      "source_claim_ids": [
+        "VEDA-R2-CLM-000001"
+      ],
+      "vimshopaka_total": 16.0
+    }
+  },
+  "astro_score": 12.0,
+  "astro_action": "CAUTION",
+  "computed_date": "2026-12-28",
+  "symbol": "AUTOIND",
+  "exchange": "NSE"
+}
