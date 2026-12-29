@@ -41,6 +41,7 @@ SUMMARY_PATH  = cfg.INTELLIGENCE_DIR / "concall_summary.csv"
 CACHE_PATH    = cfg.INTELLIGENCE_DIR / "concall_seen_ids.json"
 MAX_PER_RUN   = 500
 RECORDS_PER_SYMBOL = 2  # process latest N concall records per symbol
+TIME_BUDGET_S = int(os.environ.get("CONCALL_TIME_BUDGET_S", "600"))
 
 CONCALL_TYPES = {"ANALYST_MEET", "RESULT_UPDATE"}
 
@@ -167,7 +168,14 @@ def run():
     logger.info(f"[ConcallSignal] Processing {len(batch)} records (max {MAX_PER_RUN}/run)")
 
     rows = []
+    started_at = time.monotonic()
     for i, (_, rec) in enumerate(batch.iterrows()):
+        if time.monotonic() - started_at > TIME_BUDGET_S:
+            logger.warning(
+                "[ConcallSignal] Time budget %ss reached after %s/%s records; saving partial progress",
+                TIME_BUDGET_S, i, len(batch),
+            )
+            break
         symbol = str(rec.get("symbol", "")).upper().strip()
         ann_type = str(rec.get("announcement_type", ""))
         title = str(rec.get("title_snippet", "") or "")
@@ -252,8 +260,8 @@ def run():
     capex_yes = (summary["capex_signal"] == "YES").sum()
     raised = (summary["guidance_direction"] == "RAISED").sum()
 
-    print(f"\n[ConcallSignal] Phase F concall intelligence complete")
-    print(f"  Records processed  : {len(batch)}")
+    print("\n[ConcallSignal] Phase F concall intelligence complete")
+    print(f"  Records processed  : {len(rows)}")
     print(f"  Symbols with signal: {len(summary)}")
     print(f"  Bullish / Bearish  : {bull} / {bear}")
     print(f"  Guidance raised    : {raised}")

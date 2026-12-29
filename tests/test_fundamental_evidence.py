@@ -55,6 +55,31 @@ def test_contract_separates_period_filing_retrieval_and_legacy_roe(monkeypatch):
     assert result["observations"]["valuation_label"]["limitations"]
 
 
+def test_rebuilt_valuation_roe_is_trusted_with_basis(monkeypatch):
+    frames = {
+        "quarterly_results": _quarters(),
+        "extended_financials": pd.DataFrame(
+            [{"symbol": "TEST", "roce_pct": 12.0, "opm_pct": 8.0, "as_of_date": "2026-09-30"}]
+        ),
+        "valuation_scores": pd.DataFrame(
+            [{
+                "symbol": "TEST", "pe_ratio": 18.0, "roe_pct": 22.0,
+                "net_margin_pct": 7.0, "roe_basis": "TTM_ATTRIBUTABLE_PAT/PERIOD_EQUITY",
+                "pe_basis": "PRICE/TTM_EPS_ADJUSTED", "as_of_date": "2026-09-30",
+                "valuation_label": "FAIR_VALUE",
+            }]
+        ),
+    }
+    monkeypatch.setattr(evidence.data_loader, "get", lambda name: frames.get(name))
+    monkeypatch.setattr(evidence, "_load_master", lambda symbol: {"sector_platform": "IT"})
+    evidence._local_frame.cache_clear()
+    result = evidence.build_fundamental_evidence("TEST", today=date(2026, 10, 1))
+    roe = result["observations"]["roe_pct"]
+    assert roe["status"] == "AVAILABLE"
+    assert roe["value"] == 22.0
+    assert roe["direct_or_derived"] == "DERIVED_FROM_QUARTERLY_AND_BALANCE_SHEET"
+
+
 def test_financial_sector_metrics_carry_applicability_limitation(monkeypatch):
     frames = {
         "quarterly_results": _quarters(4),

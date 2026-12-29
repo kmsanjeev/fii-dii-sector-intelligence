@@ -37,6 +37,7 @@ import math
 import requests
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
 from pathlib import Path
 from typing import Optional
 import pandas as pd
@@ -49,12 +50,16 @@ from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
 from engines.common.run_progress import emit_progress
+from engines.fundamentals import integrated_filings as integrated
+from engines.fundamentals.integrated_filings import parse_date as _parse_iso
+from engines.fundamentals.ca_adjust import cumulative_factor
 
 logger = get_logger(__name__)
 
 RESULTS_DIR     = cfg.NSE_DIR / "results"
 OUTPUT_PATH     = RESULTS_DIR / "extended_financials.csv"
 RAW_CACHE_PATH  = RESULTS_DIR / "extended_quarterly_raw.csv"
+INTEGRATED_RAW_PATH = RESULTS_DIR / "integrated_quarterly_raw.csv"
 QR_PATH         = RESULTS_DIR / "quarterly_results.csv"
 RECOVERY_QUEUE  = cfg.NSE_DIR / "recovery_queue.csv"
 
@@ -190,78 +195,71 @@ class ExtendedFinancialsEngine:
         max_windows: Optional[int] = None,
         use_cached_raw: bool = True,
         use_yfinance_bs: bool = True,
+        symbols: set[str] | None = None,
     ):
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         self.backfill        = backfill
         self.max_windows     = max_windows
         self.use_cached_raw  = use_cached_raw
         self.use_yfinance_bs = use_yfinance_bs
+        self.symbols = {s.strip().upper() for s in symbols} if symbols else None
         self.recovery: list[dict] = []
 
     def run(self) -> bool:
-        logger.info("[ExtendedFinancials] Phase 15B start")
+        logger.info("[ExtendedFinancials] Phase 15B start (FIX-08 rebuild)")
 
-        # Determine which windows to fetch (skip already-cached if use_cached_raw)
-        raw_df = self._load_raw_cache() if (self.use_cached_raw and RAW_CACHE_PATH.exists()) else pd.DataFrame()
-        done_labels: set = set(raw_df["window_label"].dropna().unique()) if not raw_df.empty else set()
+        raw_df = self._load_raw_cache() if self.use_cached_raw else pd.DataFrame()
+        # If the integrated sidecar is absent, pull the latest official
+        # integrated windows directly (financial results engine normally
+        # populates the sidecar first in the pipeline).
+        has_integrated = (
+            not raw_df.empty
+            and "source" in raw_df.columns
+            and raw_df["source"].astype(str).str.contains("integrated", case=False, na=False).any()
+        )
+        if not has_integrated and not self.backfill:
+            try:
+                wins = integrated.generate_integrated_windows()
+                if self.max_windows:
+                    wins = wins[-self.max_windows:]
+                else:
+                    wins = wins[-2:]
+                fetched = integrated.fetch_integrated_rows(wins, symbols=self.symbols)
+                if fetched:
+                    raw_df = self._merge_raw_frames(pd.DataFrame(fetched), raw_df)
+                    has_integrated = True
+            except Exception as exc:
+                logger.warning("[ExtendedFinancials] Integrated fetch failed: %s", exc)
 
-        windows = FILING_WINDOWS_BS + (FILING_WINDOWS_HIST if self.backfill else [])
-        if self.max_windows:
-            windows = windows[: self.max_windows]
-
+        qr_df = self._load_qr()
         phases_total = 3 if self.use_yfinance_bs else 2
-        todo = [w for w in windows if w[2] not in done_labels]
-        total_todo = len(todo)
+        emit_progress(
+            phase="Filing windows", phase_index=1, phases_total=phases_total,
+            done=1, total=1, unit="window",
+            label="integrated XBRL sidecar" if has_integrated else "legacy cache",
+            detail=f"{0 if raw_df is None or raw_df.empty else raw_df['symbol'].nunique()} symbols",
+        )
 
-        def _emit_fetch(done: int, label) -> None:
-            emit_progress(
-                phase="Filing windows", phase_index=1, phases_total=phases_total,
-                done=done, total=total_todo, unit="window", label=label,
-                detail="backfill + current windows" if self.backfill else "current windows",
-            )
-
-        _emit_fetch(0, todo[0][2] if todo else None)
-
-        # Fetch per-window and save incrementally (safe against mid-run interruption)
-        any_new = False
-        processed = 0
-        for window in windows:
-            label = window[2]
-            if label in done_labels:
-                logger.info(f"[ExtendedFinancials] Skipping {label} (cached)")
-                continue
-            _emit_fetch(processed, label)
-            rows = self._fetch_xbrl_windows([window], skip_labels=set())
-            if not rows:
-                processed += 1
-                _emit_fetch(processed, label)
-                continue
-            any_new = True
-            new_df = pd.DataFrame(rows)
-            raw_df = pd.concat([raw_df, new_df], ignore_index=True) if not raw_df.empty else new_df
-            raw_df = raw_df.drop_duplicates(subset=["symbol", "date_end", "window_label"])
-            # Save after each window (incremental)
-            tmp = RAW_CACHE_PATH.with_suffix(".tmp")
-            raw_df.to_csv(tmp, index=False)
-            shutil.move(str(tmp), str(RAW_CACHE_PATH))
-            done_labels.add(label)
-            processed += 1
-            logger.info(f"[ExtendedFinancials] {label} saved. Cache: {len(raw_df)} rows, {raw_df['symbol'].nunique()} symbols")
-            _emit_fetch(processed, label)
-
-        _emit_fetch(total_todo, todo[-1][2] if todo else None)
-
-        if not any_new:
-            logger.info("[ExtendedFinancials] No new balance sheet data fetched; using cached raw")
+        # Legacy XBRL fetch is only used for explicit backfill/full-refresh runs.
+        if (self.backfill or self.max_windows) and self.use_cached_raw is False:
+            legacy_windows = FILING_WINDOWS_BS + (FILING_WINDOWS_HIST if self.backfill else [])
+            if self.max_windows:
+                legacy_windows = legacy_windows[: self.max_windows]
+            rows = self._fetch_xbrl_windows(legacy_windows, skip_labels=set())
+            if rows:
+                raw_df = self._merge_raw_frames(pd.DataFrame(rows), raw_df)
+        elif (self.backfill or self.max_windows) and self.use_cached_raw and not has_integrated:
+            legacy_windows = FILING_WINDOWS_BS + (FILING_WINDOWS_HIST if self.backfill else [])
+            if self.max_windows:
+                legacy_windows = legacy_windows[: self.max_windows]
+            rows = self._fetch_xbrl_windows(legacy_windows, skip_labels=set())
+            if rows:
+                raw_df = self._merge_raw_frames(pd.DataFrame(rows), raw_df)
 
         if raw_df.empty:
             logger.warning("[ExtendedFinancials] No raw data available — aborting")
             return False
 
-        # Load existing quarterly_results.csv (for eps + revenue history)
-        qr_df = self._load_qr()
-
-        # Aggregate per symbol
         emit_progress(
             phase="Aggregate metrics", phase_index=2, phases_total=phases_total,
             done=0, total=0, unit="step", detail="OPM, ROCE, book value, sales growth",
@@ -270,31 +268,46 @@ class ExtendedFinancialsEngine:
         if not out_rows:
             logger.warning("[ExtendedFinancials] Aggregation produced no rows")
             return False
-
         out_df = pd.DataFrame(out_rows).sort_values("symbol")
-        if out_df.empty:
-            return False
 
-        # Phase 15B-YF: augment with yfinance balance sheet for ROCE + Book Value
         if self.use_yfinance_bs:
             emit_progress(
                 phase="yfinance balance sheet", phase_index=3, phases_total=phases_total,
-                done=0, total=0, unit="step", detail="ROCE + book value augment",
+                done=0, total=0, unit="step", detail="fill missing ROCE + book value",
             )
             out_df = self._augment_yfinance_bs(out_df)
 
-        # Atomic save
         tmp = OUTPUT_PATH.with_suffix(".tmp")
         out_df.to_csv(tmp, index=False)
         shutil.move(str(tmp), str(OUTPUT_PATH))
-
         if self.recovery:
             self._save_recovery()
-
-        logger.info(
-            f"[ExtendedFinancials] Complete: {len(out_df)} symbols -> {OUTPUT_PATH}"
-        )
+        logger.info("[ExtendedFinancials] Complete: %s symbols -> %s", len(out_df), OUTPUT_PATH)
         return True
+
+    def _merge_raw_frames(self, primary: pd.DataFrame, secondary: pd.DataFrame) -> pd.DataFrame:
+        frames = []
+        if primary is not None and not primary.empty:
+            frames.append(primary)
+        if secondary is not None and not secondary.empty:
+            frames.append(secondary)
+        if not frames:
+            return pd.DataFrame()
+        df = pd.concat(frames, ignore_index=True)
+        df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+        df["date_end"] = df["date_end"].map(_parse_iso)
+        df = df[df["date_end"] != ""].copy()
+        if df.empty:
+            return df
+        if "source" not in df.columns:
+            df["source"] = ""
+        # primary wins on duplicate (symbol, date_end)
+        df["_order"] = 0
+        df.loc[df.index < len(primary), "_order"] = 1
+        df = df.sort_values(["symbol", "date_end", "_order"], kind="mergesort")
+        df = df.drop_duplicates(subset=["symbol", "date_end"], keep="last").drop(columns=["_order"])
+        df["_date"] = pd.to_datetime(df["date_end"], errors="coerce")
+        return df.reset_index(drop=True)
 
     # -------------------------------------------------------------------------
     # XBRL fetch
@@ -447,111 +460,285 @@ class ExtendedFinancialsEngine:
     # -------------------------------------------------------------------------
 
     def _aggregate(self, raw_df: pd.DataFrame, qr_df: Optional[pd.DataFrame]) -> list:
+        raw_df = raw_df.copy()
+        raw_df["symbol"] = raw_df["symbol"].astype(str).str.strip().str.upper()
+        raw_df["date_end"] = raw_df["date_end"].map(_parse_iso)
+        raw_df = raw_df[raw_df["date_end"] != ""].copy()
         raw_df["_date"] = pd.to_datetime(raw_df["date_end"], errors="coerce")
-        symbols = sorted(raw_df["symbol"].dropna().unique())
-        logger.info(f"[ExtendedFinancials] Aggregating {len(symbols)} symbols")
 
+        # Symbols that only exist in quarterly_results (e.g. yfinance fallback
+        # rows for MCX) still need an extended row carrying fresh as_of_date.
+        if qr_df is not None and not qr_df.empty and "symbol" in qr_df.columns:
+            q = qr_df.copy()
+            q["symbol"] = q["symbol"].astype(str).str.strip().str.upper()
+            q["date_end"] = q["date_end"].map(_parse_iso)
+            missing_syms = sorted(set(q["symbol"]) - set(raw_df["symbol"]))
+            if missing_syms:
+                add = q[q["symbol"].isin(missing_syms)].copy()
+                add["source"] = add.get("source", "quarterly_results")
+                raw_df = pd.concat([raw_df, add], ignore_index=True)
+                raw_df["_date"] = pd.to_datetime(raw_df["date_end"], errors="coerce")
+        raw_df = raw_df.drop_duplicates(subset=["symbol", "date_end"], keep="last")
+        symbols = sorted(raw_df["symbol"].dropna().unique())
+        logger.info("[ExtendedFinancials] Aggregating %s symbols", len(symbols))
+
+        raw_keep = [
+            "symbol", "_date", "date_end", "standalone_or_consolidated", "filing_date", "source",
+            "revenue_cr", "net_profit_cr", "net_profit_attributable_cr", "pbt_cr",
+            "pbt_before_exceptional_cr", "other_income_cr", "regulatory_deferral_cr",
+            "finance_costs_cr", "depreciation_cr", "total_assets_cr", "current_liab_cr",
+            "total_equity_cr", "equity_share_capital_cr", "equity_capital_cr",
+            "other_equity_cr", "borrowings_cr", "shares_cr", "eps",
+        ]
+        raw_df = raw_df[[c for c in raw_keep if c in raw_df.columns]]
+        raw_groups = {
+            sym: grp.sort_values("_date", kind="mergesort")
+            for sym, grp in raw_df.groupby("symbol", sort=False)
+        }
+        qr_groups: dict = {}
+        if qr_df is not None and not qr_df.empty and "symbol" in qr_df.columns:
+            qr_keep = [
+                "symbol", "_date", "date_end", "standalone_or_consolidated",
+                "filing_date", "source", "revenue_cr", "net_profit_cr",
+                "net_profit_attributable_cr", "eps", "shares_cr",
+            ]
+            qtmp = qr_df[[c for c in qr_keep if c in qr_df.columns]].copy()
+            qtmp["symbol"] = qtmp["symbol"].astype(str).str.strip().str.upper()
+            qr_groups = {
+                sym: grp.copy()
+                for sym, grp in qtmp.groupby("symbol", sort=False)
+            }
         rows = []
         for sym in symbols:
-            sym_raw = raw_df[raw_df["symbol"] == sym].sort_values("_date")
-            sym_qr  = (qr_df[qr_df["symbol"].str.upper() == sym].copy()
-                       if qr_df is not None and "symbol" in qr_df.columns
-                       else pd.DataFrame())
-
+            sym_raw = raw_groups.get(sym)
+            if sym_raw is None or sym_raw.empty:
+                continue
+            sym_qr = qr_groups.get(sym, pd.DataFrame())
             row = self._compute_symbol(sym, sym_raw, sym_qr)
             if row:
                 rows.append(row)
-
         return rows
 
     def _compute_symbol(self, sym: str, sym_raw: pd.DataFrame, sym_qr: pd.DataFrame) -> Optional[dict]:
         if sym_raw.empty:
             return None
+        sym_raw = sym_raw.copy()
+        if "_date" not in sym_raw.columns or sym_raw["_date"].isna().all():
+            sym_raw["_date"] = pd.to_datetime(sym_raw["date_end"], errors="coerce")
+        sym_raw = (
+            sym_raw.dropna(subset=["_date"])
+            .sort_values("_date", kind="mergesort")
+            .drop_duplicates(subset=["date_end"], keep="last")
+        )
+        if sym_raw.empty:
+            return None
+        for col in (
+            "revenue_cr", "net_profit_cr", "net_profit_attributable_cr", "pbt_cr",
+            "pbt_before_exceptional_cr", "other_income_cr", "regulatory_deferral_cr",
+            "finance_costs_cr", "depreciation_cr", "total_assets_cr", "current_liab_cr",
+            "total_equity_cr", "equity_share_capital_cr", "other_equity_cr",
+            "borrowings_cr", "shares_cr", "eps",
+        ):
+            if col in sym_raw.columns:
+                sym_raw[col] = pd.to_numeric(sym_raw[col], errors="coerce")
 
-        out: dict = {
-            "symbol":                sym,
-            "opm_pct":               None,
-            "roce_pct":              None,
-            "book_value_per_share":  None,
-            "total_equity_cr":       None,
-            "equity_share_capital_cr": None,
-            "capital_employed_cr":   None,
-            "ebitda_cr_latest":      None,
-            "ebit_cr_latest":        None,
-            "sales_growth_cagr_pct": None,
-            "sales_growth_years":    None,
-            "as_of_date":            str(sym_raw["_date"].max())[:10],
-            "data_quarters":         len(sym_raw),
-        }
+        chosen_basis = None
+        if "standalone_or_consolidated" in sym_raw.columns:
+            bases = sym_raw["standalone_or_consolidated"].astype(str).str.strip()
+            valid_bases = bases[bases.ne("") & bases.str.lower().ne("nan")]
+            if not valid_bases.empty:
+                chosen_basis = valid_bases.iloc[-1]
+                filtered = sym_raw[bases == chosen_basis]
+                if not filtered.empty:
+                    sym_raw = filtered.copy()
+        sym_raw = (
+            sym_raw.sort_values("_date", kind="mergesort")
+            .drop_duplicates(subset=["date_end"], keep="last")
+        )
+        qr_for_sym = sym_qr
+        if (
+            qr_for_sym is not None and not qr_for_sym.empty
+            and "standalone_or_consolidated" in qr_for_sym.columns and chosen_basis
+        ):
+            qb = qr_for_sym["standalone_or_consolidated"].astype(str).str.strip()
+            if (qb == chosen_basis).any():
+                qr_for_sym = qr_for_sym[qb == chosen_basis].copy()
 
         latest = sym_raw.iloc[-1]
+        out: dict = {
+            "symbol": sym,
+            "opm_pct": None,
+            "roce_pct": None,
+            "book_value_per_share": None,
+            "total_equity_cr": None,
+            "equity_share_capital_cr": None,
+            "capital_employed_cr": None,
+            "ebitda_cr_latest": None,
+            "ebit_cr_latest": None,
+            "sales_growth_cagr_pct": None,
+            "sales_growth_years": None,
+            "as_of_date": latest["_date"].date().isoformat(),
+            "data_quarters": int(sym_raw["date_end"].nunique()),
+            "basis": chosen_basis or "Consolidated",
+            "balance_sheet_date": None,
+            "shares_cr_current": None,
+        }
 
-        # ── Balance Sheet (latest available) ──────────────────────────────────
-        # Use the most recent row that has balance sheet data
-        bs_rows = sym_raw.dropna(subset=["total_assets_cr"])
+        # ── Balance Sheet (latest canonical row with assets/equity) ──────────
+        as_of = date.today()
+        bs_rows = pd.DataFrame()
+        if "total_assets_cr" in sym_raw.columns:
+            bs_rows = sym_raw.dropna(subset=["total_assets_cr"])
+        if bs_rows.empty and "total_equity_cr" in sym_raw.columns:
+            bs_rows = sym_raw.dropna(subset=["total_equity_cr"])
+        total_equity = None
         if not bs_rows.empty:
             bs = bs_rows.iloc[-1]
+            bs_date = str(bs.get("date_end") or "")[:10] or None
+            out["balance_sheet_date"] = bs_date
             total_assets = _to_float(bs.get("total_assets_cr"))
-            current_liab  = _to_float(bs.get("current_liab_cr"))
-            equity_cap    = _to_float(bs.get("equity_capital_cr"))
-            other_equity  = _to_float(bs.get("other_equity_cr"))
+            current_liab = _to_float(bs.get("current_liab_cr"))
+            equity_cap = _to_float(bs.get("equity_share_capital_cr"))
+            if equity_cap is None:
+                equity_cap = _to_float(bs.get("equity_capital_cr"))
+            other_equity = _to_float(bs.get("other_equity_cr"))
+            borrowings = _to_float(bs.get("borrowings_cr"))
 
-            if total_assets and current_liab is not None:
-                cap_employed = total_assets - current_liab
-                out["capital_employed_cr"] = round(cap_employed, 2) if cap_employed > 0 else None
-
-            total_equity = None
-            if equity_cap is not None and other_equity is not None:
-                total_equity = equity_cap + other_equity
-            elif other_equity is not None:
+            total_equity = _to_float(bs.get("total_equity_cr"))
+            if (total_equity is None or total_equity <= 0) and equity_cap is not None and other_equity is not None:
+                computed = equity_cap + other_equity
+                if computed > 0:
+                    total_equity = computed
+            elif total_equity is None and other_equity is not None and other_equity > 0:
                 total_equity = other_equity
+            if total_equity is not None and total_equity > 0:
+                out["total_equity_cr"] = round(total_equity, 2)
+            if equity_cap is not None and equity_cap > 0:
+                out["equity_share_capital_cr"] = round(equity_cap, 2)
 
-            if total_equity is not None:
-                out["total_equity_cr"]       = round(total_equity, 2)
-                out["equity_share_capital_cr"] = round(equity_cap, 2) if equity_cap else None
+            ce_asset = None
+            if total_assets and total_assets > 0 and current_liab is not None:
+                candidate = total_assets - current_liab
+                if candidate > 0:
+                    ce_asset = candidate
+            ce_funding = None
+            if total_equity and total_equity > 0 and borrowings is not None:
+                candidate = total_equity + borrowings
+                if candidate > 0:
+                    ce_funding = candidate
+            cap_employed = ce_funding if ce_funding is not None else ce_asset
+            if cap_employed is not None:
+                out["capital_employed_cr"] = round(cap_employed, 2)
 
-        # ── OPM (Operating Profit Margin) ─────────────────────────────────────
-        # Use latest quarter with PBT + FinanceCosts + Depreciation all available
-        pl_rows = sym_raw.dropna(subset=["pbt_cr", "revenue_cr"])
-        if not pl_rows.empty:
-            for _, r in pl_rows.sort_values("_date", ascending=False).iterrows():
-                pbt     = _to_float(r.get("pbt_cr"))
-                fc      = _to_float(r.get("finance_costs_cr"))
-                dep     = _to_float(r.get("depreciation_cr"))
-                rev     = _to_float(r.get("revenue_cr"))
-                if pbt is None or rev is None or rev <= 0:
-                    continue
-                # EBITDA = PBT + FinanceCosts + Depreciation
-                ebitda = pbt + (fc or 0.0) + (dep or 0.0)
-                out["ebitda_cr_latest"] = round(ebitda, 4)
-                out["opm_pct"] = round(ebitda / rev * 100, 2)
-                # EBIT = PBT + FinanceCosts (annualized by multiplying quarterly figure by 4)
-                ebit = pbt + (fc or 0.0)
+            # Current-basis share count for book value (adjust actions not yet
+            # reflected at the filing date).
+            shares = None
+            shares_date = None
+            shares_filing = bs.get("filing_date") if not bs_rows.empty else None
+            shares_source = str(bs.get("source", "")).lower() if not bs_rows.empty else ""
+            sh_bs = _to_float(bs.get("shares_cr"))
+            if sh_bs and 0.001 < sh_bs < 100000:
+                shares = sh_bs
+                shares_date = bs_date
+            else:
+                for df_src in (sym_raw, qr_for_sym):
+                    if df_src is None or df_src.empty or "shares_cr" not in df_src.columns:
+                        continue
+                    tmp = df_src.copy()
+                    tmp["_d"] = pd.to_datetime(tmp.get("date_end"), errors="coerce")
+                    for _, r in tmp.sort_values("_d", ascending=False).iterrows():
+                        v = _to_float(r.get("shares_cr"))
+                        if v and 0.001 < v < 100000:
+                            shares = v
+                            shares_date = str(r.get("date_end"))[:10]
+                            shares_filing = r.get("filing_date")
+                            shares_source = str(r.get("source", "")).lower()
+                            break
+                    if shares is not None:
+                        break
+            if shares is None:
+                shares = self._estimate_shares_cr(sym_raw, qr_for_sym)
+                shares_date = bs_date or str(latest.get("date_end"))[:10]
+                shares_filing = latest.get("filing_date")
+                shares_source = str(latest.get("source", "")).lower()
+            if shares and shares > 0:
+                if "yfinance" in shares_source:
+                    factor = 1.0
+                else:
+                    factor = cumulative_factor(
+                        sym, shares_date or bs_date, as_of,
+                        filing_date=shares_filing,
+                    )
+                if factor > 0:
+                    shares_current = shares / factor
+                    if 0.001 < shares_current < 100000:
+                        out["shares_cr_current"] = round(shares_current, 4)
+                        if total_equity and total_equity > 0:
+                            bvps = total_equity / shares_current
+                            if 0 < bvps < 1_000_000:
+                                out["book_value_per_share"] = round(bvps, 2)
+
+        # ── TTM OPM / ROCE (fail closed unless 4 contiguous quarters complete) ─
+        if "revenue_cr" in sym_raw.columns:
+            pl_rows = sym_raw.dropna(subset=["revenue_cr"])
+        else:
+            pl_rows = sym_raw.iloc[0:0]
+        last4 = pl_rows.sort_values("_date", kind="mergesort").drop_duplicates(subset=["date_end"], keep="last").tail(4)
+        contiguous = False
+        if len(last4) == 4:
+            dates = [pd.Timestamp(x).normalize() for x in last4["date_end"]]
+            gaps = [(dates[i + 1] - dates[i]).days for i in range(3)]
+            contiguous = all(80 <= gap <= 100 for gap in gaps)
+
+        if contiguous and all(c in last4.columns for c in ("revenue_cr", "pbt_cr", "finance_costs_cr", "depreciation_cr")):
+            def _complete_sum(col: str, fill_col: str | None = None, default: float | None = None) -> float | None:
+                vals: list[float] = []
+                for _, r in last4.iterrows():
+                    v = _to_float(r.get(col)) if col in r.index else None
+                    if v is None and fill_col and fill_col in r.index:
+                        v = _to_float(r.get(fill_col))
+                    if v is None:
+                        if default is None:
+                            return None
+                        v = default
+                    vals.append(v)
+                return round(float(sum(vals)), 4)
+
+            rev_ttm = _complete_sum("revenue_cr")
+            pbte_ttm = _complete_sum("pbt_before_exceptional_cr", fill_col="pbt_cr")
+            fc_ttm = _complete_sum("finance_costs_cr")
+            dep_ttm = _complete_sum("depreciation_cr")
+            oi_ttm = _complete_sum("other_income_cr", default=0.0)
+            # Regulatory deferral charges reduce operating profit; positive
+            # credits (over-recovery) are not treated as operating margin.
+            reg_vals = []
+            for _, r in last4.iterrows():
+                rv = _to_float(r.get("regulatory_deferral_cr")) if "regulatory_deferral_cr" in r.index else None
+                reg_vals.append(min(rv, 0.0) if rv is not None else 0.0)
+            reg_ttm = round(float(sum(reg_vals)), 4)
+            if (
+                rev_ttm and rev_ttm > 0 and pbte_ttm is not None
+                and fc_ttm is not None and dep_ttm is not None
+                and oi_ttm is not None and reg_ttm is not None
+            ):
+                ebitda = pbte_ttm + fc_ttm + dep_ttm - oi_ttm + reg_ttm
+                ebit = pbte_ttm + fc_ttm - oi_ttm + reg_ttm
+                opm = round(ebitda / rev_ttm * 100, 2)
+                if -100.0 <= opm <= 200.0:
+                    out["ebitda_cr_latest"] = round(ebitda, 4)
+                    out["opm_pct"] = opm
                 out["ebit_cr_latest"] = round(ebit, 4)
-                break
-
-        # ── ROCE ─────────────────────────────────────────────────────────────
-        if out["ebit_cr_latest"] is not None and out["capital_employed_cr"]:
-            cap_emp = out["capital_employed_cr"]
-            if cap_emp > 0:
-                # Annualise quarterly EBIT (×4) / Capital Employed
-                roce = out["ebit_cr_latest"] * 4 / cap_emp * 100
-                out["roce_pct"] = round(roce, 2)
-
-        # ── Book Value per Share ───────────────────────────────────────────────
-        total_equity_cr = out.get("total_equity_cr")
-        if total_equity_cr is not None and total_equity_cr > 0:
-            # Get shares outstanding from eps in raw data (latest with eps + net_profit_cr)
-            shares_cr = self._estimate_shares_cr(sym_raw, sym_qr)
-            if shares_cr and shares_cr > 0:
-                bvps = total_equity_cr * 1e7 / (shares_cr * 1e7)  # = total_equity_cr / shares_cr
-                out["book_value_per_share"] = round(bvps, 2)
+                cap_emp = out.get("capital_employed_cr")
+                if cap_emp and cap_emp > 0:
+                    roce = round(ebit / cap_emp * 100, 2)
+                    if -100.0 <= roce <= 300.0:
+                        out["roce_pct"] = roce
 
         # ── Sales Growth CAGR ─────────────────────────────────────────────────
         growth_result = self._compute_sales_growth(sym_raw, sym_qr)
         if growth_result:
             out["sales_growth_cagr_pct"] = growth_result["cagr_pct"]
-            out["sales_growth_years"]    = growth_result["years"]
+            out["sales_growth_years"] = growth_result["years"]
 
         return out
 
@@ -570,7 +757,16 @@ class ExtendedFinancialsEngine:
             logger.warning("[ExtendedFinancials] yfinance not installed; skipping BS augment")
             return out_df
 
-        symbols = out_df["symbol"].tolist()
+        # Only augment rows still missing balance-sheet equity/book value; never
+        # overwrite freshly parsed official XBRL values.
+        missing_mask = out_df["total_equity_cr"].isna()
+        symbols = out_df.loc[missing_mask, "symbol"].astype(str).str.upper().tolist()
+        if self.symbols:
+            symbols = [s for s in symbols if s in self.symbols]
+        symbols = symbols[:50]
+        if not symbols:
+            logger.info("[ExtendedFinancials] yfinance BS augment not needed (all equity populated)")
+            return out_df
         n_workers = min(cfg.MAX_CONCURRENCY, 6)
         logger.info(f"[ExtendedFinancials] yfinance BS augment: {len(symbols)} symbols, {n_workers} workers")
 
@@ -650,69 +846,83 @@ class ExtendedFinancialsEngine:
             eq = bs.get("equity_cr")
             sh = bs.get("shares_cr")
             cap_emp = bs.get("cap_employed_cr")
-            if eq is not None and eq > 0:
+            if (row.get("total_equity_cr") is None or _to_float(row.get("total_equity_cr")) in (None, 0)) and eq is not None and eq > 0:
                 row["total_equity_cr"] = eq
                 if sh and sh > 0:
                     row["book_value_per_share"] = round(eq / sh, 2)
-                elif row.get("shares_outstanding_cr") and float(row["shares_outstanding_cr"] or 0) > 0:
-                    row["book_value_per_share"] = round(eq / float(row["shares_outstanding_cr"]), 2)
-            if cap_emp and cap_emp > 0:
+            if row.get("capital_employed_cr") is None and cap_emp and cap_emp > 0:
                 row["capital_employed_cr"] = cap_emp
-                ebit = row.get("ebit_cr_latest")
-                if ebit and float(ebit or 0) != 0:
-                    row["roce_pct"] = round(float(ebit) * 4 / cap_emp * 100, 2)
+                ebit = _to_float(row.get("ebit_cr_latest"))
+                if ebit:
+                    roce = round(float(ebit) / cap_emp * 100, 2)
+                    if -100 <= roce <= 300:
+                        row["roce_pct"] = roce
             return row
 
         out_df = out_df.apply(_enrich, axis=1)
         return out_df
 
     def _estimate_shares_cr(self, sym_raw: pd.DataFrame, sym_qr: pd.DataFrame) -> Optional[float]:
-        """Estimate shares outstanding (in crores) from eps + net_profit_cr."""
+        """Estimate shares outstanding (crores) from XBRL share capital or EPS/PAT."""
         for df in [sym_raw, sym_qr]:
-            if df.empty:
+            if df is None or df.empty:
                 continue
             sort_col = "_date" if "_date" in df.columns else df.columns[0]
             df_sorted = df.sort_values(sort_col, ascending=False)
+            if "shares_cr" in df.columns:
+                for _, r in df_sorted.iterrows():
+                    shares = _to_float(r.get("shares_cr"))
+                    if shares and 0.001 < shares < 100000:
+                        return shares
             for _, r in df_sorted.iterrows():
                 eps = _to_float(r.get("eps"))
                 pat = _to_float(r.get("net_profit_cr"))
                 if eps and pat and eps != 0 and pat != 0:
-                    shares_cr = abs(pat * 1e7 / eps) / 1e7
-                    if 0.001 < shares_cr < 10000:  # sanity range (0.001Cr to 10000Cr shares)
+                    shares_cr = abs(pat / eps)
+                    if 0.001 < shares_cr < 100000:
                         return shares_cr
         return None
 
     def _compute_sales_growth(self, sym_raw: pd.DataFrame, sym_qr: pd.DataFrame) -> Optional[dict]:
         """Compute best-available revenue CAGR across all available quarterly data."""
-        # Build combined revenue series (prefer sym_qr which has more history)
-        rev_data: list[tuple] = []  # (date, revenue_cr)
+        # Build revenue series from a single canonical reporting basis.
+        def _single_basis(df: Optional[pd.DataFrame]) -> pd.DataFrame:
+            if df is None or df.empty:
+                return pd.DataFrame()
+            out = df.copy()
+            if "standalone_or_consolidated" in out.columns:
+                bases = out["standalone_or_consolidated"].astype(str).str.upper()
+                cons = out[bases.str.contains("CONSOL", na=False)]
+                if not cons.empty:
+                    out = cons
+                else:
+                    stand = out[bases.str.contains("STAND", na=False)]
+                    if not stand.empty:
+                        out = stand
+            return out
 
-        for df in [sym_qr, sym_raw]:
+        rev_data: list[tuple] = []  # (date, revenue_cr)
+        for df in (_single_basis(sym_qr), _single_basis(sym_raw)):
             if df.empty:
                 continue
-            date_col = "_date" if "_date" in df.columns else None
-            if date_col is None:
-                for _, r in df.iterrows():
+            for _, r in df.iterrows():
+                dt = r.get("_date") if "_date" in df.columns else None
+                if dt is None or pd.isna(dt):
                     dt = pd.to_datetime(r.get("date_end"), errors="coerce")
-                    rev = _to_float(r.get("revenue_cr"))
-                    if pd.notna(dt) and rev and rev > 0:
-                        rev_data.append((dt, rev))
-            else:
-                for _, r in df.iterrows():
-                    dt = r.get("_date")
-                    rev = _to_float(r.get("revenue_cr"))
-                    if pd.notna(dt) and rev and rev > 0:
-                        rev_data.append((dt, rev))
+                rev = _to_float(r.get("revenue_cr"))
+                if pd.notna(dt) and rev and rev > 0:
+                    rev_data.append((dt, rev))
+            if rev_data:
+                break
 
         if not rev_data:
             return None
 
-        # Deduplicate by date (take max revenue if duplicates)
+        # Deduplicate by date (keep last row for the period).
         rev_map: dict = {}
         for dt, rev in rev_data:
             key = str(dt)[:10]
-            if key not in rev_map or rev > rev_map[key][1]:
-                rev_map[key] = (dt, rev)
+            rev_map[key] = (dt, rev)
 
         sorted_rev = sorted(rev_map.values(), key=lambda x: x[0])
         if len(sorted_rev) < 2:
@@ -737,14 +947,27 @@ class ExtendedFinancialsEngine:
     # -------------------------------------------------------------------------
 
     def _load_raw_cache(self) -> pd.DataFrame:
-        try:
-            df = pd.read_csv(RAW_CACHE_PATH, low_memory=False)
-            df["_date"] = pd.to_datetime(df["date_end"], errors="coerce")
-            logger.info(f"[ExtendedFinancials] Loaded raw cache: {len(df)} rows")
-            return df
-        except Exception as e:
-            logger.warning(f"[ExtendedFinancials] Could not load raw cache: {e}")
+        legacy = pd.DataFrame()
+        integrated_df = pd.DataFrame()
+        if RAW_CACHE_PATH.exists():
+            try:
+                legacy = pd.read_csv(RAW_CACHE_PATH, low_memory=False)
+            except Exception as e:
+                logger.warning("[ExtendedFinancials] Could not load legacy raw cache: %s", e)
+        if INTEGRATED_RAW_PATH.exists():
+            try:
+                integrated_df = pd.read_csv(INTEGRATED_RAW_PATH, low_memory=False)
+            except Exception as e:
+                logger.warning("[ExtendedFinancials] Could not load integrated raw cache: %s", e)
+        if legacy.empty and integrated_df.empty:
             return pd.DataFrame()
+        # Official integrated rows take precedence over legacy rows for same period.
+        merged = self._merge_raw_frames(integrated_df, legacy)
+        logger.info(
+            "[ExtendedFinancials] Loaded raw cache: %s rows (%s integrated, %s legacy)",
+            len(merged), len(integrated_df), len(legacy),
+        )
+        return merged
 
     def _load_qr(self) -> Optional[pd.DataFrame]:
         if not QR_PATH.exists():
@@ -783,19 +1006,29 @@ def main():
     ap.add_argument("--no-cache",        action="store_true", help="Ignore cached raw data (re-fetch everything)")
     ap.add_argument("--agg-only",        action="store_true", help="Skip XBRL fetch; re-aggregate from cached raw")
     ap.add_argument("--no-yfinance-bs",  action="store_true", help="Skip yfinance balance sheet augmentation")
+    ap.add_argument("--symbols-file", type=Path, default=None,
+                    help="Optional CSV with a symbol column (targeted rebuild)")
+    ap.add_argument("--symbols", default=None,
+                    help="Optional comma-separated symbols (targeted rebuild)")
     args = ap.parse_args()
+
+    symbols = None
+    if args.symbols_file:
+        symbols = set(pd.read_csv(args.symbols_file)["symbol"].astype(str).str.strip().str.upper())
+    elif args.symbols:
+        symbols = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
 
     engine = ExtendedFinancialsEngine(
         backfill=args.backfill,
         max_windows=args.windows,
         use_cached_raw=not args.no_cache,
         use_yfinance_bs=not args.no_yfinance_bs,
+        symbols=symbols,
     )
 
     if args.agg_only:
-        # Re-aggregate from existing raw cache, then optionally augment with yfinance BS
         raw_df = engine._load_raw_cache()
-        qr_df  = engine._load_qr()
+        qr_df = engine._load_qr()
         if raw_df.empty:
             print("[ERROR] No raw cache found. Run without --agg-only first.")
             sys.exit(1)

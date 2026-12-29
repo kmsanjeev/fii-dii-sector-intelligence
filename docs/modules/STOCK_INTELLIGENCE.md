@@ -1,5 +1,5 @@
 # STOCK INTELLIGENCE
-## Capital Flow Intelligence Platform | Updated 2026-06-30
+## Capital Flow Intelligence Platform | Updated 2026-12-28
 
 ---
 
@@ -98,3 +98,23 @@ Results (2026-06-30):
 | Institutional deals | institutional_deal_signals.csv | inst_net_value_cr | LIVE 2026-06-29 |
 | Corporate confidence | corporate_confidence_scores.csv | confidence_score_12m | LIVE 2026-06-29 |
 | Market regime | participant_intelligence.csv | Market_Regime | LIVE 2026-06-29 |
+
+
+---
+
+# 2026-12-28 — REIT/InvIT Coverage & Portfolio Overlays
+
+- **Price history:** `HISTORY_SERIES = {"EQ", "RR", "IV"}` in `engines/common/config.py`;
+  acquisition and `stock_history_builder` retain REIT (`RR`) / InvIT (`IV`) series.
+  Backfilled 2026 raw + adjusted bhavcopy (252 sessions) and 19 trust parquet histories.
+- **Intelligence inclusion:** technical, key levels, price momentum, bull-run
+  probability, ML feature matrix and `ml_scores_combined.csv` now include RR/IV symbols
+  using classification v5; refreshed engine outputs.
+- **Portfolio/sync overlays:** sector fallback uses classification v5; preferred combined
+  ML scores; stock API includes `cmp_close_inr`. Key levels Long SL / Target 1 / Target 2
+  coverage reached 225/233.
+- **Live result:** Dhan's six REIT/InvIT holdings (EMBASSY, MINDSPACE, BIRET, NXST, KRT,
+  BAGMANE) now show real LTP/value/P&L instead of cost fallback.
+- **Classification note:** canonical classification is now
+  `data/reference/company_classification_v5.csv` (3,119 rows); v4 references in older
+  sections are historical.

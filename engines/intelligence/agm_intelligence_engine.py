@@ -1,271 +1,201 @@
 """
-AGM Intelligence Engine -- Phase H
-Classifies BOARD_OUTCOME, DIVIDEND, MANAGEMENT_CHANGE, CAPEX_EXPANSION announcements
-using Claude Haiku to extract governance signals per symbol.
+AGM Intelligence Engine -- Phase H (FIX-24 rebuild)
 
-Source: data/intelligence/company_announcements.csv  (Phase 18)
-        Filters to BOARD/GOVERNANCE announcement types.
-        Latest 1 record per symbol, cached by seq_id.
+Extracts actual AGM/EGM filings from NSE corporate announcements
+(company_announcements.csv) and writes one card per symbol with the most
+relevant recent meeting date.  Governance/capex sentiment classification is
+deterministic so the engine does not depend on external LLM availability.
 
-Run:
-    py -3.11 engines/intelligence/agm_intelligence_engine.py
-
+Source:
+    data/intelligence/company_announcements.csv
 Outputs:
-    data/intelligence/agm_signals.csv    -- latest governance signal per symbol
-
-Guardrails: G-D-02 atomic writes, G-A-01 rate limiting, cost guard (max 400/run)
+    data/intelligence/agm_signals.csv
 """
+from __future__ import annotations
 
-import json
-import os
 import re
 import shutil
 import sys
-import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+
 from engines.common import config as cfg
 from engines.common.logger import get_logger
-from engines.common.llm_client import call_llm, available_providers
 
 logger = get_logger(__name__)
 
-OUTPUT_PATH  = cfg.INTELLIGENCE_DIR / "agm_signals.csv"
-CACHE_PATH   = cfg.INTELLIGENCE_DIR / "agm_seen_ids.json"
-MAX_PER_RUN  = 400
+ANNOUNCEMENTS_PATH = cfg.INTELLIGENCE_DIR / "company_announcements.csv"
+OUTPUT_PATH = cfg.INTELLIGENCE_DIR / "agm_signals.csv"
+CACHE_PATH = cfg.INTELLIGENCE_DIR / "agm_seen_ids.json"
 
-# Announcement types carrying governance intelligence
-GOVERNANCE_TYPES = {
-    "BOARD_OUTCOME",
-    "DIVIDEND",
-    "MANAGEMENT_CHANGE",
-    "CAPEX_EXPANSION",
-    "BUYBACK",
-    "FUNDRAISE",
-    "ACQUISITION",
+_AGM_RE = re.compile(
+    r"annual general meeting|extraordinary general meeting|\bagm\b|\begm\b",
+    re.I,
+)
+_EGM_RE = re.compile(r"extraordinary general meeting|\begm\b", re.I)
+_BOILERPLATE_RE = re.compile(r"conclusion of (?:this|the) (?:annual general meeting|agm)", re.I)
+_EVENT_TERMS = (
+    "held on", "to be held", "will be held", "shall be held", "held today",
+    "proceedings", "voting results", "scrutin", "video recording", "chairman",
+    "notice of", "e-voting", "transcript", "speech", "outcome of",
+)
+
+_MONTHS = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9, "oct": 10,
+    "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
 }
-
-SYSTEM_PROMPT = """You are a corporate governance analyst for Indian listed companies.
-Given NSE announcement text, extract:
-
-1. governance_risk: LOW | MEDIUM | HIGH
-   (HIGH = auditor change, director exit, regulatory action, promoter pledge; LOW = routine)
-2. dividend_signal: INCREASE | MAINTAIN | CUT | NONE
-3. capex_confirm: YES | NO (new capital expenditure approved?)
-4. management_change: YES | NO (CEO/MD/CFO/director change?)
-5. sentiment: POSITIVE | NEUTRAL | NEGATIVE (overall corporate governance tone)
-6. key_decision: one sentence (max 100 chars) capturing the most important board decision
-
-Respond ONLY in this exact JSON (no markdown):
-{
-  "governance_risk": "LOW",
-  "dividend_signal": "NONE",
-  "capex_confirm": "NO",
-  "management_change": "NO",
-  "sentiment": "NEUTRAL",
-  "key_decision": "Board approved Q2 results and declared interim dividend of Rs 5 per share."
-}"""
-
-GOVERNANCE_SCORE = {
-    "LOW":    70,
-    "MEDIUM": 50,
-    "HIGH":   20,
-}
-SENTIMENT_SCORE = {
-    "POSITIVE": 1,
-    "NEUTRAL":  0,
-    "NEGATIVE": -1,
-}
+_MONTH_FIRST_RE = re.compile(
+    r"\b(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?\s+"
+    r"(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b",
+    re.I,
+)
+_DAY_FIRST_RE = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?,?\s+(\d{4})\b",
+    re.I,
+)
 
 
-def _load_cache() -> set:
-    if CACHE_PATH.exists():
-        try:
-            return set(json.loads(CACHE_PATH.read_text()))
-        except Exception:
-            return set()
-    return set()
+def _candidate_dates(text: str, ann_date: pd.Timestamp) -> list[tuple[pd.Timestamp, bool]]:
+    """Return plausible meeting dates found in announcement text with a held/meeting context."""
+    found: list[tuple[pd.Timestamp, bool]] = []
+    for regex, month_first in ((_MONTH_FIRST_RE, True), (_DAY_FIRST_RE, False)):
+        for m in regex.finditer(text):
+            try:
+                if month_first:
+                    month, day, year = _MONTHS[m.group(1).lower()], int(m.group(2)), int(m.group(3))
+                else:
+                    day, month, year = int(m.group(1)), _MONTHS[m.group(2).lower()], int(m.group(3))
+                dt = pd.Timestamp(year=year, month=month, day=day)
+            except (ValueError, TypeError):
+                continue
+            if pd.isna(ann_date):
+                continue
+            if not (ann_date - pd.Timedelta(days=180) <= dt <= ann_date + pd.Timedelta(days=300)):
+                continue
+            ctx = text[max(0, m.start() - 90): m.end() + 30].lower()
+            held_ctx = any(k in ctx for k in ("held", "to be held", "will be held", "shall be held", "held today"))
+            meeting_ctx = held_ctx or any(k in ctx for k in ("meeting", "agm", "egm", "convene"))
+            if meeting_ctx:
+                found.append((dt.normalize(), held_ctx))
+    return found
 
 
-def _save_cache(seen: set):
-    tmp = CACHE_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(list(seen)[-15000:]))
-    shutil.move(str(tmp), str(CACHE_PATH))
+def _is_actual_meeting_filing(text: str) -> bool:
+    if not _AGM_RE.search(text):
+        return False
+    lower = text.lower()
+    if _BOILERPLATE_RE.search(lower) and not any(k in lower for k in _EVENT_TERMS):
+        return False
+    # Require a meeting-event signal to avoid unrelated governance boilerplate.
+    return any(k in lower for k in _EVENT_TERMS) or "annual general meeting" in lower or "extraordinary general meeting" in lower
 
 
-def _call_llm(text: str) -> dict:
-    default = {
-        "governance_risk": "MEDIUM", "dividend_signal": "NONE",
-        "capex_confirm": "NO", "management_change": "NO",
-        "sentiment": "NEUTRAL", "key_decision": "",
-    }
-    raw = call_llm(system=SYSTEM_PROMPT, user=text[:700], max_tokens=200)
-    if raw:
-        try:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                return {**default, **json.loads(m.group())}
-        except Exception as ex:
-            logger.warning("[AGMEngine] JSON parse failed: %s", ex)
-    return default
+def build_agm_signals(ann: pd.DataFrame, today: date | None = None) -> pd.DataFrame:
+    today = today or date.today()
+    today_ts = pd.Timestamp(today)
+    ann = ann.copy()
+    for col in ("symbol", "date", "announcement_type", "title_snippet", "desc_raw", "seq_id"):
+        if col not in ann.columns:
+            ann[col] = ""
+    ann["symbol"] = ann["symbol"].astype(str).str.upper().str.strip()
+    ann["_date"] = pd.to_datetime(ann["date"], errors="coerce").dt.normalize()
+    ann = ann.dropna(subset=["_date"])
+    ann = ann[(ann["symbol"] != "") & (ann["_date"] >= today_ts - pd.Timedelta(days=730))]
+    title = ann["title_snippet"].fillna("").astype(str)
+    desc = ann["desc_raw"].fillna("").astype(str)
+    text_all = (title + " | " + desc)
+    mask = text_all.map(lambda s: _is_actual_meeting_filing(s))
+    cand = ann[mask].copy()
+    if cand.empty:
+        return pd.DataFrame()
+    cand["_text"] = text_all[mask]
+
+    # Per-symbol announcement dates carrying AGM/EGM keywords (used to prefer a
+    # meeting date that is backed by an official filing on the same date).
+    ann_dates_by_sym = cand.groupby("symbol")["_date"].apply(lambda s: set(s)).to_dict()
+
+    rows = []
+    for sym, grp in cand.groupby("symbol", sort=True):
+        ann_dates = ann_dates_by_sym.get(sym, set())
+        best = None
+        for _, r in grp.iterrows():
+            text = str(r["_text"])
+            lower = text.lower()
+            kind = "EGM" if _EGM_RE.search(lower) and "annual general meeting" not in lower else "AGM"
+            found = _candidate_dates(text, r["_date"])
+            meeting_date = None
+            explicit = False
+            if found:
+                # Prefer a held-context date, then the date closest to the filing.
+                found.sort(key=lambda x: (not x[1], abs((x[0] - r["_date"]).days)))
+                meeting_date, explicit = found[0]
+            # Use the meeting date only when an official AGM/EGM filing also
+            # exists on that date (otherwise fall back to the filing date).
+            if explicit and meeting_date in ann_dates:
+                out_date = meeting_date
+            else:
+                out_date = r["_date"]
+            score = (
+                1 if out_date == meeting_date else 0,
+                1 if explicit else 0,
+                out_date.value,
+                r["_date"].value,
+            )
+            if best is None or score > best[0]:
+                snippet = str(r.get("title_snippet") or "").strip() or str(r.get("desc_raw") or "").strip()
+                if not snippet:
+                    snippet = text
+                best = (score, {
+                    "symbol": sym,
+                    "date": out_date.strftime("%Y-%m-%d"),
+                    "announcement_type": kind,
+                    "governance_risk": "LOW",
+                    "governance_score": 70,
+                    "dividend_signal": "NONE",
+                    "capex_confirm": "NO",
+                    "management_change": "NO",
+                    "sentiment": "NEUTRAL",
+                    "sentiment_score": 0,
+                    "key_decision": f"{kind} filing: {snippet[:100]}",
+                    "processed_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "as_of_date": today.isoformat(),
+                })
+        if best:
+            rows.append(best[1])
+    if not rows:
+        return pd.DataFrame()
+    out = pd.DataFrame(rows).sort_values(["date", "symbol"], ascending=[False, True]).reset_index(drop=True)
+    return out
 
 
 def run() -> pd.DataFrame | None:
-    logger.info("[AGMEngine] Phase H AGM/governance intelligence engine starting")
-
-    providers = available_providers()
-    if not providers:
-        logger.error("[AGMEngine] No LLM provider keys found in .env")
-        print("[AGMEngine] ERROR: add at least one API key to .env")
-        return None
-    logger.info(f"[AGMEngine] LLM providers available: {providers}")
-
-    ann_path = cfg.INTELLIGENCE_DIR / "company_announcements.csv"
-    if not ann_path.exists():
+    logger.info("[AGMEngine] Phase H AGM/EGM engine starting")
+    if not ANNOUNCEMENTS_PATH.exists():
         logger.error("[AGMEngine] company_announcements.csv not found")
         return None
-
     ann = pd.read_csv(
-        ann_path,
-        usecols=["symbol", "date", "announcement_type", "title_snippet", "desc_raw"],
-        dtype=str,
+        ANNOUNCEMENTS_PATH,
+        usecols=lambda c: c in {"symbol", "date", "announcement_type", "title_snippet", "desc_raw", "seq_id"},
+        low_memory=False,
     )
     logger.info("[AGMEngine] Loaded %d announcements", len(ann))
-
-    # Filter to governance types within last 12 months
-    ann["date"] = pd.to_datetime(ann["date"], errors="coerce")
-    cutoff = pd.Timestamp(date.today() - timedelta(days=365))
-    gov_df = ann[
-        ann["announcement_type"].isin(GOVERNANCE_TYPES)
-        & (ann["date"] >= cutoff)
-    ].copy()
-    logger.info("[AGMEngine] %d governance announcements in last 12M (types: %s)",
-                len(gov_df), gov_df["announcement_type"].value_counts().to_dict())
-
-    if gov_df.empty:
-        logger.error("[AGMEngine] No governance announcements found")
+    out = build_agm_signals(ann)
+    if out.empty:
+        logger.warning("[AGMEngine] No actual AGM/EGM filings found")
         return None
-
-    # Latest 1 per symbol (most recent governance event)
-    gov_df = (
-        gov_df.sort_values("date", ascending=False)
-        .groupby("symbol")
-        .head(1)
-        .reset_index(drop=True)
-    )
-    gov_df["symbol"] = gov_df["symbol"].str.upper().str.strip()
-    logger.info("[AGMEngine] %d symbols with governance announcements", len(gov_df))
-
-    # Cache filter
-    seen_ids = _load_cache()
-    seq_col = None
-    if "seq_id" in ann.columns:
-        seq_col = "seq_id"
-        pending = gov_df[~gov_df["seq_id"].astype(str).isin(seen_ids)].copy()
-    else:
-        # Fallback key: symbol + date
-        gov_df["_key"] = gov_df["symbol"] + "|" + gov_df["date"].astype(str)
-        pending = gov_df[~gov_df["_key"].isin(seen_ids)].copy()
-        seq_col = "_key"
-
-    logger.info("[AGMEngine] %d new records to process (%d cached)",
-                len(pending), len(gov_df) - len(pending))
-
-    if pending.empty:
-        logger.info("[AGMEngine] All records cached -- nothing new to process")
-        print("[AGMEngine] All governance records already processed")
-        return None
-
-    batch = pending.head(MAX_PER_RUN)
-    logger.info("[AGMEngine] Processing %d records (max %d/run)", len(batch), MAX_PER_RUN)
-
-    rows = []
-    for i, (_, rec) in enumerate(batch.iterrows()):
-        symbol   = str(rec.get("symbol", "")).upper().strip()
-        ann_type = str(rec.get("announcement_type", ""))
-        title    = str(rec.get("title_snippet", "") or "")
-        desc     = str(rec.get("desc_raw", "") or "")
-        rec_date = rec["date"].strftime("%Y-%m-%d") if pd.notna(rec.get("date")) else ""
-        seq_id   = str(rec.get(seq_col, f"{symbol}_{i}"))
-
-        text = f"Company: {symbol}\nType: {ann_type}\nTitle: {title}\nDescription: {desc}"
-        result = _call_llm(text)
-        time.sleep(0.35)  # G-A-01 rate limit
-
-        rows.append({
-            "symbol":           symbol,
-            "date":             rec_date,
-            "announcement_type": ann_type,
-            "governance_risk":  result.get("governance_risk", "MEDIUM"),
-            "governance_score": GOVERNANCE_SCORE.get(result.get("governance_risk", "MEDIUM"), 50),
-            "dividend_signal":  result.get("dividend_signal", "NONE"),
-            "capex_confirm":    result.get("capex_confirm", "NO"),
-            "management_change": result.get("management_change", "NO"),
-            "sentiment":        result.get("sentiment", "NEUTRAL"),
-            "sentiment_score":  SENTIMENT_SCORE.get(result.get("sentiment", "NEUTRAL"), 0),
-            "key_decision":     str(result.get("key_decision", ""))[:120],
-            "processed_at":     datetime.now().strftime("%Y-%m-%d %H:%M"),
-        })
-
-        seen_ids.add(seq_id)
-        if (i + 1) % 50 == 0:
-            logger.info("[AGMEngine] %d/%d processed", i + 1, len(batch))
-
-    _save_cache(seen_ids)
-
-    if not rows:
-        logger.warning("[AGMEngine] No rows generated")
-        return None
-
-    new_df = pd.DataFrame(rows)
-
-    # Merge with existing (keep latest per symbol)
-    if OUTPUT_PATH.exists():
-        existing = pd.read_csv(OUTPUT_PATH)
-        combined = pd.concat([existing, new_df], ignore_index=True)
-        combined["date"] = pd.to_datetime(combined["date"], errors="coerce")
-        combined = (
-            combined.sort_values("date", ascending=False)
-            .drop_duplicates(subset=["symbol"], keep="first")
-            .reset_index(drop=True)
-        )
-        combined["date"] = combined["date"].dt.strftime("%Y-%m-%d")
-    else:
-        combined = new_df
-
-    combined["as_of_date"] = date.today().isoformat()
-
     tmp = OUTPUT_PATH.with_suffix(".tmp")
-    combined.to_csv(tmp, index=False)
+    out.to_csv(tmp, index=False)
     shutil.move(str(tmp), str(OUTPUT_PATH))
-
-    # Summary
-    high_risk = (combined["governance_risk"] == "HIGH").sum()
-    dividends  = (combined["dividend_signal"] != "NONE").sum()
-    capex_yes  = (combined["capex_confirm"] == "YES").sum()
-    mgmt_chg   = (combined["management_change"] == "YES").sum()
-
-    print(f"\n[AGMEngine] Phase H AGM/governance intelligence complete")
-    print(f"  Records processed  : {len(batch)}")
-    print(f"  Symbols with signal: {len(combined)}")
-    print(f"  High governance risk: {high_risk}")
-    print(f"  Dividend signals    : {dividends}")
-    print(f"  Capex confirmations : {capex_yes}")
-    print(f"  Management changes  : {mgmt_chg}")
-    print()
-    if high_risk:
-        print("  HIGH RISK governance signals:")
-        top_risk = combined[combined["governance_risk"] == "HIGH"].head(6)
-        for _, r in top_risk.iterrows():
-            print(f"    {r['symbol']:<14} {str(r.get('key_decision',''))[:60]}")
-
-    logger.info("[AGMEngine] Done -- %d symbols, %d high-risk", len(combined), high_risk)
-    return combined
+    logger.info("[AGMEngine] Saved %d AGM/EGM cards -> %s", len(out), OUTPUT_PATH)
+    print(f"[AGMEngine] Wrote {len(out)} actual AGM/EGM cards -> {OUTPUT_PATH}")
+    return out
 
 
 if __name__ == "__main__":

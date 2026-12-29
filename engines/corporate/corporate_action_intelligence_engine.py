@@ -79,10 +79,12 @@ def _classify_action(subject: str) -> str:
         return "RIGHTS"
     if any(kw in s for kw in ["amalgam", "merger", "scheme of", "acquisition"]):
         return "MERGER"
-    if any(kw in s for kw in ["agm", "egm", "annual general", "extra ordinary", "extraordinary"]):
-        return "AGM_EGM"
+    # Dividend must be checked before AGM: combined subjects such as
+    # "AGM/Dividend - Rs 9 Per Share" are dividend corporate actions.
     if any(kw in s for kw in ["dividend", "div ", "div-", "div."]):
         return "DIVIDEND"
+    if any(kw in s for kw in ["agm", "egm", "annual general", "extra ordinary", "extraordinary"]):
+        return "AGM_EGM"
     return "OTHER"
 
 
@@ -224,9 +226,16 @@ class CorporateActionIntelligenceEngine:
         )
         df["confidence_pts"] = df["action_type"].map(CONFIDENCE_WEIGHTS).fillna(0.0)
         df["sector"]         = df["symbol"].map(self.sector_map).fillna("OTHER")
+        # Preserve whether a classified action was also an AGM/EGM item, e.g.
+        # combined "AGM/Dividend - Rs 9 Per Share" rows keep DIVIDEND + amount
+        # while still exposing the meeting linkage.
+        df["agm_flag"] = df["subject"].astype(str).str.contains(
+            r"annual general meeting|\begm\b|\bagm\b", case=False, regex=True, na=False
+        )
 
         keep = ["ex_date", "rec_date", "symbol", "company", "sector", "subject",
-                "action_type", "dividend_rs", "bonus_ratio", "split_new_fv", "confidence_pts"]
+                "action_type", "dividend_rs", "bonus_ratio", "split_new_fv", "confidence_pts",
+                "agm_flag"]
         df = df[[c for c in keep if c in df.columns]]
         df = df[df["ex_date"] != ""].sort_values("ex_date").reset_index(drop=True)
         logger.info("[7C] Classified %d EQ actions", len(df))
@@ -240,8 +249,11 @@ class CorporateActionIntelligenceEngine:
             return pd.DataFrame()
 
         signals["ex_date_dt"] = pd.to_datetime(signals["ex_date"], errors="coerce")
-        cutoff = signals["ex_date_dt"].max() - pd.DateOffset(months=ROLLING_MONTHS)
-        recent = signals[signals["ex_date_dt"] >= cutoff].copy()
+        today = pd.Timestamp.now().normalize()
+        cutoff = today - pd.DateOffset(months=ROLLING_MONTHS)
+        recent = signals[
+            (signals["ex_date_dt"] >= cutoff) & (signals["ex_date_dt"] <= today)
+        ].copy()
 
         def agg_symbol(grp):
             return pd.Series({
@@ -274,7 +286,8 @@ class CorporateActionIntelligenceEngine:
             return "CONCERN"
 
         scores["confidence_label"] = scores["confidence_score_12m"].apply(_label)
-        scores["as_of_date"]       = signals["ex_date"].max()
+        # Per-run as_of bounded by today; never use a future global ex_date.
+        scores["as_of_date"]       = today.strftime("%Y-%m-%d")
         scores = scores.sort_values("confidence_score_12m", ascending=False).reset_index(drop=True)
         return scores
 

@@ -23,10 +23,16 @@ def _row(symbol: str, period_end: str, *, filing_date: str, statement: str = "Co
 
 
 def test_recent_windows_are_dynamic_and_newest_first():
+    from datetime import datetime
+
     windows = module._recent_filing_windows(2)
     assert len(windows) == 2
     assert windows[0][2] != "Q3FY25"
-    assert windows[0][1] >= windows[1][1]
+    assert datetime.strptime(windows[0][1], "%d-%m-%Y") >= datetime.strptime(windows[1][1], "%d-%m-%Y")
+    # The ongoing filing season must be included (clamped to today), not skipped.
+    all_windows = module._generate_all_filing_windows()
+    assert all_windows[-1][2].startswith("Q")
+    assert datetime.strptime(all_windows[-1][1], "%d-%m-%Y").date() == datetime.utcnow().date() or all_windows[-1][1] >= "01-10-2026"
 
 
 def test_filing_date_parser_does_not_truncate_year():

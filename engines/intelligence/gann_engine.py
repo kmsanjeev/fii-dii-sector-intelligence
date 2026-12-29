@@ -18,6 +18,7 @@ Run standalone:
 
 from __future__ import annotations
 import math
+import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
@@ -135,16 +136,18 @@ class GannEngine:
             supports    = []
             for k in range(num_rings):
                 # Resistance levels (moving up the spiral)
+                # Compare rounded values to price so the 0-degree ring at the
+                # current price (floating-point noise) is not emitted as R1.
                 increment = (angle + k * 360) / 180
-                r_val = (sq + increment) ** 2
-                if r_val > price:
-                    resistances.append(round(r_val, 2))
+                r_val = round((sq + increment) ** 2, 2)
+                if r_val > round(price, 2):
+                    resistances.append(r_val)
 
                 # Support levels (moving down the spiral)
                 decrement = (angle + k * 360) / 180
-                s_val = (sq - decrement) ** 2
-                if s_val > 0 and s_val < price:
-                    supports.append(round(s_val, 2))
+                s_val = round((sq - decrement) ** 2, 2)
+                if s_val > 0 and s_val < round(price, 2):
+                    supports.append(s_val)
 
             # Distance from current price degree to this angle
             angle_diff = abs((current_deg - angle + 180) % 360 - 180)
@@ -178,12 +181,12 @@ class GannEngine:
         for k in range(1, num_levels + 1):
             for angle_name, angle in [('0deg', 0), ('90deg', 90), ('180deg', 180), ('270deg', 270)]:
                 key = f'L{k}_{angle_name}'
-                r = (sq + (angle / 180) + (k - 1) * 2) ** 2
-                s = (sq - (angle / 180) - (k - 1) * 2) ** 2
-                if r > price:
-                    result.setdefault('resistance', []).append(round(r, 2))
-                if s > 0 and s < price:
-                    result.setdefault('support', []).append(round(s, 2))
+                r = round((sq + (angle / 180) + (k - 1) * 2) ** 2, 2)
+                s = round((sq - (angle / 180) - (k - 1) * 2) ** 2, 2)
+                if r > round(price, 2):
+                    result.setdefault('resistance', []).append(r)
+                if 0 < s < round(price, 2):
+                    result.setdefault('support', []).append(s)
 
         # Clean and deduplicate
         resistances = sorted(set(result.get('resistance', [])))[:num_levels]
@@ -493,19 +496,22 @@ class GannEngine:
 
 
 if __name__ == '__main__':
-    engine = GannEngine()
-    price  = 2800.0  # Test price (e.g. Reliance CMP)
-    result = engine.analyse(price)
-
-    so9 = result['square_of_9']
-    print(f"Price: {price}")
-    print(f"SO9 Degree: {so9['current_degree']} deg  |  Nearest: {so9['nearest_angle']}")
-
-    levels = result['gann_levels']
-    print(f"R1: {levels.get('key_r1')}  |  S1: {levels.get('key_s1')}")
-    print(f"Resistances: {levels['resistance']}")
-    print(f"Supports:    {levels['support']}")
-
-    cycles = result['time_cycles']
-    print(f"Sun at {cycles['current_sun_degree']} degrees sidereal")
-    print(f"Fixed future dates: {cycles['fixed_future_dates']}")
+    # Pipeline entry point: rebuild gann_signals.csv for all symbols.
+    # Use `--test` for the old single-price smoke check.
+    if '--test' in sys.argv:
+        engine = GannEngine()
+        price = 2800.0
+        result = engine.analyse(price)
+        so9 = result['square_of_9']
+        print(f"Price: {price}")
+        print(f"SO9 Degree: {so9['current_degree']} deg  |  Nearest: {so9['nearest_angle']}")
+        levels = result['gann_levels']
+        print(f"R1: {levels.get('key_r1')}  |  S1: {levels.get('key_s1')}")
+        print(f"Resistances: {levels['resistance']}")
+        print(f"Supports:    {levels['support']}")
+        cycles = result['time_cycles']
+        print(f"Sun at {cycles['current_sun_degree']} degrees sidereal")
+        print(f"Fixed future dates: {cycles['fixed_future_dates']}")
+        raise SystemExit(0)
+    ok = GannEngine().run()
+    raise SystemExit(0 if ok else 1)

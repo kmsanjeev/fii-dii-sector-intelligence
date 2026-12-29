@@ -14,7 +14,6 @@ Guardrails: G-D-02 atomic writes, G-D-03 no empty df, G-A-01 rate limiting
 """
 
 import json
-import os
 import re
 import shutil
 import sys
@@ -244,7 +243,14 @@ def run():
         return combined
 
     def _most_common(series):
-        return series.value_counts().index[0] if len(series) else ""
+        if len(series) == 0:
+            return ""
+        counts: dict[str, int] = {}
+        for value in series.dropna().astype(object):
+            key = str(value)
+            if key:
+                counts[key] = counts.get(key, 0) + 1
+        return max(counts, key=counts.get) if counts else ""
 
     signals = (
         recent.groupby("symbol")
@@ -269,12 +275,12 @@ def run():
     shutil.move(str(tmp2), str(SIGNALS_PATH))
 
     # Summary
-    print(f"\n[NewsSentiment] Phase F news intelligence complete")
+    print("\n[NewsSentiment] Phase F news intelligence complete")
     print(f"  Articles processed : {processed}")
     print(f"  Symbol-mentions    : {len(rows)}")
     print(f"  Unique symbols     : {new_df['symbol'].nunique()}")
     print(f"  7D signals written : {len(signals)} symbols")
-    print(f"  Top mentioned:")
+    print("  Top mentioned:")
     top = new_df["symbol"].value_counts().head(8)
     for sym, cnt in top.items():
         print(f"    {sym:<15} {cnt} articles")

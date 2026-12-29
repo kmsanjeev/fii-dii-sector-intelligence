@@ -310,12 +310,59 @@ def build_fundamental_evidence(
         if not rows.empty:
             val_row = rows.iloc[0]
     val_end = _iso(val_row.get("as_of_date")) if val_row is not None else None
+    has_rebuilt_valuation = bool(
+        valuation is not None and not valuation.empty
+        and "roe_basis" in valuation.columns
+        and "net_margin_pct" in valuation.columns
+    )
+    rebuilt_roe = bool(
+        has_rebuilt_valuation and val_row is not None
+        and _value(val_row.get("roe_basis"))
+    )
     for field in _VALUATION_FIELDS:
         if field == "roe_pct":
-            observations[field] = _observation(None, field=field, source="Legacy valuation output", dataset="valuation_scores.csv", authority="LEGACY_PROVIDER_OUTPUT", directness="UNTRUSTED_SEMANTICS", period=_period(frequency="UNKNOWN", end=val_end), retrieved_at=_retrieved_at(val_path), status="UNTRUSTED_SOURCE", missing_reason="LEGACY_COLUMN_IS_NET_MARGIN_NOT_ROE", limitations=["The legacy valuation engine populated roe_pct with net margin; it is not promoted as ROE."], today=today)
+            if rebuilt_roe:
+                raw = _value(val_row.get("roe_pct"))
+                observations[field] = _observation(
+                    raw, field=field,
+                    source="Valuation engine (TTM attributable PAT / period equity)",
+                    dataset="valuation_scores.csv",
+                    authority="DERIVED_PROVIDER_LOCAL",
+                    directness="DERIVED_FROM_QUARTERLY_AND_BALANCE_SHEET",
+                    period=_period(
+                        frequency="TTM", end=ttm.get("period_end"),
+                        start=ttm.get("period_start"), components=ttm.get("component_periods"),
+                    ),
+                    filing_date=latest_filing,
+                    retrieved_at=_retrieved_at(val_path),
+                    status="AVAILABLE" if raw is not None else "NOT_AVAILABLE",
+                    missing_reason=None if raw is not None else "EQUITY_OR_TTM_PAT_MISSING",
+                    limitations=[
+                        "ROE = TTM attributable PAT / latest period total equity (period-end, not average). "
+                        "Net margin is exposed separately as net_margin_pct."
+                    ],
+                    today=today,
+                )
+            else:
+                observations[field] = _observation(None, field=field, source="Legacy valuation output", dataset="valuation_scores.csv", authority="LEGACY_PROVIDER_OUTPUT", directness="UNTRUSTED_SEMANTICS", period=_period(frequency="UNKNOWN", end=val_end), retrieved_at=_retrieved_at(val_path), status="UNTRUSTED_SOURCE", missing_reason="LEGACY_COLUMN_IS_NET_MARGIN_NOT_ROE", limitations=["The legacy valuation engine populated roe_pct with net margin; it is not promoted as ROE."], today=today)
             continue
         raw = _value(val_row.get(field)) if val_row is not None else _value(fundamentals.get(field))
-        observations[field] = _observation(raw, field=field, source="Legacy provider valuation output", dataset="valuation_scores.csv", authority="LEGACY_PROVIDER_OUTPUT", directness="DERIVED_LEGACY_OUTPUT", period=_period(frequency="UNKNOWN", end=val_end), retrieved_at=_retrieved_at(val_path), status="AVAILABLE" if raw is not None else "NOT_AVAILABLE", missing_reason=None if raw is not None else "FIELD_NOT_PRESENT", limitations=["PE/PB are ratios only; valuation_label and composite scores are not a governed fair-value conclusion."], today=today)
+        if has_rebuilt_valuation:
+            observations[field] = _observation(
+                raw, field=field,
+                source="Valuation engine (Phase 1 rebuild)",
+                dataset="valuation_scores.csv",
+                authority="DERIVED_PROVIDER_LOCAL",
+                directness="DERIVED_FROM_QUARTERLY_AND_BALANCE_SHEET",
+                period=_period(frequency="TTM", end=val_end, label="rebuilt valuation row"),
+                retrieved_at=_retrieved_at(val_path),
+                status="AVAILABLE" if raw is not None else "NOT_AVAILABLE",
+                missing_reason=None if raw is not None else "FIELD_NOT_PRESENT",
+                limitations=["PE/PB are ratios only; valuation_label and composite scores are not a governed fair-value conclusion."],
+                today=today,
+            )
+        else:
+            observations[field] = _observation(raw, field=field, source="Legacy provider valuation output", dataset="valuation_scores.csv", authority="LEGACY_PROVIDER_OUTPUT", directness="DERIVED_LEGACY_OUTPUT", period=_period(frequency="UNKNOWN", end=val_end), retrieved_at=_retrieved_at(val_path), status="AVAILABLE" if raw is not None else "NOT_AVAILABLE", missing_reason=None if raw is not None else "FIELD_NOT_PRESENT", limitations=["PE/PB are ratios only; valuation_label and composite scores are not a governed fair-value conclusion."], today=today)
     source_conflicts: list[dict[str, Any]] = []
     valuation_pe = _number(val_row.get("pe_ratio")) if val_row is not None else None
     reference_pe = _number(reference.get("PE_RATIO"))

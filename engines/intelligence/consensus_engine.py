@@ -183,33 +183,41 @@ def run() -> pd.DataFrame | None:
         + _fill("deal_norm")     * W_DEAL
     ).round(2)
 
-    # Only include symbols where at least ONE real signal exists
+    # Keep the full bull-run universe so every stock page has a consensus
+    # card: symbols without a real signal carry a neutral 50 score and an
+    # explicit empty signals_used (never leave the page blank).
     has_signal = (
         universe["concall_norm"].notna()
         | universe["insider_norm"].notna()
         | universe["news_norm"].notna()
         | universe["deal_norm"].notna()
     )
-    scored = universe[has_signal].copy()
-    logger.info("[ConsensusEngine] Symbols with >= 1 signal: %d", len(scored))
-
-    if scored.empty:
+    scored = universe.copy()
+    logger.info(
+        "[ConsensusEngine] Universe scored: %d (with >= 1 signal: %d)",
+        len(scored), int(has_signal.sum()),
+    )
+    if not has_signal.any():
         logger.warning("[ConsensusEngine] No symbols with any signal -- check Phase F engines are run")
         print("[ConsensusEngine] WARNING: no Phase F signal data found. Run news/insider/concall engines first.")
-        # Still write the full universe with neutral scores for downstream use
-        scored = universe.copy()
-        scored["consensus_score"] = NEUTRAL
 
     scored["consensus_label"] = scored["consensus_score"].apply(_consensus_label)
     scored["as_of_date"]      = date.today().isoformat()
 
     # Which signals contributed
-    scored["signals_used"] = scored.apply(lambda r: "|".join([
-        "CONCALL"  if pd.notna(r.get("concall_norm"))  else "",
-        "INSIDER"  if pd.notna(r.get("insider_norm"))  else "",
-        "NEWS"     if pd.notna(r.get("news_norm"))     else "",
-        "DEALS"    if pd.notna(r.get("deal_norm"))     else "",
-    ]).strip("|").replace("||", "|"), axis=1)
+    def _signals_used(r) -> str:
+        parts = []
+        if pd.notna(r.get("concall_norm")):
+            parts.append("CONCALL")
+        if pd.notna(r.get("insider_norm")):
+            parts.append("INSIDER")
+        if pd.notna(r.get("news_norm")):
+            parts.append("NEWS")
+        if pd.notna(r.get("deal_norm")):
+            parts.append("DEALS")
+        return "|".join(parts)
+
+    scored["signals_used"] = scored.apply(_signals_used, axis=1)
 
     # Canonical output columns
     output_cols = [
@@ -237,11 +245,11 @@ def run() -> pd.DataFrame | None:
 
     # ── Summary ───────────────────────────────────────────────────────────────
     label_counts = out_df["consensus_label"].value_counts()
-    print(f"\n[ConsensusEngine] Phase G multi-signal consensus complete")
+    print("\n[ConsensusEngine] Phase G multi-signal consensus complete")
     print(f"  Signals loaded    : {', '.join(signals_loaded) if signals_loaded else 'NONE (Phase F not run)'}")
     print(f"  Symbols scored    : {len(out_df)}")
     print(f"  Score range       : {out_df['consensus_score'].min():.1f} - {out_df['consensus_score'].max():.1f}")
-    print(f"  Label breakdown   :")
+    print("  Label breakdown   :")
     for lbl in ["STRONG_BUY", "BUY", "NEUTRAL", "SELL", "STRONG_SELL"]:
         cnt = label_counts.get(lbl, 0)
         bar = "#" * (cnt // 20)

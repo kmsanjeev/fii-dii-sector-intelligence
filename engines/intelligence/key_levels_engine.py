@@ -23,8 +23,11 @@ Output: data/intelligence/key_levels.csv
 Run:    py -3.11 -m engines.intelligence.key_levels_engine
 """
 
+import os
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -123,16 +126,21 @@ LABELS: dict[str, str] = {
 # ── Computation helpers ───────────────────────────────────────────────────────
 
 def _atr(df: pd.DataFrame, period: int = ATR_PERIOD) -> Optional[float]:
-    """ATR from last `period` rows. Requires columns: high, low, close."""
-    if len(df) < period + 1:
+    """ATR(14) via Wilder smoothing (matches technical_engine)."""
+    if len(df) < period + 5:
         return None
-    tail = df.tail(period + 1).copy()
+    high = pd.to_numeric(df["high"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
+    prev_close = close.shift(1)
     tr = pd.concat([
-        tail["high"] - tail["low"],
-        (tail["high"] - tail["close"].shift(1)).abs(),
-        (tail["low"]  - tail["close"].shift(1)).abs(),
+        high - low,
+        (high - prev_close).abs(),
+        (low - prev_close).abs(),
     ], axis=1).max(axis=1)
-    return float(tr.iloc[1:].mean())
+    atr_series = tr.ewm(alpha=1.0 / period, min_periods=period).mean()
+    val = atr_series.iloc[-1]
+    return round(float(val), 4) if pd.notna(val) else None
 
 
 def _pivots(h: float, l: float, c: float) -> dict[str, float]:
@@ -565,6 +573,39 @@ def _compute_symbol(symbol: str, tech_row: Optional[pd.Series]) -> Optional[dict
 
 # ── Main runner ───────────────────────────────────────────────────────────────
 
+def _latest_adjusted_file() -> Optional[Path]:
+    adj_root = cfg.ADJUSTED_EQUITY_DIR
+    if not adj_root.exists():
+        return None
+    files = sorted(adj_root.rglob("bhavcopy_*.parquet"))
+    return files[-1] if files else None
+
+
+def _latest_session_date() -> Optional[str]:
+    latest = _latest_adjusted_file()
+    if latest is not None:
+        try:
+            dt = datetime.strptime(latest.stem.split("_")[1], "%Y%m%d")
+            return dt.strftime("%Y-%m-%d")
+        except (ValueError, IndexError):
+            pass
+    return None
+
+
+def _latest_session_symbols() -> set[str]:
+    latest = _latest_adjusted_file()
+    if latest is None:
+        return set()
+    try:
+        df = pd.read_parquet(latest)
+        if "SERIES" in df.columns:
+            df = df[df["SERIES"].astype(str).str.strip().str.upper().isin(cfg.HISTORY_SERIES)]
+        return set(df["SYMBOL"].astype(str).str.strip().str.upper())
+    except Exception as exc:
+        logger.warning("[KeyLevels] Could not read latest session symbols: %s", exc)
+        return set()
+
+
 def run() -> dict:
     """Compute key levels for all cached symbols. Writes key_levels.csv."""
     logger.info("[KeyLevels] Starting key levels computation")
@@ -574,35 +615,62 @@ def run() -> dict:
     if TECH_F.exists():
         tech = pd.read_csv(TECH_F)
         tech["symbol"] = tech["symbol"].str.upper()
-        tech = tech.set_index("symbol")
+        tech = tech.drop_duplicates("symbol", keep="last").set_index("symbol")
         logger.info("[KeyLevels] Loaded technical_indicators: %d rows", len(tech))
 
-    # Discover all cached symbols
+    # Discover all cached symbols, restricted to symbols active on the latest session.
     cache_files = sorted(CACHE.glob("*.parquet"))
     if not cache_files:
         return {"status": "ERROR", "error": "No parquet files in stock_history cache"}
 
-    logger.info("[KeyLevels] Processing %d symbols from cache", len(cache_files))
+    latest_session = _latest_session_date()
+    active_symbols = _latest_session_symbols()
+    if active_symbols:
+        cache_files = [p for p in cache_files if p.stem.upper() in active_symbols]
+    logger.info("[KeyLevels] Processing %d symbols from cache (latest session %s)",
+                len(cache_files), latest_session)
+    if not cache_files:
+        return {"status": "ERROR", "error": "No cached symbols active on latest session"}
 
-    records = []
-    errors  = 0
-
-    for i, pq in enumerate(cache_files):
+    tasks = []
+    for pq in cache_files:
         sym = pq.stem.upper()
         tech_row = tech.loc[sym] if (tech is not None and sym in tech.index) else None
-        result = _compute_symbol(sym, tech_row)
-        if result:
-            records.append(result)
-        else:
-            errors += 1
+        tasks.append((sym, tech_row))
 
-        if (i + 1) % 500 == 0:
-            logger.info("[KeyLevels] Progress: %d / %d", i + 1, len(cache_files))
+    workers = min(8, max(1, os.cpu_count() or 4))
+    records = []
+    errors = 0
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = [ex.submit(_compute_symbol, sym, tech_row) for sym, tech_row in tasks]
+        for fut in as_completed(futures):
+            done += 1
+            try:
+                result = fut.result()
+            except Exception as exc:
+                logger.warning("[KeyLevels] worker failed: %s", exc)
+                result = None
+            if result:
+                records.append(result)
+            else:
+                errors += 1
+            if done % 500 == 0:
+                logger.info("[KeyLevels] Progress: %d / %d", done, len(cache_files))
 
     if not records:
         return {"status": "ERROR", "error": "No records computed"}
 
     df_out = pd.DataFrame(records)
+
+    # Fail closed for symbols whose cached history is not current: stale levels
+    # must never be published as today's support/resistance.
+    if latest_session:
+        before = len(df_out)
+        df_out = df_out[df_out["as_of_date"] == latest_session].copy()
+        logger.info("[KeyLevels] Kept %d/%d symbols as_of %s", len(df_out), before, latest_session)
+    if df_out.empty:
+        return {"status": "ERROR", "error": "No current-session key levels computed"}
 
     # Atomic write
     tmp = OUTPUT.with_suffix(".tmp")
@@ -610,10 +678,10 @@ def run() -> dict:
     shutil.move(str(tmp), str(OUTPUT))
 
     logger.info(
-        "[KeyLevels] Complete — %d symbols, %d errors. Output: %s",
-        len(records), errors, OUTPUT
+        "[KeyLevels] Complete — %d symbols, %d skipped/errors (workers=%d). Output: %s",
+        len(df_out), errors, workers, OUTPUT
     )
-    return {"status": "OK", "symbols": len(records), "errors": errors}
+    return {"status": "OK", "symbols": len(df_out), "errors": errors}
 
 
 if __name__ == "__main__":

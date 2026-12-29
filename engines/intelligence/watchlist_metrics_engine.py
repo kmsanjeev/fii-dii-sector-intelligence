@@ -62,11 +62,28 @@ class WatchlistMetricsEngine:
         ydir.mkdir(parents=True, exist_ok=True)
         return ydir / f"sec_del_{d.strftime('%Y%m%d')}.csv"
 
+    @staticmethod
+    def _delivery_is_valid(path: Path) -> bool:
+        try:
+            if not path.exists() or path.stat().st_size < 50:
+                return False
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                header = fh.readline().strip().lstrip("\ufeff").upper().replace(" ", "")
+            return "SYMBOL" in header and "DELIV" in header and "QNTY" in header
+        except OSError:
+            return False
+
     def _fetch_session(self, d: date) -> bool:
-        """Fetch one session's delivery bhavcopy unless already cached."""
+        """Fetch one session's delivery bhavcopy unless a valid cache exists."""
         path = self._delivery_path(d)
-        if path.exists():                                        # G-D-01
+        if self._delivery_is_valid(path):                         # G-D-01
             return True
+        if path.exists():
+            logger.warning("[WatchlistMetrics] Corrupt delivery cache %s — re-downloading", path.name)
+            try:
+                path.unlink()
+            except OSError:
+                pass
         try:
             from nselib import capital_market
         except ImportError:

@@ -35,15 +35,17 @@ sys.path.insert(0, str(ROOT))
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger
+from engines.common.nselib_compat import disable_brotli
 
 logger = get_logger("announcement_intelligence")
+disable_brotli()
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 BASE_URL        = "https://www.nseindia.com/api/corporate-announcements"
 HOME_URL        = "https://www.nseindia.com"
 LOOKBACK_MONTHS = 24       # Full history window on first run
-REFRESH_MONTHS  = 3        # Re-fetch last N months on incremental run
+REFRESH_DAYS    = 7        # Re-fetch last N days on incremental run (late/revised overlap)
 API_DELAY       = 2.5      # seconds between calls (G-A-01)
 MAX_RETRIES     = 3
 RETRY_DELAY     = 10       # seconds base delay on retry (G-A-02)
@@ -60,6 +62,7 @@ HEADERS = {
     ),
     "Accept":          "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate",
     "Referer":         "https://www.nseindia.com/",
 }
 
@@ -327,7 +330,7 @@ def _validate(df: pd.DataFrame, required_cols: list[str], min_rows: int, label: 
 
 def _determine_start_date() -> date:
     """
-    If existing data found: re-fetch last REFRESH_MONTHS months.
+    If existing data found: re-fetch only the recent overlap days.
     If no existing data: fetch full LOOKBACK_MONTHS.
     """
     today = date.today()
@@ -336,8 +339,7 @@ def _determine_start_date() -> date:
             existing = pd.read_csv(ANNOUNCEMENTS_FILE, usecols=["date"], dtype=str)
             max_date = pd.to_datetime(existing["date"], errors="coerce").max()
             if pd.notna(max_date):
-                # Step back REFRESH_MONTHS from last known date
-                refresh_start = max_date.date() - timedelta(days=REFRESH_MONTHS * 31)
+                refresh_start = max_date.date() - timedelta(days=REFRESH_DAYS)
                 logger.info("[Ann] Incremental: existing data to %s, refreshing from %s",
                             max_date.date(), refresh_start)
                 return refresh_start

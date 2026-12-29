@@ -28,12 +28,15 @@ Guardrails:
   - G-A-01: rate limiting for optional LLM calls
 """
 
-import os
+import sys
 import time
 import shutil
 from pathlib import Path
-from typing import Optional
 import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger

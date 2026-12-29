@@ -1,26 +1,19 @@
 """
-Price Momentum Engine
-Phase 8A — Per-symbol price returns and volume trend across all lookback windows
+Price Momentum Engine (FIX-17 rebuild)
 
-Reads bhavcopy files (data/NSE/bhavcopy/equity/) for 5 reference dates:
-  now, 30D ago, 60D ago, 90D ago, 365D ago
-
-Computes per symbol:
-  ret_30d, ret_60d, ret_90d, ret_365d      — price returns in %
-  vol_ratio                                 — latest volume / 20D average volume
-  sector_rel_30d                            — ret_30d minus sector median ret_30d
-  price_score                               — 0-100 composite (percentile-ranked)
+Computes per-symbol returns and volume trend on the corporate-action-adjusted
+price series (data/NSE/adjusted_equity) using calendar-day lookbacks
+(30D/60D/90D/365D).  Never reads raw unadjusted bhavcopy prices.
 
 Outputs:
-  data/intelligence/price_momentum.csv     (~2400 symbols, full rebuild on run)
-
-Guardrails: G-S-01 (EQ only), G-D-02 (atomic), G-D-03 (no empty write),
-            G-P-01 (no negative prices), G-I-04 (no fillna(0) on price data)
+  data/intelligence/price_momentum.csv
 """
+from __future__ import annotations
 
 import shutil
-from pathlib import Path
 import sys
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,38 +26,69 @@ from engines.common.logger import get_logger
 
 logger = get_logger("price_momentum")
 
-BHAV_ROOT = cfg.NSE_EQUITY_BHAVCOPY_DIR
-CLASSIFICATION   = cfg.DATA_DIR / "reference" / "company_classification_v4.csv"
+ADJ_ROOT = cfg.ADJUSTED_EQUITY_DIR
+CLASSIFICATION = cfg.DATA_DIR / "reference" / "company_classification_v5.csv"
+CLASSIFICATION_FALLBACK = cfg.DATA_DIR / "reference" / "company_classification_v4.csv"
 INTELLIGENCE_DIR = cfg.INTELLIGENCE_DIR
-OUTPUT_FILE      = INTELLIGENCE_DIR / "price_momentum.csv"
+OUTPUT_FILE = INTELLIGENCE_DIR / "price_momentum.csv"
 
-# Trading-day lookbacks (approximate)
-LOOKBACKS = {"30d": 22, "60d": 43, "90d": 65, "365d": 252}
-VOLUME_WINDOW = 22   # 20 trading days for volume average
+# Calendar-day lookbacks (not trading sessions).
+LOOKBACK_DAYS = {"30d": 30, "60d": 60, "90d": 90, "365d": 365}
+VOLUME_WINDOW = 22
 
 
-def _load_bhav(path: Path) -> pd.DataFrame:
-    """Load bhavcopy with dual-schema support. Returns (SYMBOL, close, volume) EQ only."""
+def _file_date(path: Path) -> pd.Timestamp | None:
     try:
-        df = pd.read_csv(path)
-    except Exception:
-        return pd.DataFrame()
-    df.columns = df.columns.str.strip()
+        return pd.Timestamp(datetime.strptime(path.stem.split("_")[1], "%Y%m%d"))
+    except (ValueError, IndexError):
+        return None
 
-    if "CLOSE_PRICE" in df.columns and "TTL_TRD_QNTY" in df.columns:
-        close_col, vol_col = "CLOSE_PRICE", "TTL_TRD_QNTY"
-    elif "CLOSE" in df.columns and "TOTTRDQTY" in df.columns:
-        close_col, vol_col = "CLOSE", "TOTTRDQTY"
-    else:
-        return pd.DataFrame()
 
-    df = df[df["SERIES"].astype(str).str.strip() == "EQ"][["SYMBOL", close_col, vol_col]].copy()
-    df.columns = ["symbol", "close", "volume"]
-    df["symbol"] = df["symbol"].str.strip().str.upper()
-    df["close"]  = pd.to_numeric(df["close"],  errors="coerce")
+def _adjustment_files() -> list[tuple[Path, pd.Timestamp]]:
+    files = []
+    if not ADJ_ROOT.exists():
+        return files
+    for p in ADJ_ROOT.rglob("*.parquet"):
+        if not p.stem.startswith("bhavcopy_"):
+            continue
+        dt = _file_date(p)
+        if dt is not None:
+            files.append((p, dt))
+    files.sort(key=lambda x: x[1])
+    return files
+
+
+def _load_close(path: Path) -> pd.Series:
+    df = pd.read_parquet(path)
+    if "SERIES" in df.columns:
+        df = df[df["SERIES"].astype(str).str.strip().str.upper().isin(cfg.HISTORY_SERIES)]
+    close_col = "CLOSE_PRICE" if "CLOSE_PRICE" in df.columns else "CLOSE"
+    sym_col = "SYMBOL" if "SYMBOL" in df.columns else "symbol"
+    df = df[[sym_col, close_col]].copy()
+    df.columns = ["symbol", "close"]
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    df = df[(df["close"] > 0) & df["close"].notna()]
+    return df.drop_duplicates("symbol", keep="last").set_index("symbol")["close"]
+
+
+def _load_volume(path: Path) -> pd.Series:
+    df = pd.read_parquet(path)
+    if "SERIES" in df.columns:
+        df = df[df["SERIES"].astype(str).str.strip().str.upper().isin(cfg.HISTORY_SERIES)]
+    vol_col = next(
+        (c for c in ("TTL_TRD_QNTY", "TTL_TRD_QTY", "TOTTRDQTY", "VOLUME") if c in df.columns),
+        None,
+    )
+    if vol_col is None:
+        raise KeyError(f"volume column not found in {path.name}: {list(df.columns)}")
+    sym_col = "SYMBOL" if "SYMBOL" in df.columns else "symbol"
+    df = df[[sym_col, vol_col]].copy()
+    df.columns = ["symbol", "volume"]
+    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
     df["volume"] = pd.to_numeric(df["volume"], errors="coerce")
-    df = df[(df["close"] > 0) & (df["volume"] >= 0)]   # G-P-01
-    return df.dropna(subset=["close"])
+    df = df[(df["volume"] >= 0) & df["volume"].notna()]
+    return df.drop_duplicates("symbol", keep="last").set_index("symbol")["volume"]
 
 
 def _pct_rank(series: pd.Series) -> pd.Series:
@@ -76,84 +100,94 @@ def _pct_rank(series: pd.Series) -> pd.Series:
 
 
 class PriceMomentumEngine:
-    """
-    Phase 8A — full rebuild of per-symbol price momentum on each run.
-    Takes ~5 seconds (5 bhavcopy file loads + 22 for volume).
-    """
+    """Full rebuilt price momentum from adjusted prices with calendar lookbacks."""
 
     def run(self) -> bool:
-        logger.info("[PriceMomentum] Starting Phase 8A")
+        logger.info("[PriceMomentum] Starting FIX-17 adjusted/calendar rebuild")
         INTELLIGENCE_DIR.mkdir(parents=True, exist_ok=True)
 
-        all_files = sorted(BHAV_ROOT.rglob("*.csv"))
-        if len(all_files) < VOLUME_WINDOW + max(LOOKBACKS.values()):
-            logger.error("[8A] Insufficient bhavcopy history")
+        files = _adjustment_files()
+        if len(files) < max(LOOKBACK_DAYS.values()) and len(files) < VOLUME_WINDOW:
+            logger.error("[8A] Insufficient adjusted_equity history")
+            return False
+        if not files:
+            logger.error("[8A] No adjusted_equity parquet files found")
             return False
 
-        logger.info("[8A] Total bhavcopy files: %d, latest: %s",
-                    len(all_files), all_files[-1].stem)
+        latest_path, latest_dt = files[-1]
+        logger.info("[8A] Adjusted files: %d, latest: %s", len(files), latest_dt.date())
 
-        # Load reference close prices
-        df_now = _load_bhav(all_files[-1]).set_index("symbol")["close"].rename("close_now")
+        df_now = _load_close(latest_path).rename("close_now")
+
         reference: dict[str, pd.Series] = {}
-        for label, n_back in LOOKBACKS.items():
-            idx = max(-len(all_files), -n_back - 1)
+        for label, days in LOOKBACK_DAYS.items():
+            target = latest_dt - pd.Timedelta(days=days)
+            eligible = [item for item in files if item[1] <= target]
+            if not eligible:
+                reference[label] = pd.Series(dtype=float)
+                continue
+            ref_path = eligible[-1][0]
             try:
-                reference[label] = _load_bhav(all_files[idx]).set_index("symbol")["close"]
-            except IndexError:
+                reference[label] = _load_close(ref_path).reindex(df_now.index)
+            except Exception as exc:
+                logger.warning("[8A] Reference load failed %s (%s): %s", label, ref_path.name, exc)
                 reference[label] = pd.Series(dtype=float)
 
-        # Load volume window
-        vol_dfs = [_load_bhav(f)[["symbol", "volume"]].set_index("symbol")["volume"]
-                   for f in all_files[-VOLUME_WINDOW:]]
-        vol_stack = pd.concat(vol_dfs, axis=1)
-        avg_vol   = vol_stack.mean(axis=1)
-        cur_vol   = vol_dfs[-1]
+        # Volume window from adjusted files (22 most recent trading sessions).
+        vol_files = files[-VOLUME_WINDOW:]
+        vol_dfs = []
+        for p, _ in vol_files:
+            try:
+                vol_dfs.append(_load_volume(p).reindex(df_now.index))
+            except Exception:
+                continue
+        if vol_dfs:
+            vol_stack = pd.concat(vol_dfs, axis=1)
+            avg_vol = vol_stack.mean(axis=1)
+            cur_vol = vol_dfs[-1]
+        else:
+            avg_vol = pd.Series(index=df_now.index, dtype=float)
+            cur_vol = pd.Series(index=df_now.index, dtype=float)
 
-        # Sector map
         sector_map = self._load_sector_map()
 
-        # Build result DataFrame
         result = pd.DataFrame({"close_now": df_now})
         result.index.name = "symbol"
 
         for label, ref_series in reference.items():
-            result[f"ret_{label}"] = (
-                (df_now - ref_series) / ref_series * 100
-            ).round(2)
+            result[f"ret_{label}"] = ((df_now - ref_series) / ref_series * 100).round(2)
 
-        # Volume ratio
         result["vol_ratio"] = (cur_vol / avg_vol).round(3)
-        result.loc[result["vol_ratio"] > 50, "vol_ratio"] = np.nan  # clip extreme outliers
+        result.loc[result["vol_ratio"] > 50, "vol_ratio"] = np.nan
 
-        # Sector
         result["sector"] = result.index.map(sector_map).fillna("OTHER")
 
-        # Sector-relative 30D return
-        sector_median = (result.groupby("sector")["ret_30d"]
-                         .transform("median"))
+        sector_median = result.groupby("sector")["ret_30d"].transform("median")
         result["sector_rel_30d"] = (result["ret_30d"] - sector_median).round(2)
 
-        # Percentile-rank each metric
-        result["ret_30d_pct"]     = _pct_rank(result["ret_30d"])
-        result["ret_90d_pct"]     = _pct_rank(result["ret_90d"])
-        result["ret_365d_pct"]    = _pct_rank(result["ret_365d"])
-        result["vol_ratio_pct"]   = _pct_rank(result["vol_ratio"])
-        result["sector_rel_pct"]  = _pct_rank(result["sector_rel_30d"])
+        result["ret_30d_pct"] = _pct_rank(result["ret_30d"])
+        result["ret_90d_pct"] = _pct_rank(result["ret_90d"])
+        result["ret_365d_pct"] = _pct_rank(result["ret_365d"])
+        result["vol_ratio_pct"] = _pct_rank(result["vol_ratio"])
+        result["sector_rel_pct"] = _pct_rank(result["sector_rel_30d"])
 
-        # Composite price momentum score (0-100)
-        # Weights: 30D momentum 35%, 90D 25%, 365D 20%, sector-relative 15%, volume 5%
         result["price_score"] = (
-            result["ret_30d_pct"].fillna(50)    * 0.35
-            + result["ret_90d_pct"].fillna(50)  * 0.25
+            result["ret_30d_pct"].fillna(50) * 0.35
+            + result["ret_90d_pct"].fillna(50) * 0.25
             + result["ret_365d_pct"].fillna(50) * 0.20
             + result["sector_rel_pct"].fillna(50) * 0.15
             + result["vol_ratio_pct"].fillna(50) * 0.05
         ).round(2)
 
         result = result.reset_index()
-        result["as_of_date"] = pd.to_datetime(all_files[-1].stem.split("_")[1],
-                                               format="%Y%m%d").strftime("%Y-%m-%d")
+        result["as_of_date"] = latest_dt.strftime("%Y-%m-%d")
+        ordered = [
+            "symbol", "close_now", "ret_30d", "ret_60d", "ret_90d", "ret_365d",
+            "vol_ratio", "sector", "sector_rel_30d",
+            "ret_30d_pct", "ret_90d_pct", "ret_365d_pct", "vol_ratio_pct",
+            "sector_rel_pct", "price_score", "as_of_date",
+        ]
+        result = result[[c for c in ordered if c in result.columns]]
 
         if result.empty:
             raise ValueError("G-D-03: price momentum result is empty")
@@ -163,10 +197,11 @@ class PriceMomentumEngine:
         return True
 
     def _load_sector_map(self) -> dict:
-        if not CLASSIFICATION.exists():
+        path = CLASSIFICATION if CLASSIFICATION.exists() else CLASSIFICATION_FALLBACK
+        if not path.exists():
             return {}
-        df = pd.read_csv(CLASSIFICATION, usecols=["SYMBOL", "SECTOR"])
-        df["SYMBOL"] = df["SYMBOL"].str.strip().str.upper()
+        df = pd.read_csv(path, usecols=["SYMBOL", "SECTOR"])
+        df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip().str.upper()
         return dict(zip(df["SYMBOL"], df["SECTOR"]))
 
     def _save_atomic(self, df: pd.DataFrame, path: Path):
@@ -178,24 +213,15 @@ class PriceMomentumEngine:
     def _print_summary(self, df: pd.DataFrame):
         print()
         print("=" * 65)
-        print("PRICE MOMENTUM ENGINE - PHASE 8A COMPLETE")
+        print("PRICE MOMENTUM ENGINE - ADJUSTED/CALENDAR REBUILD COMPLETE")
         print("=" * 65)
         print(f"Symbols           : {len(df)}")
         print(f"As of date        : {df['as_of_date'].iloc[0]}")
         print(f"30D return range  : {df['ret_30d'].min():.1f}% to {df['ret_30d'].max():.1f}%")
         print(f"Symbols w/ 365D   : {df['ret_365d'].notna().sum()}")
         print(f"Price score range : {df['price_score'].min():.0f} to {df['price_score'].max():.0f}")
-        print()
-        print("Top 10 by price_score:")
-        top = df.nlargest(10, "price_score")
-        for _, r in top.iterrows():
-            print(f"  {r['symbol']:15s}: score={r['price_score']:.0f}  "
-                  f"30D={r.get('ret_30d', float('nan')):+.1f}%  "
-                  f"90D={r.get('ret_90d', float('nan')):+.1f}%  "
-                  f"sector={r['sector']}")
         print("=" * 65)
 
 
 if __name__ == "__main__":
-    engine = PriceMomentumEngine()
-    engine.run()
+    PriceMomentumEngine().run()

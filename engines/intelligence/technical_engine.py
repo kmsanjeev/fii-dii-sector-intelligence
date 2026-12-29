@@ -59,6 +59,25 @@ def _load_equity_universe() -> set[str] | None:
     return set(active_eq["SYMBOL"].astype(str))
 
 
+def _load_trust_universe() -> set[str]:
+    """Exchange-traded REIT/InvIT symbols (RR/IV) active on the latest session.
+
+    These are not in equity_master (which lists EQ companies only) but are
+    legitimate portfolio instruments with per-symbol history.
+    """
+    files = sorted(ADJ_DIR.rglob("bhavcopy_*.parquet"))
+    if not files:
+        return set()
+    try:
+        df = pd.read_parquet(files[-1], columns=["SYMBOL", "SERIES"])
+        series = df["SERIES"].astype(str).str.strip().str.upper()
+        mask = series.isin(cfg.HISTORY_SERIES - {"EQ"})
+        return set(df.loc[mask, "SYMBOL"].astype(str).str.strip().str.upper())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[Technical] Could not read trust universe: %s", exc)
+        return set()
+
+
 # ─── Trend signal from DMA structure ─────────────────────────────────────────
 
 def _trend_signal(close: float, d20, d50, d200) -> str:
@@ -326,10 +345,11 @@ def run() -> dict:
 
     equity_universe = _load_equity_universe()
     if equity_universe is not None:
+        equity_universe = equity_universe | _load_trust_universe()
         before = len(symbols)
         symbols = [s for s in symbols if s in equity_universe]
         logger.info(
-            "[Technical] Filtered to equity_master.csv universe: %d -> %d symbols "
+            "[Technical] Filtered to equity + REIT/InvIT universe: %d -> %d symbols "
             "(excluded ETFs/index products not in the platform's stock universe)",
             before, len(symbols),
         )
