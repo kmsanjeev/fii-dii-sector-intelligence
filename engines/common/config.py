@@ -73,6 +73,12 @@ BHAVCOPY_DIR = NSE_DIR / "bhavcopy"
 NSE_EQUITY_BHAVCOPY_DIR = BHAVCOPY_DIR / "equity"
 NSE_FNO_BHAVCOPY_DIR = BHAVCOPY_DIR / "fno"
 
+# NSE series retained in raw bhavcopy + per-symbol price history.  RR = REITs,
+# IV = InvITs.  They are exchange-traded like equity and can appear in broker
+# holdings, but they are not part of the EQ-sector analytics universe (those
+# engines filter SERIES == "EQ" themselves where required).
+HISTORY_SERIES = frozenset({"EQ", "RR", "IV"})
+
 INDICES_DIR = NSE_DIR / "indices"
 REPORTS_DIR = NSE_DIR / "reports"
 
@@ -396,3 +402,16 @@ for directory in DIRECTORIES:
         parents=True,
         exist_ok=True
     )
+
+# ==========================================================
+# POSTGRESQL DATASET BRIDGE
+# ==========================================================
+# Production reads/writes of processed CSV/Parquet datasets are mirrored to
+# PostgreSQL via a transparent pandas layer. Test runs and explicit temp paths
+# bypass the bridge (see engines/common/pg_datasets.py).
+if (os.getenv("DATABASE_URL") or "").strip() and os.getenv("VEDA_PG_DATASETS", "1") != "0":
+    try:
+        from engines.common.pg_datasets import install_pandas_bridge
+        install_pandas_bridge()
+    except Exception:
+        pass

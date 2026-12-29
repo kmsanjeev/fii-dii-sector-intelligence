@@ -96,3 +96,5 @@ fastapi
 uvicorn
 python-multipart>=0.0.9
 pytesseract>=0.3.13
+psycopg[binary]>=3.2
+alembic>=1.13
