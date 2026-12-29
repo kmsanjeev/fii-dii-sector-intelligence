@@ -42,6 +42,37 @@ body {
   to   { transform: rotate(360deg); }
 }
 
+/* Live/market-closed status dot for Trade Desk plan cards */
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+.live-dot--live {
+  background: #22D35E;
+  box-shadow: 0 0 0 2px rgba(34, 211, 94, 0.18), 0 0 7px 2px rgba(34, 211, 94, 0.85);
+  animation: live-dot-glow 1.6s ease-in-out infinite;
+}
+.live-dot--closed {
+  background: #F44B4B;
+  box-shadow: 0 0 5px 1px rgba(244, 75, 75, 0.55);
+}
+.live-dot--idle {
+  background: #7B90A8;
+}
+@keyframes live-dot-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(34, 211, 94, 0.16), 0 0 5px 1px rgba(34, 211, 94, 0.55);
+    opacity: 0.85;
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(34, 211, 94, 0.26), 0 0 10px 3px rgba(34, 211, 94, 0.95);
+    opacity: 1;
+  }
+}
+
 /* Indices ticker tape */
 @keyframes ticker-scroll {
   0%   { transform: translateX(0); }
@@ -182,6 +213,10 @@ main { box-sizing: border-box; }
 }
 .cf-input:hover { border-color: #2B3650; }
 .cf-input::placeholder { color: #475569; }
+/* Native selects: dark popup + readable option text on every platform (Windows
+   Chrome otherwise renders options white-on-white until hovered). */
+select { color-scheme: dark; }
+select option { background-color: #0F1420; color: #E2E8F0; }
 .cf-table { width: 100%; border-collapse: collapse; }
 .cf-table th {
   padding: 5px 8px; text-align: left; font-size: 9px; font-weight: 600;
@@ -194,6 +229,15 @@ main { box-sizing: border-box; }
 .cf-table tbody tr:hover { background: rgba(59, 130, 246, 0.06); }
 .cf-table a.cf-symbol { color: #E2E8F0; text-decoration: none; font-weight: 700; }
 .cf-table a.cf-symbol:hover { color: #4ADE80; }
+.login-avatar-link {
+  transition: transform 0.18s ease, filter 0.18s ease;
+  transform-origin: center;
+}
+.login-avatar-link:hover {
+  transform: scale(1.18);
+  filter: drop-shadow(0 0 7px rgba(56, 189, 248, 0.6));
+}
+.login-avatar-link:active { transform: scale(1.1); }
 .cf-kpi {
   background: #11141D; border: 1px solid #1E2332; border-radius: 6px;
   padding: 8px 12px; min-width: 0;

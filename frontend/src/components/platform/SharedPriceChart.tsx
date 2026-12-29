@@ -14,7 +14,7 @@ import {
   Component, type ReactNode,
 } from 'react'
 import {
-  createChart, ColorType, CandlestickSeries, HistogramSeries, LineSeries, LineStyle,
+  createChart, ColorType, CrosshairMode, CandlestickSeries, HistogramSeries, LineSeries, LineStyle,
   createSeriesMarkers,
   type IChartApi, type ISeriesApi, type CandlestickData,
   type HistogramData, type LineData, type ISeriesMarkersPluginApi, type SeriesMarker, type Time,
@@ -240,7 +240,11 @@ export function SharedPriceChart({
         autoSize: true,
         layout: { background: { type: ColorType.Solid, color: P.bg }, textColor: P.sub, fontSize: 10, fontFamily: 'monospace' },
         grid: { vertLines: { color: P.border }, horzLines: { color: P.border } },
-        crosshair: { vertLine: { labelBackgroundColor: P.cell }, horzLine: { labelBackgroundColor: P.cell } },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: { labelBackgroundColor: P.cell },
+          horzLine: { labelBackgroundColor: P.cell },
+        },
         rightPriceScale: { borderColor: P.border },
         timeScale: { borderColor: P.border, timeVisible: false, secondsVisible: false },
         handleScroll: true, handleScale: true,

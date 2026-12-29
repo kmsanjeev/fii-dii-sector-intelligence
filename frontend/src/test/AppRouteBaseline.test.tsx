@@ -23,6 +23,7 @@ vi.mock('../pages/BacktestPage', () => ({ BacktestPage: () => <div>Backtest Page
 vi.mock('../pages/HeatMapPage', () => ({ HeatMapPage: () => <div>Heat Map Page</div> }))
 vi.mock('../pages/ResearchPage', () => ({ ResearchPage: () => <div>Research Page</div> }))
 vi.mock('../pages/ExecutionPage', () => ({ ExecutionPage: () => <div>Execution Page</div> }))
+vi.mock('../pages/FuturesPlaybookPage', () => ({ FuturesPlaybookPage: () => <div>Futures Playbook Page</div> }))
 vi.mock('../pages/LoginPage', () => ({ LoginPage: () => <div>Login Page</div> }))
 vi.mock('../pages/AdminPage', () => ({ AdminPage: () => <div>Admin Page</div> }))
 vi.mock('../pages/ThemesPage', () => ({ ThemesPage: () => <div>Themes Page</div> }))
@@ -97,6 +98,13 @@ describe('App router baseline', () => {
 
     expect(screen.getByTestId('app-shell')).toBeInTheDocument()
     expect(screen.getByText('Portfolio Page')).toBeInTheDocument()
+  })
+
+  it('routes /trade-desk through the shell', () => {
+    renderRoute('/trade-desk')
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByText('Futures Playbook Page')).toBeInTheDocument()
   })
 
   it('routes /rsi-cross through the shell', () => {

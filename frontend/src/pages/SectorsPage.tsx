@@ -100,15 +100,15 @@ function FpiChip({ signal, auc_pct }: { signal: string; auc_pct: number | null |
 
 // ─── Sector card ──────────────────────────────────────────────────────────────
 
-function SectorCard({ s }: { s: Sector }) {
+function SectorCard({ s, total }: { s: Sector; total: number }) {
   const cfg      = sigCfg(s.rotation_signal)
   const rel      = s.relative_score          // cross-sectional ±100, primary
-  const zsc      = s.combined_score          // z-score vs 252D baseline, secondary
+  const combo    = s.combined_score          // weighted FII + FPI + price score
   const fii      = s.FII_flow_score  ?? 0
   const dii      = s.DII_flow_score  ?? 0
   const sm       = s.Smart_Money_Score ?? 0
   const relColor = rel != null ? (rel >= 0 ? C.bull : C.bear) : C.muted
-  const zColor   = zsc != null ? (zsc >= 0 ? C.bull : C.bear) : C.muted
+  const comboColor = combo != null ? (combo >= 0 ? C.bull : C.bear) : C.muted
 
   return (
     <Link to={`/sectors/${s.sector}`} style={{ textDecoration: 'none' }}>
@@ -170,29 +170,29 @@ function SectorCard({ s }: { s: Sector }) {
               Relative Rank
             </div>
             <div style={{ color: C.secondary, fontSize: FS.caption, marginTop: 2 }}>
-              vs all {s.relative_score != null ? '27' : '--'} sectors today
+              vs all {total > 0 ? total : '--'} sectors today
             </div>
           </div>
 
-          {/* Z-Score */}
+          {/* Combined score */}
           <div style={{
             flex: 1, background: '#ffffff06', borderRadius: 6,
-            padding: '8px 10px', borderLeft: `3px solid ${zColor}55`,
+            padding: '8px 10px', borderLeft: `3px solid ${comboColor}55`,
           }}>
             <div style={{
-              color: zColor, fontSize: FS['2xl'], fontWeight: FW.black,
+              color: comboColor, fontSize: FS['2xl'], fontWeight: FW.black,
               fontFamily: 'monospace', lineHeight: 1, marginBottom: 4,
             }}>
-              {zsc != null ? (zsc >= 0 ? '+' : '') + zsc.toFixed(1) : '--'}
+              {combo != null ? (combo >= 0 ? '+' : '') + combo.toFixed(1) : '--'}
             </div>
             <div style={{
               color: C.muted, fontSize: FS.label, fontWeight: FW.bold,
               letterSpacing: 1, textTransform: 'uppercase',
             }}>
-              Z-Score
+              Composite
             </div>
             <div style={{ color: C.secondary, fontSize: FS.caption, marginTop: 2 }}>
-              vs own 1-year avg
+              FII + FPI + price blend
             </div>
           </div>
         </div>
@@ -281,7 +281,7 @@ function RegimeBadge({ regime, negPct }: { regime: string; negPct: number }) {
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function SectorsPage() {
-  const [filter, setFilter] = useState<'all' | 'positive' | 'negative'>('all')
+  const [filter, setFilter] = useState<'all' | 'positive' | 'neutral' | 'negative'>('all')
 
   const { data, isLoading } = useQuery({
     queryKey: ['sectors'],
@@ -298,7 +298,9 @@ export function SectorsPage() {
   const all      = data?.sectors ?? []
   const regime   = (data as any)?.fii_regime ?? 'MIXED'
   const negPct   = (data as any)?.fii_neg_pct ?? 0
-  const positive = all.filter(s => (s.relative_score ?? 0) >= 0).length
+  const positive = all.filter(s => (s.relative_score ?? 0) > 0).length
+  const negative = all.filter(s => (s.relative_score ?? 0) < 0).length
+  const neutral  = all.length - positive - negative
 
   // Sort by signal order then relative_score descending
   const sorted = [...all].sort((a, b) => {
@@ -309,8 +311,10 @@ export function SectorsPage() {
   })
 
   const filtered = sorted.filter(s => {
-    if (filter === 'positive') return (s.relative_score ?? 0) >= 0
-    if (filter === 'negative') return (s.relative_score ?? 0) < 0
+    const r = s.relative_score ?? 0
+    if (filter === 'positive') return r > 0
+    if (filter === 'negative') return r < 0
+    if (filter === 'neutral') return r === 0
     return true
   })
 
@@ -330,6 +334,13 @@ export function SectorsPage() {
         (s.relative_score ?? -Infinity) > (best.relative_score ?? -Infinity) ? s : best, all[0])
     : null
 
+  const filterChips = [
+    { key: 'all' as const,      label: `All (${all.length})`,           ac: '#1E3A5F', at: C.secondary },
+    { key: 'positive' as const, label: `Top Half (${positive})`,        ac: '#052E16', at: C.bull },
+    ...(neutral > 0 ? [{ key: 'neutral' as const, label: `Neutral (${neutral})`, ac: '#1E293B', at: C.muted }] : []),
+    { key: 'negative' as const, label: `Bottom Half (${negative})`,     ac: '#2D0A0A', at: C.bear },
+  ]
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
@@ -345,7 +356,13 @@ export function SectorsPage() {
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ color: C.bull, fontSize: 14, fontWeight: 800 }}>{positive}</span>
             <span style={{ color: C.muted, fontSize: 11 }}>sectors relatively preferred</span>
-            <span style={{ color: C.bear, fontSize: 14, fontWeight: 800 }}>{all.length - positive}</span>
+            {neutral > 0 && (
+              <>
+                <span style={{ color: C.secondary, fontSize: 14, fontWeight: 800 }}>{neutral}</span>
+                <span style={{ color: C.muted, fontSize: 11 }}>neutral</span>
+              </>
+            )}
+            <span style={{ color: C.bear, fontSize: 14, fontWeight: 800 }}>{negative}</span>
             <span style={{ color: C.muted, fontSize: 11 }}>sectors under relative pressure</span>
             {topSector && (
               <>
@@ -363,11 +380,7 @@ export function SectorsPage() {
 
         {/* Filter chips */}
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-          {([
-            { key: 'all',      label: `All (${all.length})`,         ac: '#1E3A5F', at: C.secondary },
-            { key: 'positive', label: `Top Half (${positive})`,       ac: '#052E16', at: C.bull },
-            { key: 'negative', label: `Bottom Half (${all.length - positive})`, ac: '#2D0A0A', at: C.bear },
-          ] as const).map(({ key, label, ac, at }) => (
+          {filterChips.map(({ key, label, ac, at }) => (
             <button key={key}
               onClick={() => setFilter(key)}
               style={{
@@ -398,8 +411,8 @@ export function SectorsPage() {
             desc: 'Cross-sectional score ±100. +100 = most preferred sector today, -100 = most avoided. Always readable regardless of market regime.',
           },
           {
-            key: 'z (Z-Score)',
-            desc: 'Measures FII positioning vs each sector\'s own 1-year baseline. Negative when FII holds less than historical average — useful for spotting conviction moves.',
+            key: 'Composite',
+            desc: 'Weighted blend of available components: 40% FII flow proxy, 35% FPI ownership signal, 25% relative price momentum. Rotation phase uses the FII flow proxy and anchored 5D relative performance vs NIFTY 50.',
           },
           {
             key: 'FPI',
@@ -407,7 +420,7 @@ export function SectorsPage() {
           },
           {
             key: 'FII / DII / SM',
-            desc: 'F&O positioning z-scores per participant. SM (Smart Money) = FII+PRO average. Positive = above their own 1Y average in this sector.',
+            desc: 'Market-level F&O positioning z-scores per participant (not direct sector attribution). SM (Smart Money) = FII+PRO average. Positive = above their own 1Y average.',
           },
         ].map(({ key, desc }) => (
           <div key={key} style={{ display: 'flex', gap: 5 }}>
@@ -426,7 +439,7 @@ export function SectorsPage() {
             gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
             gap: 10,
           }}>
-            {sectors.map(s => <SectorCard key={s.sector} s={s} />)}
+            {sectors.map(s => <SectorCard key={s.sector} s={s} total={all.length} />)}
           </div>
         </section>
       ))}

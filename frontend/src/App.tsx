@@ -16,6 +16,7 @@ import { BacktestPage } from './pages/BacktestPage'
 import { HeatMapPage } from './pages/HeatMapPage'
 import { ResearchPage } from './pages/ResearchPage'
 import { ExecutionPage } from './pages/ExecutionPage'
+import { FuturesPlaybookPage } from './pages/FuturesPlaybookPage'
 import { LoginPage } from './pages/LoginPage'
 import { AdminPage } from './pages/AdminPage'
 import { ThemesPage } from './pages/ThemesPage'
@@ -80,6 +81,7 @@ export default function App() {
                       <Route path="/rsi-cross" element={<RsiCrossDashboardPage />} />
                       <Route path="/rsi-cross/screener" element={<RsiCrossScreenerPage />} />
                       <Route path="/rsi-cross/symbol/:slug" element={<RsiCrossSymbolPage />} />
+                      <Route path="/trade-desk" element={<FuturesPlaybookPage />} />
                       <Route path="/execution" element={<ExecutionPage />} />
                       <Route path="/admin" element={<AdminPage />} />
                       <Route path="/themes" element={<ThemesPage />} />

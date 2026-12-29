@@ -735,3 +735,15 @@ What should I do next?
 within seconds, using a combination of AI, visualization, and market intelligence.
 
 The platform should feel less like software and more like a personal market operating system.
+
+---
+
+# 2026-12-28 — Current UI Delivery Note
+
+The implemented UI now follows the compact dark desk template documented in
+`docs/modules/GUI_PLATFORM.md`: Settings hub with sidebar (Broker Integration default),
+Admin Console shell, restyled Research Control Centre and Empirical Case Intake,
+Portfolio Dashboard-first tabs with independent broker gizmos and broker logos,
+uniform Cash/MTF holdings table with separate F&O card, RSI Cross-style split login
+screen and top status-line animated login avatar. Manual ledger is a Dashboard fallback
+rather than a primary Portfolio tab.

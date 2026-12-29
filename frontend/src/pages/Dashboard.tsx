@@ -704,8 +704,8 @@ function SectorHeatmap({ sectors, isMobile }: { sectors: Sector[]; isMobile: boo
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(5, 1fr)', gap: 6 }}>
         {visible.map(s => {
           const st  = SIG[s.rotation_signal] ?? SIG['NEUTRAL']
-          const rel = s.relative_score   // cross-sectional ±100
-          const z   = s.combined_score   // z-score vs 252D baseline
+          const rel = s.relative_score   // cross-sectional rank ±100
+          const z   = s.combined_score   // weighted FII + FPI + price composite
           const relColor = rel != null ? (rel >= 0 ? C.bull : C.bear) : C.muted
           const zColor   = z   != null ? (z   >= 0 ? C.bull : C.bear) : C.muted
           return (
@@ -740,7 +740,7 @@ function SectorHeatmap({ sectors, isMobile }: { sectors: Sector[]; isMobile: boo
                     </div>
                   </div>
 
-                  {/* Z-Score */}
+                  {/* Composite */}
                   <div style={{
                     flex: 1, background: '#ffffff08', borderRadius: 5, padding: '5px 7px',
                     borderLeft: `2px solid ${zColor}55`,
@@ -749,7 +749,7 @@ function SectorHeatmap({ sectors, isMobile }: { sectors: Sector[]; isMobile: boo
                       {z != null ? (z >= 0 ? '+' : '') + z.toFixed(1) : '--'}
                     </div>
                     <div style={{ color: C.muted, fontSize: FS.caption, fontWeight: FW.bold, letterSpacing: 0.8, marginTop: 3 }}>
-                      Z-SCORE
+                      COMPOSITE
                     </div>
                   </div>
                 </div>

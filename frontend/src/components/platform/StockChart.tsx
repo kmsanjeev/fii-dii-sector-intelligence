@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  createChart, ColorType,
+  createChart, ColorType, CrosshairMode,
   CandlestickSeries, HistogramSeries,
   type IChartApi, type ISeriesApi,
   type CandlestickData, type HistogramData, type Time,
@@ -68,6 +68,7 @@ export function StockChart({ symbol }: { symbol: string }) {
         horzLines: { color: COLORS.border },
       },
       crosshair: {
+        mode: CrosshairMode.Normal,
         vertLine: { labelBackgroundColor: COLORS.border },
         horzLine: { labelBackgroundColor: COLORS.border },
       },

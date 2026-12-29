@@ -18,6 +18,7 @@ import { VedaWakeController, VedaWidget } from '../veda/VedaWidget'
 
 const NAV = [
   { path: '/',           label: 'Dashboard' },
+  { path: '/trade-desk', label: 'Trade Desk' },
   { path: '/sectors',    label: 'Sectors' },
   { path: '/themes',     label: 'Themes' },
   { path: '/stocks',     label: 'Stocks' },
@@ -119,6 +120,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           regime={regime.regime}
           smartMoney={regime.smart_money_score}
           fiiConviction={regime.fii_conviction_pct}
+          diiConviction={regime.dii_conviction_pct}
+          retailScore={regime.retail_score}
+          dataDate={regime.data_date}
+          right={!authUser ? (
+            <Link
+              to="/login"
+              aria-label="Login"
+              title="Login"
+              data-testid="header-login-link"
+              className="login-avatar-link"
+              style={{
+                alignSelf: 'stretch', width: 36, marginRight: 16, padding: '2px 4px', boxSizing: 'border-box',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                border: 'none', background: 'transparent', textDecoration: 'none',
+              }}
+            >
+              <img
+                src="/icons/user-3d-motion.svg"
+                alt=""
+                style={{ display: 'block', width: 26, height: 26, objectFit: 'contain' }}
+              />
+            </Link>
+          ) : undefined}
         />
       )}
       <IndicesTicker />
@@ -236,7 +260,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         )}
 
-        {/* Veda: global icon, always the rightmost element -- accessible
+        {/* Veda: global icon, always the rightmost element in the nav bar -- accessible
             from every page instead of living inside individual page cards */}
         <VedaWidget />
       </header>

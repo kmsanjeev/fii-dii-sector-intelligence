@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <!-- Flowing wave gradient used by the orbit rings and wave lines -->
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399">
+        <animate attributeName="stop-color" values="#34D399;#22D3EE;#60A5FA;#A78BFA;#F472B6;#34D399" dur="5.5s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#38BDF8">
+        <animate attributeName="stop-color" values="#38BDF8;#60A5FA;#A78BFA;#F472B6;#34D399;#38BDF8" dur="5.5s" begin="-1.8s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="100%" stop-color="#A78BFA">
+        <animate attributeName="stop-color" values="#A78BFA;#F472B6;#34D399;#22D3EE;#60A5FA;#A78BFA" dur="5.5s" begin="-3.6s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+
+    <linearGradient id="waveSoft" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity=".1"/>
+      <stop offset="45%" stop-color="#818CF8" stop-opacity=".9"/>
+      <stop offset="100%" stop-color="#F472B6" stop-opacity=".1"/>
+    </linearGradient>
+
+    <radialGradient id="head" cx="34%" cy="24%" r="78%">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="32%" stop-color="#7DD3FC"/>
+      <stop offset="64%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </radialGradient>
+
+    <linearGradient id="body" x1="12%" y1="0%" x2="88%" y2="100%">
+      <stop offset="0%" stop-color="#5EEAD4">
+        <animate attributeName="stop-color" values="#5EEAD4;#67E8F9;#93C5FD;#C4B5FD;#F9A8D4;#5EEAD4" dur="5s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#3B82F6">
+        <animate attributeName="stop-color" values="#3B82F6;#6366F1;#8B5CF6;#EC4899;#14B8A6;#3B82F6" dur="5s" begin="-1.6s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="100%" stop-color="#8B5CF6">
+        <animate attributeName="stop-color" values="#8B5CF6;#EC4899;#22D3EE;#34D399;#60A5FA;#8B5CF6" dur="5s" begin="-3.2s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+
+    <linearGradient id="bodySheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="softShadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.7" flood-color="#000000" flood-opacity=".6"/>
+    </filter>
+  </defs>
+
+  <!-- Flowing gradient wave ribbons (replaces circular orbit motion) -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 44 C14 36 22 52 32 44 C42 36 49 51 59 43" stroke="url(#wave)" stroke-width="2.2" opacity=".9">
+      <animate
+        attributeName="d"
+        dur="4.4s"
+        repeatCount="indefinite"
+        values="M5 44 C14 36 22 52 32 44 C42 36 49 51 59 43;
+                M5 46 C14 53 22 37 32 45 C42 52 49 38 59 46;
+                M5 44 C14 36 22 52 32 44 C42 36 49 51 59 43"
+      />
+      <animate attributeName="opacity" values=".9;.6;.9" dur="4.4s" repeatCount="indefinite"/>
+    </path>
+    <path d="M8 19 C16 13 23 25 31 19 C39 13 46 23 56 17" stroke="url(#wave)" stroke-width="1.4" stroke-dasharray="8 9 18 8" opacity=".65">
+      <animate attributeName="stroke-dashoffset" from="0" to="104" dur="5.2s" repeatCount="indefinite"/>
+    </path>
+    <path d="M10 50 C18 44 25 55 33 49 C41 43 48 54 55 48" stroke="url(#waveSoft)" stroke-width="1.3" stroke-dasharray="10 7 22 9" opacity=".55">
+      <animate attributeName="stroke-dashoffset" from="0" to="-100" dur="6s" repeatCount="indefinite"/>
+    </path>
+  </g>
+
+  <!-- Floating 3D user bust with gentle wave-like drift -->
+  <g filter="url(#softShadow)">
+    <animateTransform
+      attributeName="transform"
+      type="translate"
+      values="0 0;0.9 -1.8;0 0;-0.9 -1.4;0 0"
+      dur="3.8s"
+      repeatCount="indefinite"
+    />
+    <g>
+      <animateTransform attributeName="transform" type="rotate" values="-2.2 32 34;2.2 32 34;-2.2 32 34" dur="3.8s" repeatCount="indefinite"/>
+
+      <ellipse cx="32" cy="54" rx="12.5" ry="3" fill="#020617" opacity=".5">
+        <animate attributeName="rx" values="12.5;10.2;12.5" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values=".5;.22;.5" dur="3s" repeatCount="indefinite"/>
+      </ellipse>
+
+      <path d="M14 53 C14 43.2 21.2 37.8 32 37.8 C42.8 37.8 50 43.2 50 53 C50 54.4 48.8 55.2 47.3 55.2 L16.7 55.2 C15.2 55.2 14 54.4 14 53 Z" fill="url(#body)" filter="url(#glow)"/>
+      <path d="M17.5 48.5 C21 43.8 26 41.2 32 41.2 C38 41.2 43 43.8 46.5 48.5 C43 45.6 38 44 32 44 C26 44 21 45.6 17.5 48.5 Z" fill="url(#bodySheen)" opacity=".55"/>
+
+      <circle cx="32" cy="24" r="10.6" fill="url(#head)" filter="url(#glow)"/>
+      <path d="M22.2 21.5 C24 14.8 30 11.2 36.2 12.4 C39.6 13.1 42 15.6 42.8 19 C39.4 16.9 35.7 16.2 31.8 17.1 C28.3 17.9 25.2 19.5 22.2 21.5 Z" fill="#FFFFFF" opacity=".35"/>
+      <ellipse cx="28.2" cy="19.2" rx="3.3" ry="2" fill="#FFFFFF" opacity=".62" transform="rotate(-24 28.2 19.2)"/>
+      <circle cx="35.8" cy="20.2" r="1.1" fill="#E0F2FE" opacity=".65"/>
+    </g>
+  </g>
+</svg>
