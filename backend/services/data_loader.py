@@ -18,6 +18,7 @@ from engines.common.logger import get_logger
 logger = get_logger(__name__)
 
 RELOAD_INTERVAL_S = 3600  # 60 minutes
+_reload_lock = threading.Lock()
 
 # ── Source files ──────────────────────────────────────────────────────────────
 
@@ -174,9 +175,10 @@ def _build_metadata(
     path: Path,
     df: pd.DataFrame | None,
     now: pd.Timestamp | None = None,
+    updated_override: str | None = None,
 ) -> dict:
     source = f"FII-DII provider-local dataset: {path.name}"
-    updated = _utc_iso(path)
+    updated = updated_override or _utc_iso(path)
     if df is None or df.empty:
         return {
             "dataset": key,
@@ -284,10 +286,22 @@ def _unavailable_metadata(key: str, path: Path) -> dict:
     return _build_metadata(key, path, None)
 
 
+def _pg_dataset_info(path: Path) -> dict | None:
+    try:
+        from engines.common.pg_datasets import bridge_active, dataset_info
+
+        if not bridge_active():
+            return None
+        return dataset_info(path)
+    except Exception:
+        return None
+
+
 def _load_all():
     loaded = 0
     for key, path in SOURCES.items():
-        if not path.exists():
+        pg_info = _pg_dataset_info(path)
+        if not path.exists() and not (pg_info and pg_info.get("status") == "OK"):
             logger.warning(f"[DataLoader] Missing: {path.name}")
             with _lock:
                 _data[key] = None
@@ -296,10 +310,13 @@ def _load_all():
             continue
         try:
             df = pd.read_csv(path, low_memory=False)
+            updated_override = pg_info.get("synced_at") if pg_info and pg_info.get("synced_at") else None
             with _lock:
                 _data[key] = df
                 _loaded_at[key] = pd.Timestamp.now().isoformat()
-                _dataset_metadata[key] = _build_metadata(key, path, df)
+                _dataset_metadata[key] = _build_metadata(
+                    key, path, df, updated_override=updated_override
+                )
             loaded += 1
             logger.debug(f"[DataLoader] Loaded {path.name}: {len(df)} rows")
         except Exception as e:
@@ -312,16 +329,36 @@ def _load_all():
     logger.info(f"[DataLoader] Loaded {loaded}/{len(SOURCES)} intelligence files")
 
 
+def reload(reason: str = "manual") -> dict:
+    """Synchronously reload all intelligence sources under a reload lock.
+
+    Called by the periodic thread and by the post-pipeline completion hook so
+    the API never serves a snapshot loaded before the pipeline finished.
+    """
+    with _reload_lock:
+        logger.info("[DataLoader] Reload triggered: %s", reason)
+        _load_all()
+        with _lock:
+            return {
+                "reason": reason,
+                "loaded_at": pd.Timestamp.now().isoformat(),
+                "keys": len(_data),
+            }
+
+
 def _reload_loop():
     while True:
         time.sleep(RELOAD_INTERVAL_S)
-        logger.info("[DataLoader] Auto-reload triggered")
-        _load_all()
+        try:
+            logger.info("[DataLoader] Auto-reload triggered")
+            reload("auto-reload")
+        except Exception as exc:
+            logger.error("[DataLoader] Auto-reload failed: %s", exc)
 
 
 def startup():
     """Load all data at app startup and launch background reload thread."""
-    _load_all()
+    reload("startup")
     t = threading.Thread(target=_reload_loop, daemon=True)
     t.start()
     logger.info("[DataLoader] Background reload thread started (60 min interval)")

@@ -271,6 +271,15 @@
   transition: width 0.45s ease;
 }
 
+.dc-prog-track-sub {
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 2px;
+}
+.dc-prog-track-sub > i {
+  border-radius: 2px;
+}
+
 .dc-prog-sub {
   font-size: 8.5px;
   color: #64748B;

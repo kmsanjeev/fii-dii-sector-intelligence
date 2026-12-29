@@ -19,6 +19,7 @@ import time
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger
@@ -30,6 +31,29 @@ logger = get_logger(__name__)
 STATUS_FILE = Path("data/pipeline_status.json")
 STOP_FLAG   = Path("data/pipeline.stop")
 REFRESH_LOG = cfg.INTELLIGENCE_DIR / "refresh_log.csv"
+
+# ── Completion callbacks ──────────────────────────────────────────────────────
+# Registered in-process hooks (e.g. backend DataLoader reload) invoked once a
+# pipeline run reaches a terminal state.
+_completion_callbacks: list[Callable[[str, str], None]] = []
+_callbacks_lock = threading.Lock()
+
+
+def register_completion_callback(cb: Callable[[str, str], None]) -> None:
+    """Register a callback(run_id, final_state) invoked after a pipeline run."""
+    with _callbacks_lock:
+        if cb not in _completion_callbacks:
+            _completion_callbacks.append(cb)
+
+
+def _notify_completion(run_id: str, final_state: str) -> None:
+    with _callbacks_lock:
+        callbacks = list(_completion_callbacks)
+    for cb in callbacks:
+        try:
+            cb(run_id, final_state)
+        except Exception as exc:
+            logger.warning("[Pipeline] Completion callback failed: %s", exc)
 
 # ── Pipeline definition ───────────────────────────────────────────────────────
 # (stage_id, module_path, label, timeout_seconds)
@@ -50,6 +74,15 @@ STAGES = [
     # Native RSI Cross derived DuckDB (continuous futures + snapshots + cash bars + Nifty)
     ("1G_rsi_cross",        "engines.rsi_cross.builder",                                      "RSI Cross DuckDB Build (incremental)", 900),
 
+    # ── SECTION 1B: FUNDAMENTALS & OWNERSHIP ─────────────────────────────────
+    # NSE Integrated Filing financials feed extended metrics then valuation.
+    # Shareholding feeds holding trends. Never run valuation before extended.
+    ("15A_financial_results",  "engines.fundamentals.financial_results_engine",   "Financial Results Acquisition (7 integrated windows)", 7200),
+    ("15B_extended_financials", "engines.fundamentals.extended_financials_engine", "Extended Financials (OPM/ROCE/BV)",                1800),
+    ("15C_valuation",          "engines.fundamentals.valuation_engine",           "Valuation Scores (P/E, ROE)",                      300),
+    ("15D_shareholding",       "engines.fundamentals.shareholding_engine",        "Shareholding Acquisition (8 quarters)",            7200),
+    ("15E_holding_trends",     "engines.management.holding_trend_engine",         "Holding Trends (QoQ deltas)",                      300),
+
     # ── SECTION 2: INTELLIGENCE GATHERING ────────────────────────────────────
     # Foundational reference data
     ("17_symbol_change",            "engines.foundation.symbol_change_engine",                "Symbol Change History",                 120),
@@ -63,12 +96,17 @@ STAGES = [
     # FPI fortnightly ownership data (NSDL/CDSL/SEBI) — depends on nothing; skips on non-fortnight days
     ("FPI_A_sector_fpi_fetch",      "engines.fpi.sector_fpi_engine",                          "FPI Sector AUC Fetch (fortnightly)",    300),
     ("FPI_B_sector_fpi_signals",    "engines.fpi.fpi_sector_signal_engine",                   "FPI Sector Signals (Z-scores)",          30),
-    ("6C_sector_rotation",          "engines.participant.sector_rotation_intelligence_engine", "Sector Rotation Intelligence (3-factor)", 30),
+    ("6C_sector_rotation",          "engines.participant.sector_rotation_intelligence_engine", "Sector Rotation Intelligence (3-factor)", 120),
     # Corporate data (independent of participant flow)
     ("7A_block_bulk_deals",         "engines.corporate.block_bulk_deal_engine",               "Block/Bulk Deals (NSE API)",             300),
     ("7B_event_calendar",           "engines.corporate.corporate_event_calendar_engine",      "Event Calendar + Catalysts",            300),
     ("7C_corp_action_intel",        "engines.corporate.corporate_action_intelligence_engine", "Corporate Action Intelligence",         120),
     ("18A_announcements",           "engines.corporate.announcement_intelligence_engine",     "Corporate Announcements (incremental)", 600),
+    # Alt-data intelligence (announcements/RSS/NSE PIT — non-critical, failures tolerated)
+    ("H1_agm_intelligence",         "engines.intelligence.agm_intelligence_engine",           "AGM/EGM Intelligence",                  300),
+    ("F1_news_sentiment",           "engines.intelligence.news_sentiment_engine",             "News Sentiment (RSS + LLM)",            1800),
+    ("F2_concall_signals",          "engines.intelligence.concall_signal_engine",             "Concall Signals (LLM)",                 1800),
+    ("F3_insider_trades",           "engines.intelligence.insider_trade_engine",              "Insider Trades (NSE PIT)",              1200),
     # Management Intelligence (uses Anthropic API — non-critical, failures tolerated)
     ("16A_management_sentiment",    "engines.management.management_sentiment_engine",         "Management Sentiment (Claude AI)",      300),
     # Technical + F&O signals (depend on fresh stock_history_cache from 1F)
@@ -76,10 +114,15 @@ STAGES = [
     ("A2_fno_intelligence",         "engines.intelligence.fno_engine",                        "F&O Intelligence (PCR + OI signals)",   60),
     # Watchlist decision metrics (Phase WL-1: RVOL, RS vs NIFTY, delivery 5d)
     ("WL1_watchlist_metrics",       "engines.intelligence.watchlist_metrics_engine",          "Watchlist Metrics (RVOL/RS/delivery)", 300),
+    # Key S/R confluence (depends on A1 technical + fresh stock_history)
+    ("KL1_key_levels",              "engines.intelligence.key_levels_engine",                 "Key Levels (S/R confluence)",            900),
     # Price scoring (depends on 5B sector flow + 7A deals + 7C corporate confidence)
-    ("8A_price_momentum",           "engines.intelligence.price_momentum_engine",             "Price Momentum",                        60),
+    ("8A_price_momentum",           "engines.intelligence.price_momentum_engine",             "Price Momentum",                        120),
     ("8B_bull_run_probability",     "engines.intelligence.bull_run_probability_engine",       "Bull Run Probability",                  60),
-    # ML inference (reads fresh feature matrix; no model retrain)
+    # Multi-signal consensus (depends on 7A deals + F1/F2/F3 + 8B universe)
+    ("G1_consensus",                "engines.intelligence.consensus_engine",                  "Multi-Signal Consensus",                120),
+    # ML feature build + inference (no model retrain)
+    ("ML0_feature_engineering",     "engines.ml.feature_engineering",                         "ML Feature Engineering",                300),
     ("12_ml_scorer",                "engines.ml.ml_scorer",                                  "ML Scorer (inference)",                 60),
     # Trade Conviction (depends on technical A1, F&O A2, sector rotation 6C, ML 12)
     ("C1_trade_conviction",         "engines.intelligence.trade_conviction_engine",           "Trade Conviction Scores",               60),
@@ -113,19 +156,35 @@ STAGES = [
     ("9_alert_engine",              "alerts.alert_engine",                                   "Alert Engine (Telegram push)",          60),
 ]
 
+# Extra CLI args per stage (STAGES stays a 4-tuple registry).
+# Daily refresh must rebuild enough history to repair stale symbols, not just
+# append the latest two quarters: valuation TTM needs 4 contiguous quarters
+# and holding trends needs recent-quarter deltas.
+STAGE_ARGS = {
+    # 7 recent integrated windows cover TTM (4Q) + YoY + history; legacy
+    # pre-Apr-2025 quarters are already in the normalized history and are
+    # cached separately if an explicit backfill requests them.
+    "15A_financial_results": ["--windows", "7"],
+    "15D_shareholding": ["--windows", "8"],
+}
+
 # Stage-to-section mapping for UI grouping
 STAGE_SECTIONS = {
     "Daily Acquisition":      ["1A_bhavcopy_equity", "1B_bhavcopy_fno", "1C_corp_actions",
                                 "1D_equity_master", "1E_price_adjust", "1F_stock_history",
                                 "1G_rsi_cross"],
+    "Fundamentals & Ownership": ["15A_financial_results", "15B_extended_financials",
+                                "15C_valuation", "15D_shareholding", "15E_holding_trends"],
     "Intelligence Gathering": ["17_symbol_change", "5A_participant_acquisition",
                                 "5B_participant_flow", "5C_participant_intelligence",
                                 "6A_sector_capital_flow", "6B_sector_flow_scores",
                                 "FPI_A_sector_fpi_fetch", "FPI_B_sector_fpi_signals", "6C_sector_rotation",
                                 "7A_block_bulk_deals", "7B_event_calendar", "7C_corp_action_intel", "18A_announcements",
+                                "H1_agm_intelligence", "F1_news_sentiment", "F2_concall_signals", "F3_insider_trades",
                                 "16A_management_sentiment", "A1_technical_indicators",
-                                "A2_fno_intelligence", "WL1_watchlist_metrics",
+                                "A2_fno_intelligence", "WL1_watchlist_metrics", "KL1_key_levels",
                                 "8A_price_momentum", "8B_bull_run_probability",
+                                "G1_consensus", "ML0_feature_engineering",
                                 "12_ml_scorer", "C1_trade_conviction",
                                 "AF_astro_engine",
                                 "KU_kundli_engine", "KU_gann_engine",
@@ -211,13 +270,37 @@ def _terminate_process_tree(proc_or_pid: subprocess.Popen | int) -> None:
     """Terminate a stage and all descendants, including Windows workers."""
     pid = proc_or_pid.pid if isinstance(proc_or_pid, subprocess.Popen) else proc_or_pid
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            capture_output=True,
-            check=False,
-        )
-    elif isinstance(proc_or_pid, subprocess.Popen):
-        proc_or_pid.kill()
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if isinstance(proc_or_pid, subprocess.Popen):
+        try:
+            if proc_or_pid.poll() is None:
+                proc_or_pid.kill()
+        except OSError:
+            pass
+
+
+def _wait_for_process(proc: subprocess.Popen, timeout: float = 10.0) -> int | None:
+    """Wait for a terminated stage without letting the pipeline thread hang."""
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            return proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            logger.warning("[Pipeline] Stage process %s did not exit after kill", proc.pid)
+            return None
 
 
 def _set_active_pid(pid: int | None) -> None:
@@ -431,7 +514,7 @@ def _run_stage(run_id: str, stage_id: str, module: str, label: str, timeout: int
 
     global _active_proc
     proc = subprocess.Popen(
-        [sys.executable, "-m", module],
+        [sys.executable, "-m", module, *STAGE_ARGS.get(stage_id, [])],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -461,7 +544,7 @@ def _run_stage(run_id: str, stage_id: str, module: str, label: str, timeout: int
     while True:
         if _stop_event.is_set():
             _terminate_process_tree(proc)
-            proc.wait()
+            _wait_for_process(proc)
             _set_active_pid(None)
             with _proc_lock:
                 if _active_proc is proc:
@@ -485,7 +568,7 @@ def _run_stage(run_id: str, stage_id: str, module: str, label: str, timeout: int
             last_progress_at = elapsed
         if elapsed > timeout:
             _terminate_process_tree(proc)
-            proc.wait()
+            _wait_for_process(proc)
             _set_active_pid(None)
             with _proc_lock:
                 if _active_proc is proc:
@@ -628,6 +711,15 @@ def _pipeline_body() -> None:
     })
     logger.info("[Pipeline] Run %s finished: %s at %s", run_id, final_state, finished)
 
+    try:
+        if STOP_FLAG.exists():
+            STOP_FLAG.unlink()
+    except OSError:
+        pass
+    # Reload consumers (backend DataLoader, etc.) only after the whole run has
+    # finished, so the API never snapshots half-updated intelligence files.
+    if final_state == "DONE":
+        _notify_completion(run_id, final_state)
     with _lock:
         _run_thread = None
 
@@ -655,21 +747,83 @@ def start_pipeline() -> tuple[bool, str]:
     return True, "Pipeline started"
 
 
+def _clear_stale_running_status() -> bool:
+    """Mark a persisted RUNNING snapshot as STOPPED when no controller is alive."""
+    if not STATUS_FILE.exists():
+        return False
+    try:
+        with open(STATUS_FILE, encoding="utf-8") as f:
+            status = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return False
+    if status.get("state") != "RUNNING":
+        return False
+    active_pid = status.get("active_pid")
+    if active_pid:
+        try:
+            pid = int(active_pid)
+        except (TypeError, ValueError):
+            pid = 0
+        if pid > 0 and _pid_exists(pid):
+            _terminate_process_tree(pid)
+    now = _now_ist()
+    status.update({
+        "state": "STOPPED",
+        "current_stage": None,
+        "current_label": None,
+        "last_run_at": now,
+        "stale_reason": "Stopped via kill switch after controller exit",
+    })
+    status.pop("active_pid", None)
+    for stage in status.get("stages", {}).values():
+        if isinstance(stage, dict) and stage.get("status") == "RUNNING":
+            stage.update({
+                "status": "STOPPED",
+                "finished_at": now,
+                "process_alive": False,
+                "error": "Stopped via kill switch after controller exit",
+            })
+    _write_status(status)
+    return True
+
+
 def stop_pipeline() -> tuple[bool, str]:
     """
     Signal the pipeline to stop after the current stage finishes.
     Also writes the stop sentinel file so any hung subprocess can be killed.
+    If the controller has already exited (stale RUNNING snapshot), clear it.
     """
     global _active_proc
     _stop_event.set()
-    STOP_FLAG.touch()
     with _proc_lock:
         proc = _active_proc
     if proc is not None and proc.poll() is None:
         _terminate_process_tree(proc)
     if is_running():
+        STOP_FLAG.touch()
         return True, "Stop signal sent - active stage is being terminated"
-    return True, "Stop flag set (pipeline was not running)"
+
+    # No live in-process controller. A persisted active_pid may still be alive
+    # after a backend restart/crash, so terminate it and close the stale run.
+    if STATUS_FILE.exists():
+        try:
+            with open(STATUS_FILE, encoding="utf-8") as f:
+                stored = json.load(f)
+            stored_pid = stored.get("active_pid")
+            if stored_pid and _pid_exists(int(stored_pid)):
+                _terminate_process_tree(int(stored_pid))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+    cleared = _clear_stale_running_status()
+    try:
+        if STOP_FLAG.exists():
+            STOP_FLAG.unlink()
+    except OSError:
+        pass
+    _stop_event.clear()
+    if cleared:
+        return True, "Stale running pipeline stopped and status cleared"
+    return True, "Pipeline was not running; stop flag cleared"
 
 
 # ── CLI entry point ───────────────────────────────────────────────────────────

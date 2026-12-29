@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   createChart,
   ColorType,
+  CrosshairMode,
   CandlestickSeries,
   HistogramSeries,
   type IChartApi,
@@ -288,6 +289,7 @@ export function ChartsPage() {
           horzLines: { color: COLORS.border },
         },
         crosshair: {
+          mode: CrosshairMode.Normal,
           vertLine: { labelBackgroundColor: '#1E2332' },
           horzLine: { labelBackgroundColor: '#1E2332' },
         },

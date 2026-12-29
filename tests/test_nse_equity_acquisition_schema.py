@@ -61,10 +61,39 @@ def test_merge_full_bhavcopy_combines_udiff_isin_and_legacy_delivery():
         assert c in cols
     assert list(out["SYMBOL"]) == ["AAA"]  # SM series filtered out
     row = out.iloc[0]
+    # (RR/IV retention is covered in test_prepare_keeps_reit_and_invit_series.)
     assert row["ISIN"] == "INE000A01000"
     assert row["TURNOVER_LACS"] == 10.1
     assert row["DELIV_QTY"] == 700 and row["DELIV_PER"] == 70.0
     assert row["NO_OF_TRADES"] == 12 and row["PREV_CLOSE"] == 98.0
+
+
+def test_prepare_keeps_reit_and_invit_series():
+    from datetime import date
+
+    legacy = pd.DataFrame([
+        {"SYMBOL": "AAA", "SERIES": "EQ", "DATE1": "24-Dec-2026", "PREV_CLOSE": 98.0,
+         "OPEN_PRICE": 100.0, "HIGH_PRICE": 102.0, "LOW_PRICE": 99.0, "LAST_PRICE": 100.5,
+         "CLOSE_PRICE": 101.0, "AVG_PRICE": 100.2, "TTL_TRD_QNTY": 1000,
+         "TURNOVER_LACS": 10.1, "NO_OF_TRADES": 12, "DELIV_QTY": "700", "DELIV_PER": "70.0"},
+        {"SYMBOL": "BIRET", "SERIES": "RR", "DATE1": "24-Dec-2026", "PREV_CLOSE": 316.0,
+         "OPEN_PRICE": 316.3, "HIGH_PRICE": 319.0, "LOW_PRICE": 315.0, "LAST_PRICE": 317.01,
+         "CLOSE_PRICE": 317.48, "AVG_PRICE": 317.41, "TTL_TRD_QNTY": 687738,
+         "TURNOVER_LACS": 2182.94, "NO_OF_TRADES": 8471, "DELIV_QTY": "617721", "DELIV_PER": "89.82"},
+        {"SYMBOL": "INDIGRID", "SERIES": "IV", "DATE1": "24-Dec-2026", "PREV_CLOSE": 163.0,
+         "OPEN_PRICE": 163.0, "HIGH_PRICE": 164.0, "LOW_PRICE": 162.5, "LAST_PRICE": 163.9,
+         "CLOSE_PRICE": 163.93, "AVG_PRICE": 163.5, "TTL_TRD_QNTY": 391068,
+         "TURNOVER_LACS": 639.2, "NO_OF_TRADES": 5000, "DELIV_QTY": "300000", "DELIV_PER": "76.7"},
+        {"SYMBOL": "SME1", "SERIES": "SM", "DATE1": "24-Dec-2026", "PREV_CLOSE": 10.0,
+         "OPEN_PRICE": 10.0, "HIGH_PRICE": 11.0, "LOW_PRICE": 9.5, "LAST_PRICE": 10.5,
+         "CLOSE_PRICE": 10.5, "AVG_PRICE": 10.2, "TTL_TRD_QNTY": 500,
+         "TURNOVER_LACS": 0.5, "NO_OF_TRADES": 3, "DELIV_QTY": "100", "DELIV_PER": "20.0"},
+    ])
+    out = acq._merge_full_bhavcopy(None, legacy, date(2026, 12, 24))
+    assert dict(zip(out["SYMBOL"], out["SERIES"])) == {
+        "AAA": "EQ", "BIRET": "RR", "INDIGRID": "IV",
+    }
+    assert out.loc[out["SYMBOL"] == "BIRET", "CLOSE_PRICE"].iloc[0] == 317.48
 
 
 def test_merge_full_bhavcopy_udiff_only_converts_turnover_to_lakhs_and_keeps_isin():

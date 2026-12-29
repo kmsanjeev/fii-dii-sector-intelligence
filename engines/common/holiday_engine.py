@@ -420,9 +420,19 @@ def refresh_special_sessions():
 
     existing = _load_special_sessions_file()
 
-    new_rows = _detect_muhurat_from_calendar()
-
     current_year = datetime.now().year
+
+    # Avoid a network holiday-calendar fetch on every run once this year's
+    # Diwali/Muhurat session is already recorded.
+    has_current_muhurat = False
+    if not existing.empty and {"Date", "Reason"}.issubset(existing.columns):
+        year_mask = pd.to_datetime(existing["Date"], errors="coerce").dt.year == current_year
+        reason_mask = existing["Reason"].astype(str).str.contains(
+            r"diwali|muhurat", case=False, na=False, regex=True
+        )
+        has_current_muhurat = bool((year_mask & reason_mask).any())
+
+    new_rows = [] if has_current_muhurat else _detect_muhurat_from_calendar()
 
     budget_row = _detect_budget_day(current_year)
     if budget_row:

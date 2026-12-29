@@ -129,11 +129,15 @@ def _read_bhavcopy(path: Path) -> pd.DataFrame:
         else:
             df = pd.read_csv(path, low_memory=False)
         df.columns = df.columns.str.strip()
-        # EQ series only (G-S-01)
+        # EQ + exchange-traded REIT/InvIT series (RR/IV).  Sector analytics
+        # still filter to EQ on their own; this cache also prices broker
+        # holdings of REITs/InvITs.
         if "SERIES" in df.columns:
-            df = df[df["SERIES"].str.strip().str.upper() == "EQ"].copy()
+            series = df["SERIES"].astype(str).str.strip().str.upper()
+            df = df[series.isin(cfg.HISTORY_SERIES)].copy()
         elif "series" in df.columns:
-            df = df[df["series"].str.strip().str.upper() == "EQ"].copy()
+            series = df["series"].astype(str).str.strip().str.upper()
+            df = df[series.isin(cfg.HISTORY_SERIES)].copy()
         if df.empty:
             return pd.DataFrame()
         # Prefer TRADE_DATE (YYYY-MM-DD) over TIMESTAMP (DD-MON-YYYY).
@@ -193,6 +197,11 @@ def _write_symbol_parquet(symbol: str, new_df: pd.DataFrame):
     tmp = path.with_suffix(".tmp")
     combined.to_parquet(tmp, index=False)
     shutil.move(str(tmp), str(path))
+    try:
+        from engines.common.pg_stock_history import sync_stock_history_file
+        sync_stock_history_file(path)
+    except Exception as exc:  # noqa: BLE001 - mirror refresh must not break the builder
+        logger.warning("[Builder] PostgreSQL stock_history sync failed for %s: %s", symbol, exc)
 
 
 # ── Main engine ───────────────────────────────────────────────────────────────

@@ -466,10 +466,10 @@ def _resample_futures_bars(bars: list, timeframe: str) -> list:
 def _fetch_rsi_futures_bars(symbol: str) -> tuple[str, list]:
     """Resolve symbol/slug in the RSI Cross DuckDB and return (symbol, daily Bars)."""
     from engines.rsi_cross.futures_builder import bars_from_continuous
-    from engines.rsi_cross.store import read_futures_bars, read_universe
+    from engines.rsi_cross.store import is_postgres_store, read_futures_bars, read_universe
 
     db_path = Path(cfg.RSI_CROSS_DB)
-    if not db_path.exists():
+    if not is_postgres_store(db_path) and not db_path.exists():
         raise HTTPException(status_code=503, detail="RSI Cross store is not built yet")
     query = symbol.strip().upper()
     try:

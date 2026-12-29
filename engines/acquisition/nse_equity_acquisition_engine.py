@@ -22,6 +22,7 @@ integrity_report.csv
 
 import argparse
 import asyncio
+import json
 from datetime import date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -41,26 +42,25 @@ if str(_ROOT) not in sys.path:
 from engines.common.config import (
     NSE_EQUITY_BHAVCOPY_DIR,
     BHAVCOPY_DIR,
-    NSE_HOLIDAY_FILE,
-    NSE_EQUITY_START_YEAR,
     NSE_EQUITY_VALIDATION_YEARS,
     EQUITY_MASTER_DIR,
     MIN_CONCURRENCY,
     MAX_CONCURRENCY,
-    WRITE_CSV,
-    WRITE_PARQUET,
+    HISTORY_SERIES,
 )
 
 from engines.common.logger import get_logger
 from engines.common.progress import progress
 from engines.common.holiday_engine import (
     get_trading_days,
-    is_holiday,
     update_nse_holidays,
     refresh_special_sessions,
 )
 
 logger = get_logger("nse_equity_acquisition")
+
+EQUITY_VALIDATION_CACHE_FILE = NSE_EQUITY_BHAVCOPY_DIR / "_equity_validation_cache.json"
+_EQUITY_VALIDATION_CACHE: dict[str, list[int]] | None = None
 
 
 BASE_URL = (
@@ -226,12 +226,16 @@ def is_valid_bhavcopy(
 ) -> bool:
 
     try:
-
-        df = pd.read_csv(
-            file_path,
-            nrows=5
-        )
-
+        if not file_path.exists() or file_path.stat().st_size < 50:
+            return False
+        with open(file_path, "r", encoding="utf-8", errors="replace") as fh:
+            header = fh.readline().strip().lstrip("\ufeff")
+        if not header:
+            return False
+        columns = {
+            c.strip().strip('"').upper()
+            for c in header.split(",")
+        }
         required = {
             "SYMBOL",
             "SERIES",
@@ -240,14 +244,52 @@ def is_valid_bhavcopy(
             "LOW_PRICE",
             "CLOSE_PRICE",
         }
-
-        return required.issubset(
-            set(df.columns)
-        )
-
+        return required.issubset(columns)
     except Exception:
-
         return False
+
+
+def _load_equity_validation_cache() -> dict[str, list[int]]:
+    global _EQUITY_VALIDATION_CACHE
+    if _EQUITY_VALIDATION_CACHE is None:
+        try:
+            if EQUITY_VALIDATION_CACHE_FILE.exists():
+                raw = json.loads(EQUITY_VALIDATION_CACHE_FILE.read_text(encoding="utf-8"))
+                _EQUITY_VALIDATION_CACHE = {str(k): list(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+            else:
+                _EQUITY_VALIDATION_CACHE = {}
+        except Exception:
+            _EQUITY_VALIDATION_CACHE = {}
+    return _EQUITY_VALIDATION_CACHE
+
+
+def _save_equity_validation_cache() -> None:
+    if _EQUITY_VALIDATION_CACHE is None:
+        return
+    try:
+        tmp = EQUITY_VALIDATION_CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_EQUITY_VALIDATION_CACHE, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(EQUITY_VALIDATION_CACHE_FILE)
+    except OSError:
+        pass
+
+
+def _is_valid_bhavcopy_cached(file_path: Path) -> bool:
+    try:
+        stat = file_path.stat()
+    except OSError:
+        return False
+    cache = _load_equity_validation_cache()
+    key = file_path.relative_to(NSE_EQUITY_BHAVCOPY_DIR).as_posix()
+    signature = [stat.st_mtime_ns, stat.st_size]
+    if cache.get(key) == signature:
+        return True
+    ok = is_valid_bhavcopy(file_path)
+    if ok:
+        cache[key] = signature
+    else:
+        cache.pop(key, None)
+    return ok
 
 
 _ISIN_LOOKUP_CACHE: dict = {"mtime": None, "map": {}}
@@ -316,13 +358,18 @@ def _finalize_full_schema(df):
 
 
 def _prepare_eq_frame(raw, trade_date):
-    """Normalize a raw NSE equity frame (legacy or UDiFF) and keep EQ series only."""
+    """Normalize a raw NSE frame (legacy/UDiFF) and keep EQ + REIT/InvIT series.
+
+    RR (REITs) and IV (InvITs) trade like equity and show up in broker holdings;
+    dropping them here left their per-symbol price cache missing, so broker
+    valuation fell back to zero/avg-cost for those units.
+    """
     if raw is None or len(raw) == 0:
         return None
     df = normalize_columns(raw.copy())
     if "SERIES" in df.columns:
         df["SERIES"] = df["SERIES"].astype(str).str.strip().str.upper()
-        df = df[df["SERIES"] == "EQ"].copy()
+        df = df[df["SERIES"].isin(HISTORY_SERIES)].copy()
     if df.empty:
         return None
     df["TRADE_DATE"] = pd.to_datetime(trade_date)
@@ -601,9 +648,28 @@ def download_year(year, force: bool = False):
         end=f"{year}-12-31",
         freq="B",
     )
-    return asyncio.run(
-        _download_dates([d.date() for d in dates], year=year, force=force)
-    )
+    year_dir = ensure_year_dir(year)
+    cached_skipped = 0
+    pending = []
+    for value in dates:
+        trade_date = value.date()
+        base_name = f"bhavcopy_{trade_date.strftime('%Y%m%d')}"
+        csv_file = year_dir / f"{base_name}.csv"
+        parquet_file = year_dir / f"{base_name}.parquet"
+        if (
+            not force
+            and parquet_file.exists()
+            and csv_file.exists()
+            and _is_valid_bhavcopy_cached(csv_file)
+        ):
+            cached_skipped += 1
+        else:
+            pending.append(trade_date)
+    if not pending:
+        return {"downloaded": 0, "skipped": cached_skipped, "failed": 0}
+    result = asyncio.run(_download_dates(pending, year=year, force=force))
+    result["skipped"] = int(result.get("skipped", 0)) + cached_skipped
+    return result
 
 
 def fill_missing_isin_in_year(year: int) -> dict:
@@ -725,6 +791,7 @@ def download_year_range(
             f"S:{result['skipped']} "
             f"F:{result['failed']}"
         )
+    _save_equity_validation_cache()
 
     print()
 
@@ -998,11 +1065,21 @@ def refresh_coverage():
     return coverage_df
 
 
-def build_integrity_report():
+def build_integrity_report(registry: pd.DataFrame | None = None):
 
     logger.info(
         "Building Integrity Report"
     )
+
+    if registry is not None and not registry.empty:
+        integrity_df = registry[
+            ["FILE_NAME", "YEAR", "STATUS"]
+        ].copy()
+        integrity_df.to_csv(
+            BHAVCOPY_DIR / "integrity_report.csv",
+            index=False
+        )
+        return integrity_df
 
     rows = []
 
@@ -1075,7 +1152,7 @@ def build_integrity_report():
     return integrity_df
     
     
-def refresh_missing_dates():
+def refresh_missing_dates(registry: pd.DataFrame | None = None):
 
     logger.info(
         "Building Missing Dates Report"
@@ -1096,19 +1173,17 @@ def refresh_missing_dates():
 
     }
 
-    available_dates = {
-
-        file.stem.replace(
-            "bhavcopy_",
-            ""
+    if registry is not None and not registry.empty and "STATUS" in registry.columns:
+        available_dates = set(
+            registry.loc[registry["STATUS"] == "VALID", "TRADE_DATE"]
+            .astype(str)
         )
-
-        for file in
-        NSE_EQUITY_BHAVCOPY_DIR.rglob(
-            "bhavcopy_*.csv"
-        )
-
-    }
+    else:
+        available_dates = {
+            file.stem.replace("bhavcopy_", "")
+            for file in NSE_EQUITY_BHAVCOPY_DIR.rglob("bhavcopy_*.csv")
+            if is_valid_bhavcopy(file)
+        }
 
     missing_dates = sorted(
 
@@ -1153,13 +1228,13 @@ def validate_archive():
         "=" * 70
     )
 
-    refresh_registry()
+    registry = refresh_registry()
 
     refresh_coverage()
 
-    build_integrity_report()
+    build_integrity_report(registry=registry)
 
-    refresh_missing_dates()
+    refresh_missing_dates(registry=registry)
 
     logger.info(
         "ARCHIVE VALIDATION COMPLETE"

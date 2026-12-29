@@ -56,6 +56,7 @@ def test_fmt_clock_and_eta_aggregation_for_window_phase():
 
     # A tqdm bar refines the current unit without moving overall progress backwards.
     tracker.apply_tqdm(50)
+    assert tracker.snapshot()["sub_pct"] == 50.0
     assert tracker.snapshot()["pct"] == round((11 + 0.5) / 22 * 100, 1)
     refined = tracker.snapshot()["pct"]
     tracker.apply_tqdm(10)
@@ -141,6 +142,8 @@ def test_sse_runner_aggregates_markers_and_tqdm_from_subprocess(monkeypatch, tmp
     monkeypatch.setitem(data_ops.ENGINES, "test_fake_engine", {
         "label": "Fake Progress Engine", "script": str(script), "phase": "test",
     })
+    history_path = tmp_path / "run_history.json"
+    monkeypatch.setattr(data_ops, "RUN_HISTORY_PATH", history_path)
 
     events = []
     for chunk in data_ops._run_engine_sse("test_fake_engine"):
@@ -162,6 +165,14 @@ def test_sse_runner_aggregates_markers_and_tqdm_from_subprocess(monkeypatch, tmp
     assert any("Fake Progress Engine" in line for line in lines)
     assert "engine finished ok" in lines
     assert not any("@@ENGINE_PROGRESS@@" in line for line in lines)
+
+    # Completed engine runs are persisted for the Data Control last-run display.
+    persisted = json.loads(history_path.read_text(encoding="utf-8"))
+    recorded = persisted["engines"]["test_fake_engine"]
+    assert recorded["last_run"]["status"] == "done"
+    assert recorded["last_success"]["status"] == "done"
+    assert recorded["last_success"]["done"] == 2 and recorded["last_success"]["total"] == 2
+    assert recorded["last_success"]["finished_at"]
 
 
 def test_backup_pipeline_is_accepted_by_run_route(monkeypatch):

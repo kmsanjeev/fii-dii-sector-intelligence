@@ -99,6 +99,10 @@ beforeEach(() => {
         return Promise.resolve({ data: PIPELINE_STATUS })
       case '/pipeline/log':
         return Promise.resolve({ data: [] })
+      case '/data/running':
+        return Promise.resolve({ data: { running: false } })
+      case '/data/runs':
+        return Promise.resolve({ data: { runs: {} } })
       case '/data/backup/status':
         return Promise.resolve({
           data: {
@@ -149,7 +153,7 @@ describe('DataControlPage functional revamp', () => {
     renderPage()
     await screen.findByText('RSI CROSS DATA QUALITY')
     expect(screen.getByTestId('backfill-progress-results_acquisition_full').textContent)
-      .toContain('Not run in this session')
+      .toContain('Never run · no data record')
 
     fireEvent.click(screen.getByTestId('backfill-run-results_acquisition_full'))
     expect(streamSseMock).toHaveBeenCalledWith(
@@ -166,6 +170,13 @@ describe('DataControlPage functional revamp', () => {
       })
       emit({ line: '--- Starting Financial Results ---', engine: 'results_acquisition_full' })
       emit({ type: 'progress', line: 'XBRL Q4FY23:  50%|#####     | 5/10 [00:01<00:01]', pct: 50 })
+      emit({ type: 'progress', line: 'Loading prices:  44%|####      | 13/30 [00:01<00:02]', pct: 44 })
+      emit({
+        type: 'overall_progress', engine: 'results_acquisition_full', state: 'running', pct: 64, sub_pct: 50,
+        phase: 'Full backfill: filing windows', phase_index: 1, phases_total: 1,
+        done: 11, total: 22, label: 'Q4FY23', unit: 'window', detail: '22 windows',
+        elapsed: '07:10', elapsed_s: 430, eta: '02:35', eta_s: 155, eta_clock: '11:47 IST',
+      })
     })
 
     const cell = screen.getByTestId('backfill-progress-results_acquisition_full')
@@ -182,7 +193,16 @@ describe('DataControlPage functional revamp', () => {
     const drawer = screen.getByTestId('backfill-log-drawer')
     expect(drawer.textContent).toContain('--- Starting Financial Results ---')
     expect(cell.textContent).not.toContain('Starting Financial Results')
-    expect(screen.queryByText(/XBRL Q4FY23/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('backfill-log-lines').textContent).not.toContain('XBRL Q4FY23:  50%|')
+
+    // tqdm batch progress is exposed as cumulative sub-progress batches in the log drawer.
+    expect(screen.getByTestId('backfill-sub-progress-results_acquisition_full')).toBeInTheDocument()
+    const sub = screen.getByTestId('backfill-sub-progress')
+    expect(sub.textContent).toContain('Sub-progress · batches (2)')
+    expect(screen.getByTestId('backfill-batch-0').textContent).toContain('XBRL Q4FY23')
+    expect(screen.getByTestId('backfill-batch-0').textContent).toContain('50%')
+    expect(screen.getByTestId('backfill-batch-1').textContent).toContain('Loading prices')
+    expect(screen.getByTestId('backfill-batch-1').textContent).toContain('44%')
 
     act(() => {
       emit({ type: 'overall_progress', engine: 'results_acquisition_full', state: 'done', pct: 100, elapsed_s: 500, duration: '08:20' })
@@ -199,6 +219,27 @@ describe('DataControlPage functional revamp', () => {
     expect(screen.getByTestId('backfill-run-results_acquisition_full')).toBeInTheDocument()
   })
 
+  it('reattaches to an active backend engine after a page refresh instead of restarting', async () => {
+    streamSseMock.mockReturnValue(new Promise(() => {}))
+    apiMock.get.mockImplementation((url: string) => {
+      if (url === '/pipeline/status') return Promise.resolve({ data: PIPELINE_STATUS })
+      if (url === '/pipeline/log') return Promise.resolve({ data: [] })
+      if (url === '/data/running') return Promise.resolve({ data: { running: true, engine: 'valuation_15b' } })
+      if (url === '/data/runs') return Promise.resolve({ data: { runs: {} } })
+      if (url === '/data/backup/status') return Promise.resolve({ data: { target: '', drive_available: false, last_run: null, last_result: 'NEVER_RUN', verified_dirs: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    renderPage()
+
+    await waitFor(() => {
+      expect(streamSseMock).toHaveBeenCalledWith(
+        '/data/run/valuation_15b', expect.any(Function), expect.any(AbortSignal),
+      )
+    })
+    expect(screen.getByTestId('backfill-row-valuation_15b').textContent).toContain('RUNNING')
+    expect(screen.getByTestId('backfill-log-drawer')).toBeInTheDocument()
+  })
+
   it('marks a running backfill stopped when STOP is pressed', async () => {
     streamSseMock.mockReturnValue(new Promise(() => {}))
     renderPage()
@@ -208,10 +249,67 @@ describe('DataControlPage functional revamp', () => {
     expect(screen.getByTestId('backfill-progress-shp_acquisition_full').getAttribute('data-state')).toBe('stopped')
   })
 
+  it('shows the last successful run with its past run date when no run is active in this session', async () => {
+    apiMock.get.mockImplementation((url: string) => {
+      if (url === '/pipeline/status') return Promise.resolve({ data: PIPELINE_STATUS })
+      if (url === '/pipeline/log') return Promise.resolve({ data: [] })
+      if (url === '/data/running') return Promise.resolve({ data: { running: false } })
+      if (url === '/data/runs') {
+        return Promise.resolve({
+          data: {
+            runs: {
+              results_acquisition_full: {
+                last_run: {
+                  engine: 'results_acquisition_full', status: 'failed', source: 'run',
+                  started_at: '29 Dec 2026, 10:00 IST', finished_at: '29 Dec 2026, 10:05 IST',
+                },
+                last_success: {
+                  engine: 'results_acquisition_full', status: 'done', source: 'run',
+                  started_at: '28 Dec 2026, 21:30 IST', finished_at: '28 Dec 2026, 22:22 IST',
+                  duration: '00:52', done: 38, total: 38, unit: 'window',
+                },
+              },
+              valuation_15b: {
+                last_success: {
+                  engine: 'valuation_15b', status: 'done', source: 'artifact',
+                  finished_at: '28 Dec 2026, 21:55 IST', artifact: 'valuation_scores.csv',
+                },
+              },
+            },
+          },
+        })
+      }
+      if (url === '/data/backup/status') {
+        return Promise.resolve({ data: { target: '', drive_available: false, last_run: null, last_result: 'NEVER_RUN', verified_dirs: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    renderPage()
+
+    await screen.findByText('RSI CROSS DATA QUALITY')
+    await waitFor(() => expect(
+      screen.getByTestId('backfill-progress-results_acquisition_full').textContent,
+    ).toContain('Last successful run · 28 Dec 2026, 22:22 IST'))
+    const resultsCell = screen.getByTestId('backfill-progress-results_acquisition_full')
+    expect(resultsCell.getAttribute('data-state')).toBe('last-success')
+    expect(resultsCell.textContent).toContain('100%')
+    expect(resultsCell.textContent).toContain('took 00:52')
+    expect(resultsCell.textContent).toContain('38/38 window')
+    expect(screen.getByTestId('backfill-last-attempt-results_acquisition_full').textContent)
+      .toContain('Latest attempt failed · 29 Dec 2026, 10:05 IST')
+
+    const valuationCell = screen.getByTestId('backfill-progress-valuation_15b')
+    expect(valuationCell.textContent).toContain('Last successful run · 28 Dec 2026, 21:55 IST')
+    expect(valuationCell.textContent).toContain('file artifact')
+    // Status column falls back to LAST OK when dataset status endpoint has no entry.
+    expect(screen.getByTestId('backfill-row-valuation_15b').textContent).toContain('LAST OK')
+  })
+
   it('shows a neutral placeholder instead of a hardcoded backup path when status is unavailable', async () => {
     apiMock.get.mockImplementation((url: string) => {
       if (url === '/pipeline/status') return Promise.resolve({ data: PIPELINE_STATUS })
       if (url === '/pipeline/log') return Promise.resolve({ data: [] })
+      if (url === '/data/runs') return Promise.resolve({ data: { runs: {} } })
       if (url === '/data/backup/status') return Promise.reject(new Error('status unavailable'))
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })

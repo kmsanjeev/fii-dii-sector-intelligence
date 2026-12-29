@@ -98,12 +98,12 @@ const STAGE_STATUS_KEY: Record<string, string> = {
 
 // Map backfill engine keys to labels/descriptions
 const BACKFILL_ENGINES: { key: string; label: string; desc: string }[] = [
-  { key: 'results_acquisition',               label: 'Financial Results (recent)',       desc: 'Last 2 quarters NSE XBRL P&L' },
+  { key: 'results_acquisition',               label: 'Financial Results (recent)',       desc: 'Last 7 integrated quarters NSE XBRL P&L' },
   { key: 'results_acquisition_full',          label: 'Financial Results (full backfill)', desc: 'Full FY2018+ XBRL history' },
   { key: 'valuation_15b',                     label: 'Valuation Scores',                 desc: 'P/E, ROE per symbol' },
   { key: 'extended_financials_15b',           label: 'Extended Financials (recent)',     desc: 'OPM, ROCE, Book Value, Sales CAGR' },
   { key: 'extended_financials_15b_backfill',  label: 'Extended Financials (backfill)',   desc: '3Y growth window history' },
-  { key: 'shp_acquisition',                   label: 'Shareholding (latest quarter)',    desc: 'FII/DII/promoter % from NSE' },
+  { key: 'shp_acquisition',                   label: 'Shareholding (recent)',            desc: 'FII/DII/promoter % for last 8 quarters from NSE' },
   { key: 'shp_acquisition_full',              label: 'Shareholding (full backfill)',     desc: 'Full FY2008+ quarterly history' },
   { key: 'stock_history_full',                label: 'Stock History Cache (full rebuild)', desc: 'Rebuild all per-symbol parquet from scratch' },
 ]
@@ -112,8 +112,8 @@ const ENGINE_TO_STATUS: Record<string, string> = {
   results_acquisition:              'quarterly_results',
   results_acquisition_full:         'quarterly_results',
   valuation_15b:                    'valuation_scores',
-  extended_financials_15b:          'valuation_scores',
-  extended_financials_15b_backfill: 'valuation_scores',
+  extended_financials_15b:          'extended_financials',
+  extended_financials_15b_backfill: 'extended_financials',
   shp_acquisition:                  'shareholding',
   shp_acquisition_full:             'shareholding',
   stock_history_full:               'stock_history_cache',
@@ -547,10 +547,25 @@ function DailyPipelinePanel({
 
 // ── Backfill Historical Data Panel ────────────────────────────────────────────
 
+type BatchProgress = {
+  label: string
+  pct: number
+  done: boolean
+  n?: number | null
+  total?: number | null
+}
+
+function batchLabelFromLine(line: unknown): string {
+  const text = String(line ?? '')
+  const match = text.match(/^(.*?):\s+\d+%\|/)
+  return match?.[1]?.trim() || 'Batch'
+}
+
 type OverallProgress = {
   engine: string
-  state: 'running' | 'done' | 'failed' | 'stopped'
+  state: 'running' | 'done' | 'failed' | 'stopped' | 'interrupted'
   pct: number
+  sub_pct?: number | null
   phase?: string | null
   phase_index?: number | null
   phases_total?: number | null
@@ -565,6 +580,38 @@ type OverallProgress = {
   eta?: string | null
   eta_clock?: string | null
   duration?: string | null
+}
+
+type BackfillRunSummary = {
+  engine: string
+  run_id?: number | null
+  status: string
+  started_at?: string | null
+  finished_at?: string | null
+  started_at_iso?: string | null
+  finished_at_iso?: string | null
+  duration_s?: number | null
+  duration?: string | null
+  pct?: number | null
+  phase?: string | null
+  detail?: string | null
+  done?: number | null
+  total?: number | null
+  unit?: string | null
+  source?: 'run' | 'artifact' | string
+  artifact?: string | null
+  progress?: OverallProgress | null
+}
+
+type BackfillRunHistory = {
+  last_run?: BackfillRunSummary | null
+  last_success?: BackfillRunSummary | null
+  history?: BackfillRunSummary[]
+}
+
+type BackfillRunsResponse = {
+  runs?: Record<string, BackfillRunHistory>
+  generated_at?: string
 }
 
 // Coverage strings from /data/status can be very long (e.g. 24 quarter labels).
@@ -586,6 +633,14 @@ function phaseLabel(prog: OverallProgress): string {
   return prefix || prog.phase || ''
 }
 
+function runStatusLabel(status: string): string {
+  if (status === 'done') return 'Completed'
+  if (status === 'failed') return 'Failed'
+  if (status === 'stopped') return 'Stopped'
+  if (status === 'interrupted') return 'Interrupted'
+  return status.charAt(0).toUpperCase() + status.slice(1)
+}
+
 function progressHeadline(prog: OverallProgress): string {
   const total = prog.total ?? 0
   const done = prog.done ?? 0
@@ -604,11 +659,12 @@ function progressHeadline(prog: OverallProgress): string {
 }
 
 function BackfillProgressCell({
-  engineKey, prog, dataInfo,
+  engineKey, prog, dataInfo, history,
 }: {
   engineKey: string
   prog?: OverallProgress
   dataInfo?: ModuleInfo
+  history?: BackfillRunHistory
 }) {
   const coverage = compactCoverage(dataInfo?.coverage ?? dataInfo?.as_of_date)
   const idleSub = dataInfo
@@ -638,6 +694,15 @@ function BackfillProgressCell({
         <div className="dc-prog-track">
           <i style={{ width: `${pct}%`, background: 'linear-gradient(90deg,#D97706,#FBBF24)' }} />
         </div>
+        {prog.sub_pct != null && (
+          <div
+            data-testid={`backfill-sub-progress-${engineKey}`}
+            className="dc-prog-track dc-prog-track-sub"
+            title={`Current batch: ${Math.round(prog.sub_pct)}%`}
+          >
+            <i style={{ width: `${Math.max(0, Math.min(100, prog.sub_pct))}%`, background: 'linear-gradient(90deg,#1D4ED8,#60A5FA)' }} />
+          </div>
+        )}
         <div className="dc-prog-sub" title={subParts.join(' · ')}>{subParts.join(' · ')}</div>
       </div>
     )
@@ -671,16 +736,107 @@ function BackfillProgressCell({
     )
   }
 
-  // Idle: no run in this session — mirror current dataset health, never fake a run time
+  const lastSuccess = history?.last_success ?? null
+  const lastAttempt = history?.last_run ?? null
+  const attemptAfterSuccess = Boolean(
+    lastAttempt && lastSuccess
+      && lastAttempt.status !== 'done'
+      && (!lastSuccess.finished_at_iso || !lastAttempt.finished_at_iso
+        || lastAttempt.finished_at_iso >= lastSuccess.finished_at_iso),
+  )
+
+  // Persisted last successful run (or artifact last update) — survives sessions/restarts.
+  if (lastSuccess) {
+    const recorded = lastSuccess.source !== 'artifact'
+    const when = lastSuccess.finished_at || lastSuccess.started_at || 'time unavailable'
+    const took = lastSuccess.duration
+      ?? (lastSuccess.duration_s != null ? fmtClock(lastSuccess.duration_s) : null)
+    const headline = `Last successful run · ${when}`
+    const metrics = dataInfo
+      ? `${dataInfo.records}${coverage.text !== '--' ? ` · ${coverage.text}` : ''}`
+      : (lastSuccess.detail ? `${lastSuccess.detail}` : 'Recorded run completed')
+    const subParts = [metrics]
+    if (recorded && lastSuccess.done != null && lastSuccess.total != null) {
+      subParts.push(`${lastSuccess.done}/${lastSuccess.total} ${lastSuccess.unit ?? 'steps'}`)
+    }
+    if (!recorded) subParts.push('file artifact')
+    const title = [
+      headline,
+      lastSuccess.started_at ? `started ${lastSuccess.started_at}` : null,
+      lastSuccess.duration ? `took ${lastSuccess.duration}` : null,
+      attemptAfterSuccess && lastAttempt
+        ? `latest attempt ${runStatusLabel(lastAttempt.status)} ${lastAttempt.finished_at || lastAttempt.started_at || ''}`.trim()
+        : null,
+    ].filter(Boolean).join(' · ')
+    return (
+      <div data-testid={`backfill-progress-${engineKey}`} data-state="last-success" title={title}>
+        <div className="dc-prog-line">
+          <span style={{ color: '#CBD5E1', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {headline}
+          </span>
+          <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+            <b style={{ color: '#4ADE80' }}>100%</b>
+            <span>{took ? `took ${took}` : recorded ? 'completed' : 'present'}</span>
+          </span>
+        </div>
+        <div className="dc-prog-track">
+          <i style={{ width: '100%', background: 'linear-gradient(90deg, #15803D, #22C55E)' }} />
+        </div>
+        <div className="dc-prog-sub" title={subParts.join(' · ')}>{subParts.join(' · ')}</div>
+        {attemptAfterSuccess && lastAttempt && (
+          <div
+            data-testid={`backfill-last-attempt-${engineKey}`}
+            style={{ fontSize: 8.5, color: '#F59E0B', marginTop: 2 }}
+          >
+            Latest attempt {runStatusLabel(lastAttempt.status).toLowerCase()} · {lastAttempt.finished_at || lastAttempt.started_at || 'time unavailable'}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Attempts recorded but no successful run yet.
+  if (lastAttempt) {
+    const when = lastAttempt.finished_at || lastAttempt.started_at || 'time unavailable'
+    const failed = lastAttempt.status === 'failed'
+    const col = failed ? '#EF4444' : '#F59E0B'
+    const pct = lastAttempt.status === 'done' ? 100 : Math.max(0, Math.min(100, lastAttempt.pct ?? 0))
+    return (
+      <div
+        data-testid={`backfill-progress-${engineKey}`}
+        data-state={lastAttempt.status}
+        title={`Last attempt ${runStatusLabel(lastAttempt.status)} · ${when}`}
+      >
+        <div className="dc-prog-line">
+          <span style={{ color: '#CBD5E1', fontWeight: 600 }}>Last run {runStatusLabel(lastAttempt.status).toLowerCase()} · {when}</span>
+          <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+            <b style={{ color: col }}>{Math.round(pct)}%</b>
+            <span>no success</span>
+          </span>
+        </div>
+        <div className="dc-prog-track">
+          <i style={{ width: `${pct}%`, background: col }} />
+        </div>
+        <div className="dc-prog-sub">No successful run recorded{dataInfo ? ` · ${idleSub}` : ''}</div>
+      </div>
+    )
+  }
+
+  // Fallback to dataset metadata for engines without recorded history.
   const ok = dataInfo?.status === 'OK'
   const col = ok ? '#15803D' : dataInfo?.status === 'PARTIAL' ? '#D97706' : '#334155'
-  const headline = dataInfo ? (ok ? 'Idle · data present' : `Idle · data ${dataInfo.status.toLowerCase()}`) : 'Not run in this session'
+  const lastModified = dataInfo?.last_modified
+  const headline = dataInfo
+    ? lastModified
+      ? `Last data update · ${lastModified}`
+      : (ok ? 'Data present' : `Data ${dataInfo.status.toLowerCase()}`)
+    : 'Never run · no data record'
   const right = ok ? '100%' : '0%'
   const tail = ok ? 'ready' : dataInfo ? 'run to refresh' : 'no data record'
   return (
     <div data-testid={`backfill-progress-${engineKey}`} data-state="idle">
       <div className="dc-prog-line">
-        <span style={{ color: '#94A3B8' }}>{headline}</span>
+        <span style={{ color: lastModified ? '#CBD5E1' : '#94A3B8', fontWeight: lastModified ? 600 : undefined }}>{headline}</span>
         <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
           <b style={{ color: ok ? '#4ADE80' : '#64748B' }}>{right}</b>
           <span>{tail}</span>
@@ -696,14 +852,17 @@ function BackfillProgressCell({
 
 function BackfillPanel({
   allStatus,
+  runHistory,
   onRunComplete,
 }: {
   allStatus: Record<string, ModuleInfo>
+  runHistory: Record<string, BackfillRunHistory>
   onRunComplete: () => void
 }) {
   const [running, setRunning]       = useState<string | null>(null)
   const [logs, setLogs]             = useState<Record<string, string[]>>({})
   const [progress, setProgress]     = useState<Record<string, OverallProgress>>({})
+  const [batches, setBatches]       = useState<Record<string, BatchProgress[]>>({})
   const [drawerEngine, setDrawerEngine] = useState<string | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const activeAbort = useRef<AbortController | null>(null)
@@ -733,17 +892,29 @@ function BackfillPanel({
     }, controller.signal).then(finish).catch(finish)
   }
 
-  function runEngine(key: string) {
+  function openEngineStream(key: string, reset: boolean) {
     setRunning(key)
     setDrawerEngine(key)
-    setLogs(prev => ({ ...prev, [key]: [`Starting ${key}...`] }))
-    setProgress(prev => ({
-      ...prev,
-      [key]: {
-        engine: key, state: 'running', pct: 0, phase: 'Starting',
-        elapsed_s: 0, elapsed: '00:00', eta: null, eta_clock: null,
-      },
-    }))
+    if (reset) {
+      setLogs(prev => ({ ...prev, [key]: [`Starting ${key}...`] }))
+      setBatches(prev => ({ ...prev, [key]: [] }))
+      setProgress(prev => ({
+        ...prev,
+        [key]: {
+          engine: key, state: 'running', pct: 0, phase: 'Starting',
+          elapsed_s: 0, elapsed: '00:00', eta: null, eta_clock: null,
+        },
+      }))
+    } else {
+      // Page refresh / reconnect: keep replayed log + batch history.
+      setProgress(prev => prev[key] ? prev : ({
+        ...prev,
+        [key]: {
+          engine: key, state: 'running', pct: 0, phase: 'Reattaching to running engine',
+          elapsed_s: 0, elapsed: '00:00', eta: null, eta_clock: null,
+        },
+      }))
+    }
     let terminal = false
     streamEngine(key, (data) => {
       if (data.type === 'overall_progress') {
@@ -752,7 +923,30 @@ function BackfillPanel({
         setProgress(prev => ({ ...prev, [key]: { ...(prev[key] ?? { engine: key }), ...evt, engine: key } }))
         return
       }
-      if (data.line !== undefined && data.type !== 'progress') {
+      if (data.type === 'progress') {
+        const label = String(data.label ?? batchLabelFromLine(data.line))
+        const pct = Math.max(0, Math.min(100, Number(data.pct) || 0))
+        const n = data.n != null ? Number(data.n) : null
+        const total = data.total != null ? Number(data.total) : null
+        setBatches(prev => {
+          const list = prev[key] ?? []
+          const next = list.slice()
+          const last = next[next.length - 1]
+          const item: BatchProgress = { label, pct, done: pct >= 100, n, total }
+          if (!last) {
+            next.push(item)
+          } else if (!last.done && last.label === label && pct >= last.pct) {
+            next[next.length - 1] = item
+          } else if (last.label === label && last.done && pct >= 100) {
+            next[next.length - 1] = item
+          } else {
+            next.push(item)
+          }
+          return { ...prev, [key]: next }
+        })
+        return
+      }
+      if (data.line !== undefined) {
         setLogs(prev => ({ ...prev, [key]: [...(prev[key] ?? []), String(data.line)] }))
       }
     }, (allDone) => {
@@ -779,6 +973,23 @@ function BackfillPanel({
     })
   }
 
+  function runEngine(key: string) {
+    openEngineStream(key, true)
+  }
+
+  // After a page refresh, reattach to whatever engine is still running on the backend.
+  useEffect(() => {
+    let disposed = false
+    api.get<{ running?: boolean; engine?: string | null }>('/data/running', { timeout: 10000 })
+      .then(res => {
+        if (disposed) return
+        const active = String(res.data?.engine ?? '')
+        if (res.data?.running && active) openEngineStream(active, false)
+      })
+      .catch(() => { /* no active run or backend offline */ })
+    return () => { disposed = true }
+  }, [])
+
   function stopAll() {
     const key = running
     streamSeq.current++
@@ -800,6 +1011,7 @@ function BackfillPanel({
   const drawerMeta = drawerEngine ? BACKFILL_ENGINES.find(e => e.key === drawerEngine) : undefined
   const drawerProg = drawerEngine ? progress[drawerEngine] : undefined
   const drawerLines = drawerEngine ? (logs[drawerEngine] ?? []) : []
+  const drawerBatches = drawerEngine ? (batches[drawerEngine] ?? []) : []
 
   return (
     <section className="dc-card" data-testid="backfill-panel">
@@ -809,7 +1021,7 @@ function BackfillPanel({
           Manual runs only — not part of daily schedule · verbose logs open in a side drawer, rows stay compact
         </span>
         <span className="dc-spacer" />
-        <span className="dc-hint">Per-engine overall progress + ETA</span>
+        <span className="dc-hint">Progress + ETA · last successful run retained</span>
         {busy && <button onClick={stopAll} className="dc-btn red xs">STOP</button>}
       </div>
 
@@ -831,9 +1043,17 @@ function BackfillPanel({
               const dataKey  = ENGINE_TO_STATUS[key]
               const dataInfo = dataKey ? allStatus[dataKey] : undefined
               const prog     = progress[key]
+              const history  = runHistory[key]
               const rowActive = running === key
               const hasLogs  = (logs[key] ?? []).length > 0
-              const statusFor = rowActive ? 'RUNNING' : (prog?.state === 'failed' ? 'FAILED' : dataInfo?.status)
+              const statusFor = rowActive
+                ? 'RUNNING'
+                : prog?.state === 'failed'
+                  ? 'FAILED'
+                  : prog?.state === 'stopped'
+                    ? 'STOPPED'
+                    : dataInfo?.status
+                      ?? (history?.last_success ? 'OK' : history?.last_run?.status === 'failed' ? 'FAILED' : undefined)
               const cov = compactCoverage(dataInfo?.coverage ?? dataInfo?.as_of_date)
               return (
                 <tr key={key} data-testid={`backfill-row-${key}`} className={rowActive ? 'dc-row-running' : undefined}>
@@ -847,14 +1067,18 @@ function BackfillPanel({
                       ? <StatusBadge status="RUNNING" />
                       : statusFor === 'FAILED'
                         ? <StatusBadge status="EMPTY" label="FAILED" />
-                        : dataInfo
-                          ? <StatusBadge status={dataInfo.status} />
-                          : <span style={{ color: '#475569' }}>--</span>}
+                        : statusFor === 'STOPPED'
+                          ? <StatusBadge status="UNKNOWN" label="STOPPED" />
+                          : dataInfo
+                            ? <StatusBadge status={dataInfo.status} />
+                            : history?.last_success
+                              ? <StatusBadge status="OK" label="LAST OK" />
+                              : <span style={{ color: '#475569' }}>--</span>}
                   </td>
                   <td className="num" title={dataInfo?.records} style={{ color: '#94A3B8', fontSize: 9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dataInfo?.records ?? '--'}</td>
                   <td title={cov.full} style={{ color: '#64748B', fontSize: 9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cov.text}</td>
                   <td>
-                    <BackfillProgressCell engineKey={key} prog={prog} dataInfo={dataInfo} />
+                    <BackfillProgressCell engineKey={key} prog={prog} dataInfo={dataInfo} history={history} />
                   </td>
                   <td className="c">
                     <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
@@ -922,7 +1146,7 @@ function BackfillPanel({
               </div>
             </div>
           ) : undefined}
-          footer={`${drawerLines.length} log lines · tqdm batch bars are summarised in the overall progress bar`}
+          footer={`${drawerLines.length} log lines · ${drawerBatches.length} batch${drawerBatches.length === 1 ? '' : 'es'} · batch history stays in the log window`}
         >
           <div ref={logRef} className="dc-log" data-testid="backfill-log-lines">
             {drawerLines.map((line, i) => (
@@ -936,6 +1160,67 @@ function BackfillPanel({
               </div>
             ))}
             {running === drawerEngine && <div style={{ color: '#F59E0B' }}>... running ...</div>}
+            {drawerBatches.length > 0 && (
+              <div
+                data-testid="backfill-sub-progress"
+                style={{
+                  marginTop: 10, paddingTop: 8,
+                  borderTop: '1px solid #1E2332',
+                  display: 'grid', gap: 7,
+                }}
+              >
+                <div style={{ fontSize: 9, color: '#94A3B8' }}>
+                  Sub-progress · batches ({drawerBatches.length})
+                </div>
+                {drawerBatches.map((batch, idx) => {
+                  const isLast = idx === drawerBatches.length - 1
+                  const active = isLast && !batch.done
+                  const color = batch.done ? '#22C55E' : active ? '#60A5FA' : '#F59E0B'
+                  const gradient: [string, string] = batch.done
+                    ? ['#15803D', '#22C55E']
+                    : active ? ['#1D4ED8', '#60A5FA'] : ['#78350F', '#F59E0B']
+                  return (
+                    <div key={`${batch.label}-${idx}`} data-testid={`backfill-batch-${idx}`}>
+                      <div style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                        fontSize: 9, color: '#94A3B8', marginBottom: 3,
+                      }}>
+                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {batch.label}
+                          {batch.total ? ` · ${batch.n ?? 0}/${batch.total}` : ''}
+                        </span>
+                        <b style={{ color, flexShrink: 0 }}>
+                          {Math.round(batch.pct)}%{batch.done ? ' ✓' : ''}
+                        </b>
+                      </div>
+                      <ProgressBar pct={batch.pct} height={5} gradient={gradient} />
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {drawerBatches.length === 0 && drawerProg?.state === 'running' && drawerProg.sub_pct != null && (
+              <div
+                data-testid="backfill-sub-progress"
+                style={{
+                  marginTop: 10, paddingTop: 8,
+                  borderTop: '1px solid #1E2332',
+                }}
+              >
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  fontSize: 9, color: '#94A3B8', marginBottom: 4,
+                }}>
+                  <span>Sub-progress · current batch</span>
+                  <b style={{ color: '#60A5FA' }}>{Math.round(drawerProg.sub_pct)}%</b>
+                </div>
+                <ProgressBar
+                  pct={drawerProg.sub_pct}
+                  height={6}
+                  gradient={['#1D4ED8', '#60A5FA']}
+                />
+              </div>
+            )}
           </div>
         </SideDrawer>
       )}
@@ -1144,6 +1429,12 @@ export function DataControlPage() {
     staleTime: 0,
     refetchOnWindowFocus: false,
   })
+  const { data: runsData, refetch: refetchRuns } = useQuery({
+    queryKey: ['data_backfill_runs'],
+    queryFn:  () => api.get<BackfillRunsResponse>('/data/runs', { timeout: 10000 }).then(r => r.data),
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  })
   const { data: rsiStatus } = useQuery({
     queryKey: ['data_control_rsi_cross_status'],
     queryFn:  fetchRsiCrossStatus,
@@ -1287,7 +1578,11 @@ export function DataControlPage() {
       <DailyPipelinePanel allStatus={allStatus} />
 
       {/* Backfill Historical Data — per-engine overall progress + ETA, logs in side drawer */}
-      <BackfillPanel allStatus={allStatus} onRunComplete={refetch} />
+      <BackfillPanel
+        allStatus={allStatus}
+        runHistory={runsData?.runs ?? {}}
+        onRunComplete={() => { refetch(); refetchRuns() }}
+      />
 
       {/* Data Backup — manual trigger for backup.ps1 (Phase R1-D1) */}
       <BackupPanel />

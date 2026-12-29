@@ -77,3 +77,71 @@ while keeping table rows compact and moving verbose logs into a side drawer.
   monotonic `overall_progress` frames and no marker leakage.
 * `frontend/src/test/DataControlPage.test.tsx` — overall progress + ETA + side drawer; STOP
   marks stopped; existing pipeline/RSI/backup assertions preserved.
+
+---
+
+## 2026-12-28 — Price-Series Backfill
+
+- Backfilled 2026 raw + adjusted bhavcopy for REIT/InvIT coverage (252 sessions) and
+  19 trust parquet histories so `RR`/`IV` series are available to price momentum,
+  technical, key levels, bull-run, ML and portfolio overlays.
+- The same day, pipeline run `20261227_211645` reported 56/56 stages DONE.
+- Pending: full-universe and older-history backfill beyond current coverage remains open.
+
+
+---
+
+## 2026-12-28 — Resumable Valuation Run, Parallel Phases, Reattach & Batch History
+
+- **Valuation engine phases are dependency-aware:** phases 1 (Loading prices) and 2
+  (TTM aggregation) now overlap/parallelize across symbol chunks (up to 8 TTM workers,
+  price loading 12 workers with single-read parquet schema lookup). Phase 3
+  (Scoring & saving) still waits for complete prices + TTM (P/E 90th percentile is
+  cross-sectional); true all-three parallel is not possible without changing semantics.
+- **Checkpoint/resume:** `valuation_15b` writes
+  `data/cache/valuation_engine_checkpoint.json` per completed price symbol / TTM chunk
+  (throttled ~25 symbols or 5 s). Re-running after stop/crash/backend restart resumes
+  remaining symbols; checkpoint is invalidated if results/extended/corporate-action inputs
+  change or after 24 h, and removed after successful save.
+- **Page refresh reattach:** backend Data Control runner now runs engines in a durable
+  background worker with event history + subscribers. A browser refresh no longer stops
+  or restarts the engine; `GET /api/data/running` reports active engine and the frontend
+  reattaches to `GET /api/data/run/{engine}` which replays history. Clicking Run for the
+  same active engine also attaches instead of killing it.
+- **Progress:** `EngineProgressTracker` emits `sub_pct`; valuation emits incremental
+  `done`/`total` markers (`keep_sub`) so overall progress advances during price/TTM
+  phases. `DataControlPage` retains a cumulative list of tqdm batch progress meters in
+  the log window (completed batches stay above subsequent ones) and the table row shows
+  a thin sub-progress bar.
+- **Verification:** `tests/test_data_ops_progress.py` passed (7), `DataControlPage.test.tsx`
+  6 passed (including reattach test), `npx tsc -b` clean, `vite build` passed.
+
+---
+
+## 2026-12-29 - Current Backfill / Data Control Status
+
+- **Last successful runs surfaced by `/api/data/runs` (artifact fallback):** results full
+  `28 Dec 2026, 22:22 IST`, valuation `21:55`, extended financials `18:17`, shareholding
+  `18:23`, stock history manifest `13:32`; failed attempts preserve prior last success.
+- **`results_acquisition_full`:** running/resumed under checkpoint/resume after the
+  29 Dec 20:00 IST backend restart (PID 12316 on `:8001`); checkpoint windows are
+  preserved across restarts and XML/bhavcopy caches reused.
+- **Data Control UI:** shows `Last successful run · <past date/time IST>`, duration,
+  records/coverage and failed-attempt warnings; never-run rows show `Never run · no data
+  record`; status fallback `LAST OK`; `/api/data/status` cached ~0.4s after optimization.
+- **Trade Desk / Paper Book additions (2026-12-29):** Paper Book EOD snapshots go to
+  `data/execution/playbook_paper_journal.json`; replay results to
+  `data/execution/playbook_replay_last.json`; replay/intraday bar store is
+  `data/intraday/futures/<SYMBOL>/<interval>.parquet` (HDFC Sky connected 2026-12-29:
+  backfill completed 19:21 IST for all **218 F&O symbols, 5m, 93 calendar days:
+  993,011 bars, 26 MB, 217 symbols at 63 sessions + ICICILIFE 46, `failed=0`**
+  after manual M&M/GVT&D recovery via URL-encoded `&`; script
+  `scripts/backfill_intraday_5m.py`; progress `data/execution/intraday_backfill_progress.json`,
+  log `logs/intraday_backfill_5m.log`; real futures contract bars + OI still pending).
+  Full 218-symbol replay is negative (-0.063R expectancy, PF 0.85) — not validated.
+  These are separate from Data Control backfill runs.
+- **Pending backlog unchanged:** full-universe/older-history backfill beyond current
+  coverage, migration of remaining file-backed `data/NSE/bhavcopy/**` and
+  `data/NSE/adjusted_equity/**` into PostgreSQL, and data-quality/fundamental follow-ups.
+- **Docs/cleanup:** old standalone `D:\Projects\rsi-cross` archive deleted (2.66 GB freed
+  on `D:`, zero project files remain); native RSI Cross uses platform `data/rsi_cross/`.

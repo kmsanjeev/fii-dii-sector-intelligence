@@ -20,6 +20,7 @@ Guardrails: G-D-02 (atomic write), G-D-03 (no empty write),
 import argparse
 import asyncio
 import io
+import json
 import os
 import sys
 import zipfile
@@ -35,6 +36,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from engines.common import config as cfg
+from engines.common.holiday_engine import (
+    get_trading_days,
+    refresh_special_sessions,
+    update_nse_holidays,
+)
 from engines.common.logger import get_logger
 
 logger = get_logger("nse_fno_acquisition")
@@ -44,8 +50,19 @@ FNO_ROOT      = cfg.NSE_FNO_BHAVCOPY_DIR
 REGISTRY_FILE = FNO_ROOT / "fno_registry.csv"
 COVERAGE_FILE = FNO_ROOT / "fno_coverage_report.csv"
 RECOVERY_FILE = FNO_ROOT / "fno_recovery_queue.csv"
+UNAVAILABLE_FILE = FNO_ROOT / "fno_unavailable_dates.csv"
+VALIDATION_CACHE_FILE = FNO_ROOT / "_fno_validation_cache.json"
+_VALIDATION_CACHE: dict[str, list[int]] | None = None
 
 FNO_ROOT.mkdir(parents=True, exist_ok=True)
+
+# NSE derivative bhavcopy archive starts on 2000-06-12; dates before this are
+# not missing data and must not be probed on every run.
+FNO_FIRST_TRADING_DATE = date(2000, 6, 12)
+# Historical dates confirmed unavailable after a real attempt are retried only
+# after this TTL (recent dates are always retried so today's file can land).
+UNAVAILABLE_RETRY_TTL_DAYS = 7
+RECENT_RETRY_DAYS = 2
 
 MONTHS = {
     1: "JAN",  2: "FEB",  3: "MAR",  4: "APR",
@@ -81,6 +98,99 @@ def ensure_year_dir(year: int) -> Path:
 def output_path(trade_date: date) -> Path:
     year_dir = ensure_year_dir(trade_date.year)
     return year_dir / f"fo_{trade_date.strftime('%Y%m%d')}.csv"
+
+
+def is_valid_fno_bhavcopy(path: Path) -> bool:
+    """Fast validity check for cached F&O bhavcopy files.
+
+    Accepts both legacy (INSTRUMENT,SYMBOL,...,CLOSE,...) and UDiFF
+    (TradDt,...,TckrSymb,...,ClsPric,...) headers.
+    """
+    try:
+        if not path.exists() or path.stat().st_size < 50:
+            return False
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            header = fh.readline().strip().lstrip("\ufeff").lower()
+        if not header:
+            return False
+        return ("symbol" in header or "tckrsymb" in header) and (
+            "close" in header or "clspric" in header
+        )
+    except OSError:
+        return False
+
+
+def _load_validation_cache() -> dict[str, list[int]]:
+    global _VALIDATION_CACHE
+    if _VALIDATION_CACHE is None:
+        try:
+            if VALIDATION_CACHE_FILE.exists():
+                raw = json.loads(VALIDATION_CACHE_FILE.read_text(encoding="utf-8"))
+                _VALIDATION_CACHE = {str(k): list(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+            else:
+                _VALIDATION_CACHE = {}
+        except Exception:
+            _VALIDATION_CACHE = {}
+    return _VALIDATION_CACHE
+
+
+def _save_validation_cache() -> None:
+    if _VALIDATION_CACHE is None:
+        return
+    try:
+        tmp = VALIDATION_CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_VALIDATION_CACHE, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(VALIDATION_CACHE_FILE)
+    except OSError:
+        pass
+
+
+def _is_valid_cached(path: Path) -> bool:
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    cache = _load_validation_cache()
+    key = path.relative_to(FNO_ROOT).as_posix()
+    signature = [stat.st_mtime_ns, stat.st_size]
+    if cache.get(key) == signature:
+        return True
+    ok = is_valid_fno_bhavcopy(path)
+    if ok:
+        cache[key] = signature
+    else:
+        cache.pop(key, None)
+    return ok
+
+
+def _load_unavailable_dates() -> dict[date, date]:
+    """Load dates previously confirmed unavailable -> last attempt date."""
+    if not UNAVAILABLE_FILE.exists():
+        return {}
+    try:
+        df = pd.read_csv(UNAVAILABLE_FILE, dtype=str)
+        out: dict[date, date] = {}
+        for _, r in df.iterrows():
+            try:
+                d = datetime.strptime(str(r.get("DATE", ""))[:10], "%Y-%m-%d").date()
+                last = datetime.strptime(str(r.get("LAST_ATTEMPT", ""))[:10], "%Y-%m-%d").date()
+                out[d] = last
+            except (TypeError, ValueError):
+                continue
+        return out
+    except Exception as exc:
+        logger.warning("[FNO] Could not read unavailable-date cache: %s", exc)
+        return {}
+
+
+def _save_unavailable_dates(mapping: dict[date, date]) -> None:
+    rows = [
+        {"DATE": d.isoformat(), "LAST_ATTEMPT": last.isoformat()}
+        for d, last in sorted(mapping.items())
+    ]
+    tmp = UNAVAILABLE_FILE.with_suffix(".tmp.csv")
+    pd.DataFrame(rows, columns=["DATE", "LAST_ATTEMPT"]).to_csv(tmp, index=False)
+    tmp.replace(UNAVAILABLE_FILE)
 
 
 def fetch_from_nselib(trade_date: date) -> pd.DataFrame:
@@ -134,12 +244,32 @@ async def process_day(
     semaphore: asyncio.Semaphore,
     session: aiohttp.ClientSession,
     trade_date: date,
+    *,
+    force: bool = False,
+    unavailable: dict[date, date] | None = None,
 ) -> str:
-    """Download one date. Returns DOWNLOADED / SKIPPED / FAILED."""
+    """Download one date. Returns DOWNLOADED / SKIPPED / SKIPPED_UNAVAILABLE / FAILED."""
     async with semaphore:
         out = output_path(trade_date)
         if out.exists():
-            return "SKIPPED"
+            if not force and _is_valid_cached(out):
+                return "SKIPPED"
+            if not force:
+                logger.warning("[FNO] Corrupt existing file %s — re-downloading", out.name)
+                try:
+                    out.unlink()
+                except OSError:
+                    pass
+
+        if not force and unavailable:
+            last_attempt = unavailable.get(trade_date)
+            today = date.today()
+            if (
+                last_attempt is not None
+                and (today - trade_date).days > RECENT_RETRY_DAYS
+                and (today - last_attempt).days < UNAVAILABLE_RETRY_TTL_DAYS
+            ):
+                return "SKIPPED_UNAVAILABLE"
 
         # Primary: nselib — run in thread so it doesn't block the event loop
         df = await asyncio.to_thread(fetch_from_nselib, trade_date)
@@ -181,61 +311,116 @@ async def process_day(
         return "DOWNLOADED"
 
 
-async def _download_dates(trade_dates: list, year: int) -> dict:
+async def _download_dates(
+    trade_dates: list,
+    year: int,
+    *,
+    force: bool = False,
+    unavailable: dict[date, date] | None = None,
+) -> dict:
     from engines.common.progress import progress
 
     WORKERS = get_optimal_workers()
     total = len(trade_dates)
     semaphore = asyncio.Semaphore(WORKERS)
     downloaded = skipped = failed = 0
+    downloaded_dates: list[date] = []
+    failed_dates: list[date] = []
 
     with progress(total=total, desc=f"  {year}") as pbar:
         async with aiohttp.ClientSession(headers=HEADERS) as session:
-            tasks = [
-                process_day(semaphore, session, td)
-                for td in trade_dates
-            ]
+            async def _run_one(td):
+                status = await process_day(
+                    semaphore, session, td, force=force, unavailable=unavailable
+                )
+                return td, status
+
+            tasks = [_run_one(td) for td in trade_dates]
             for task in asyncio.as_completed(tasks):
-                result = await task
+                td, result = await task
                 if result == "DOWNLOADED":
                     downloaded += 1
-                elif result == "SKIPPED":
+                    downloaded_dates.append(td)
+                elif result in ("SKIPPED", "SKIPPED_UNAVAILABLE"):
                     skipped += 1
                 else:
                     failed += 1
+                    failed_dates.append(td)
                 pbar.set_postfix(D=downloaded, S=skipped, F=failed, refresh=False)
                 pbar.update(1)
 
-    return {"downloaded": downloaded, "skipped": skipped, "failed": failed}
+    return {
+        "downloaded": downloaded,
+        "skipped": skipped,
+        "failed": failed,
+        "downloaded_dates": downloaded_dates,
+        "failed_dates": failed_dates,
+    }
 
 
-def download_year(year: int) -> dict:
-    # Never probe future business dates.  The old fixed Dec-31 endpoint made
-    # an incremental run spend its budget checking dates that cannot yet have
-    # an NSE bhavcopy, especially for the current year.
-    start_date = date(year, 1, 1)
+def download_year(
+    year: int,
+    *,
+    force: bool = False,
+    unavailable: dict[date, date] | None = None,
+) -> dict:
+    # Only actual NSE trading sessions (weekdays minus holidays plus special
+    # sessions) from the first available F&O archive date onward.
+    start_date = max(date(year, 1, 1), FNO_FIRST_TRADING_DATE)
     end_date = min(date(year, 12, 31), datetime.today().date())
     if end_date < start_date:
-        return {"downloaded": 0, "skipped": 0, "failed": 0}
+        return {
+            "downloaded": 0, "skipped": 0, "failed": 0,
+            "downloaded_dates": [], "failed_dates": [],
+        }
 
     dates = [
         d.date()
-        for d in pd.date_range(
-            start=start_date,
-            end=end_date,
-            freq="B",
-        )
+        for d in get_trading_days(start_date, end_date)
+        if d.date() >= FNO_FIRST_TRADING_DATE
     ]
-    return asyncio.run(_download_dates(dates, year))
+    cached_skipped = 0
+    pending: list[date] = []
+    if force:
+        pending = dates
+    else:
+        for trade_date in dates:
+            out = output_path(trade_date)
+            if out.exists() and _is_valid_cached(out):
+                cached_skipped += 1
+            else:
+                pending.append(trade_date)
+    if not pending:
+        return {
+            "downloaded": 0,
+            "skipped": cached_skipped,
+            "failed": 0,
+            "downloaded_dates": [],
+            "failed_dates": [],
+        }
+    result = asyncio.run(
+        _download_dates(pending, year, force=force, unavailable=unavailable)
+    )
+    result["skipped"] = int(result.get("skipped", 0)) + cached_skipped
+    return result
 
 
-def download_year_range(start_year: int, end_year: int) -> dict:
+def download_year_range(start_year: int, end_year: int, force: bool = False) -> dict:
     total_downloaded = total_skipped = total_failed = 0
     total_years = end_year - start_year + 1
+    unavailable = {} if force else _load_unavailable_dates()
+    today = date.today()
 
     for idx, year in enumerate(range(start_year, end_year + 1), start=1):
         print(f"Year {year} ({idx}/{total_years}) ...", flush=True)
-        result = download_year(year)
+        result = download_year(year, force=force, unavailable=unavailable)
+        for d in result.pop("downloaded_dates", []):
+            unavailable.pop(d, None)
+        if not force:
+            for d in result.pop("failed_dates", []):
+                unavailable[d] = today
+        else:
+            result.pop("failed_dates", None)
         total_downloaded += result["downloaded"]
         total_skipped    += result["skipped"]
         total_failed     += result["failed"]
@@ -249,6 +434,10 @@ def download_year_range(start_year: int, end_year: int) -> dict:
             f"S:{result['skipped']} "
             f"F:{result['failed']}"
         )
+    _save_validation_cache()
+
+    if not force:
+        _save_unavailable_dates(unavailable)
 
     print()
     print("=" * 60)
@@ -332,7 +521,14 @@ def main():
     print(f"Mode       : {'FULL CHECK' if args.full else 'INCREMENTAL'}")
     print("=" * 60)
 
-    download_year_range(args.start_year, end_year)
+    # Keep holiday/special-session calendars current (cheap no-op once current).
+    try:
+        update_nse_holidays()
+        refresh_special_sessions()
+    except Exception:
+        logger.exception("Holiday refresh failed (non-fatal)")
+
+    download_year_range(args.start_year, end_year, force=args.full)
     registry = _build_registry()
     _build_coverage(registry)
 

@@ -51,3 +51,37 @@ def test_incremental_build_excludes_sanity_extracts(tmp_path, monkeypatch):
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["last_processed_date"] == "2026-01-02"
     assert manifest["symbol_count"] == 1
+
+
+def test_builder_keeps_reit_and_invit_series_but_not_sme(tmp_path, monkeypatch):
+    adj = tmp_path / "adjusted_equity"
+    (adj / "2026").mkdir(parents=True)
+    out = tmp_path / "stock_history"
+    out.mkdir()
+    (out / "manifest.json").write_text(
+        json.dumps({"last_processed_date": "2026-01-01", "symbol_count": 0}),
+        encoding="utf-8",
+    )
+
+    base = {
+        "OPEN_PRICE": 100.0, "HIGH_PRICE": 102.0, "LOW_PRICE": 99.0,
+        "CLOSE_PRICE": 101.0, "PREV_CLOSE": 100.0, "TTL_TRD_QNTY": 1000,
+        "TURNOVER_LACS": 10.1, "NO_OF_TRADES": 12, "TRADE_DATE": "2026-01-02",
+    }
+    rows = [
+        dict(base, SYMBOL="BIRET", SERIES="RR", ISIN="INE0BIRET001"),
+        dict(base, SYMBOL="INDIGRID", SERIES="IV", ISIN="INE0INDIG001"),
+        dict(base, SYMBOL="SME1", SERIES="SM", ISIN="INE0SME00001"),
+    ]
+    pd.DataFrame(rows).to_csv(adj / "2026" / "bhavcopy_20260102.csv", index=False)
+
+    monkeypatch.setattr(shb, "BHAVCOPY_DIR", adj)
+    monkeypatch.setattr(shb, "OUTPUT_DIR", out)
+    monkeypatch.setattr(shb, "MANIFEST", out / "manifest.json")
+    monkeypatch.setattr(shb, "CA_LOOKUP", {})
+
+    assert shb.StockHistoryBuilder(full_rebuild=False).run() is True
+    assert (out / "BIRET.parquet").exists()
+    assert (out / "INDIGRID.parquet").exists()
+    assert not (out / "SME1.parquet").exists()
+    assert float(pd.read_parquet(out / "BIRET.parquet").iloc[0]["close"]) == 101.0

@@ -29,6 +29,7 @@ _ALLOWED_KEYS = (
     "detail",
     "pct",
     "state",
+    "keep_sub",
 )
 
 
@@ -44,6 +45,7 @@ def emit_progress(
     detail: Optional[str] = None,
     pct: Optional[float] = None,
     state: Optional[str] = None,
+    keep_sub: Optional[bool] = None,
 ) -> None:
     """Print one structured progress marker line and flush stdout."""
     payload = {
@@ -57,6 +59,7 @@ def emit_progress(
         "detail": detail,
         "pct": pct,
         "state": state,
+        "keep_sub": keep_sub,
     }
     clean = {k: v for k, v in payload.items() if k in _ALLOWED_KEYS and v is not None}
     print(f"{PROGRESS_PREFIX} {json.dumps(clean, ensure_ascii=True, separators=(',', ':'))}", flush=True)
