@@ -937,7 +937,7 @@ Latest P021 governance follow-up on 2026-08-14:
 - canonical rows remain separate from shadow-synthesized alternatives
 - the admin dashboard now surfaces summary metrics without changing runtime prediction semantics
 
-Project root: `D:\Projects\fii-dii-sector-intelligence`
+Project root: `D:\Projects\market-intelligence`
 
 ## Intelligence Cascade: COMPLETE
 ```

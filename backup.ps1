@@ -41,7 +41,7 @@ if (-not $mutex.WaitOne(0)) {
     exit 1
 }
 
-$Dirs = @("NSE", "historical", "reference", "portfolio", "execution", "research", "auth")
+$Dirs = @("NSE", "historical", "reference", "portfolio", "execution", "research", "auth", "intelligence", "veda")
 
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Force $LogDir | Out-Null }
 

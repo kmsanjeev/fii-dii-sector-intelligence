@@ -259,7 +259,7 @@ Updated sector dashboard with Social Pulse integration.
 # CURRENT STATUS (2026-07-09)
 
 ALL 25 CORE PHASES + A/B/C/D/FPI/KU/AF/CH/TI/SH/UI-S COMPLETE. Full investment operating system is live.
-Project location: `D:\Projects\fii-dii-sector-intelligence`
+Project location: `D:\Projects\market-intelligence`
 
 ```
 Gen 1  Institutional Intelligence   Phases 1-8         COMPLETE

@@ -97,7 +97,8 @@ if (Is-PortListening 8001) {
             -WindowStyle Hidden `
             -RedirectStandardOutput $logFile `
             -RedirectStandardError (Join-Path $ROOT "logs\backend_startup_err.log")
-        for ($i = 0; $i -lt 15 -and -not (Is-PortListening 8001); $i++) {
+        # Backend loads 40+ datasets during startup (often 60-120s on this machine).
+        for ($i = 0; $i -lt 150 -and -not (Is-PortListening 8001); $i++) {
             Start-Sleep -Seconds 1
         }
         if (Is-PortListening 8001) {
@@ -125,7 +126,9 @@ if (Is-PortListening 5173) {
         -ArgumentList "/c npm run dev" `
         -WorkingDirectory "$ROOT\frontend" `
         -WindowStyle Hidden
-    Start-Sleep -Seconds 10
+    for ($i = 0; $i -lt 30 -and -not (Is-PortListening 5173); $i++) {
+        Start-Sleep -Seconds 1
+    }
     if (Is-PortListening 5173) {
         Write-Host "  [frontend] started  ->  http://localhost:5173" -ForegroundColor Green
     } else {
