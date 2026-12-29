@@ -234,45 +234,40 @@ frontend/.vite/
 # Local Claude permissions and machine-specific settings
 .claude/settings.local.json
 
-# Runtime / ephemeral (not committed)
-data/NSE/bhavcopy/
-data/NSE/adjusted_equity/
-data/NSE/nsecache/
-data/NSE/recovery_queue.csv
-data/auth/
-data/rsi_cross/
-data/backtest/
-data/cache/
-data/chat/
-data/execution/
-data/portfolio/
-data/veda/
-!data/veda/
-data/veda/*
-!data/veda/research/
-data/veda/research/*
-!data/veda/research/astrology/
-!data/veda/research/astrology/**
-!data/veda/ontology/
-!data/veda/ontology/**
-!data/veda/localization/
-!data/veda/localization/**
-!data/veda/rules/
-!data/veda/rules/**
-!data/veda/validation/
-data/veda/validation/*
-!data/veda/validation/runtime/
-!data/veda/validation/runtime/**
-!data/veda/validation/capabilities/
-!data/veda/validation/capabilities/**
-!data/veda/validation/foundation/
-data/veda/validation/foundation/*
-!data/veda/validation/foundation/p018_strength/
-!data/veda/validation/foundation/p018_strength/**
-data/voice_samples/
-data/research/runtime/
+# ── G-SYS-02: Data guardrail ────────────────────────────────────────────────
+# No market/intelligence data file may be committed. Everything under /data/
+# is ignored by default; only explicit governed exceptions stay trackable.
+/data/*
+!/data/.gitkeep
+!/data/CLAUDE.md
+!**/.gitkeep
 
-# Rebuildable unified retrieval cache
+# Governed VEDA knowledge/ontology/rules/validation artifacts are exceptions.
+/data/veda/
+!/data/veda/
+/data/veda/*
+!/data/veda/research/
+/data/veda/research/*
+!/data/veda/research/astrology/
+!/data/veda/research/astrology/**
+!/data/veda/ontology/
+!/data/veda/ontology/**
+!/data/veda/localization/
+!/data/veda/localization/**
+!/data/veda/rules/
+!/data/veda/rules/**
+!/data/veda/validation/
+/data/veda/validation/*
+!/data/veda/validation/runtime/
+!/data/veda/validation/runtime/**
+!/data/veda/validation/capabilities/
+!/data/veda/validation/capabilities/**
+!/data/veda/validation/foundation/
+/data/veda/validation/foundation/*
+!/data/veda/validation/foundation/p018_strength/
+!/data/veda/validation/foundation/p018_strength/**
+
+# Rebuildable unified retrieval cache (explicit for clarity; subsumed by /data/*)
 data/intelligence/rag_knowledge/veda_unified_bm25_index.pkl
 
 # Generated logs

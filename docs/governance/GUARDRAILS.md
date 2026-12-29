@@ -527,12 +527,37 @@ def validate_environment():
         raise EnvironmentError(f"Missing required env vars: {missing}. Check .env file.")
 ```
 
-### G-SYS-02 — Git Security Guard
-`.gitignore` must exclude:
-- All CSV/Parquet files under `data/` (financial data not to be pushed to git)
-- `.env`, `*.env`, `credentials.json`
-- `logs/` contents
-- `__pycache__/`, `*.pyc`
+### G-SYS-02 - Git Security Guard (strengthened 2026-12-29)
+**Rule:** No market, intelligence, raw or generated data file under `data/` may be
+committed to Git. `.gitignore` ignores everything under `data/` by default via
+`/data/*`; only these explicit governed exceptions remain trackable:
+- `data/CLAUDE.md`, `data/.gitkeep`
+- `data/veda/research/astrology/**`
+- `data/veda/ontology/**`
+- `data/veda/localization/**`
+- `data/veda/rules/**`
+- `data/veda/validation/runtime/**`
+- `data/veda/validation/capabilities/**`
+- `data/veda/validation/foundation/p018_strength/**`
+
+The rule covers every data format (CSV, Parquet, JSON, JSONL, pickle, FAISS
+indexes, Markdown reports, etc.) and runtime directories (`data/intraday/`,
+`data/NSE/bhavcopy/`, `data/NSE/adjusted_equity/`, `data/NSE/nsecache/`,
+`data/auth/`, `data/portfolio/`, `data/cache/`, `data/execution/`, etc.).
+Also excluded: `.env`, `*.env`, credentials, `logs/` contents, `__pycache__/`,
+`*.pyc`.
+
+**Enforcement:**
+1. `.gitignore` default-ignores `/data/*` with the governed exceptions above.
+2. `.githooks/pre-commit` runs `scripts/check_data_git_guardrail.py`, which
+   blocks staged add/copy/modify/rename paths under `data/` unless whitelisted.
+   Enable once per clone with: `git config core.hooksPath .githooks`.
+3. `tests/guardrails/test_secret_governance.py` verifies representative data
+   paths are ignored, governed exceptions remain trackable, and the guardrail
+   script rejects data paths.
+4. Never use `git add -f` / `git commit --no-verify` to bypass this guardrail.
+   Already-tracked data files must be removed from the index with
+   `git rm --cached` (local files stay on disk and ignored).
 
 ### G-SYS-03 — Credentials Never in Source
 **Rule:** TELEGRAM_BOT_TOKEN, GOOGLE_CREDENTIALS, NSE API keys — never in any `.py` or `.md` file.
