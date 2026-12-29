@@ -12,8 +12,10 @@ Native research module rebuilding the standalone RSI Cross Screener inside the
 platform. It computes TradingView-style RSI(14) and SMA(14) of RSI and detects
 crosses for NSE cash equities and stock futures (EOD + live cash snapshot).
 
-The old Flask terminal (`D:\Projects\rsi-cross`) remains archived as a
-reference until feature parity; no old app code or data is imported.
+The old standalone Flask terminal (`D:\Projects\rsi-cross`) was deleted on
+2026-12-29 after native parity (2.66 GB freed); no old app code or data is
+imported and no runtime/data dependency remains. The native module is
+authoritative.
 
 ---
 

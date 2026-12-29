@@ -40,7 +40,6 @@ from .futures_builder import (
     fno_file_date,
     load_corporate_actions,
     load_futures_contracts,
-    resolve_latest_fno_date,
     stitch_continuous,
 )
 from .indicators import build_screener_row, compute_indicators, resample_weekly
@@ -50,6 +49,7 @@ from .store import (
     NIFTY_COLUMNS,
     SCHEMA_VERSION,
     StoreError,
+    is_postgres_store,
     read_futures_contracts,
     write_db,
 )
@@ -86,7 +86,7 @@ def _now_iso() -> str:
 
 
 def _existing_contracts(db_path: Path) -> pd.DataFrame | None:
-    if not db_path.exists():
+    if not is_postgres_store(db_path) and not db_path.exists():
         return None
     try:
         frame = read_futures_contracts(db_path)
@@ -324,8 +324,10 @@ def build_rsi_cross_db(
         "suspect_drops": suspect_drops,
         "warnings": warnings,
     }
+    _pg = is_postgres_store(cfg_build.db_path)
     LOG.info(
-        "[RSI Cross] writing DuckDB (%d contracts, %d continuous bars, %d snapshot rows, %d cash bars)",
+        "[RSI Cross] writing %s (%d contracts, %d continuous bars, %d snapshot rows, %d cash bars)",
+        "PostgreSQL" if _pg else "DuckDB",
         len(contracts), len(continuous), len(snapshots), len(cash),
     )
     report = write_db(
@@ -342,7 +344,8 @@ def build_rsi_cross_db(
     elapsed = round(time.perf_counter() - started, 2)
     result = {
         **report,
-        "db_path": str(cfg_build.db_path),
+        "db_path": "postgresql:rsi_cross" if _pg else str(cfg_build.db_path),
+        "backend": "postgresql" if _pg else "duckdb",
         "mode": mode,
         "built_at": built_at,
         "elapsed_s": elapsed,
@@ -355,7 +358,7 @@ def build_rsi_cross_db(
         "suspect_drops": suspect_drops,
         "warnings": warnings,
     }
-    LOG.info("[RSI Cross] build complete in %.2fs: %s", elapsed, cfg_build.db_path)
+    LOG.info("[RSI Cross] build complete in %.2fs: %s", elapsed, result["db_path"])
     return result
 
 
@@ -365,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--roll-days", type=int, default=3, help="Switch expiries when <= this many calendar days remain")
     parser.add_argument("--full", action="store_true", help="Force a full rebuild instead of incremental refresh")
     parser.add_argument("--skip-nifty-fetch", action="store_true", help="Use the existing Nifty cache only")
-    parser.add_argument("--db-path", default=None, help="Override DuckDB output path")
+    parser.add_argument("--db-path", default=None, help="Override store path (forces DuckDB for a custom path)")
     parser.add_argument("--cash-bars", type=int, default=500, help="Cash bars per symbol to store (default 500)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")

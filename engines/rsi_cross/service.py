@@ -49,6 +49,8 @@ from .nse_mcp import (
 )
 from .store import (
     StoreError,
+    is_postgres_store,
+    read_build_stamp,
     read_cash_bars,
     read_futures_bars,
     read_meta,
@@ -353,11 +355,12 @@ class RsiCrossService:
         refresh_seconds: int = 20,
     ) -> None:
         self.db_path = Path(db_path) if db_path else Path(cfg.RSI_CROSS_DB)
+        self._postgres = is_postgres_store(self.db_path)
         self._nse = nse_mcp
         self.refresh_seconds = int(refresh_seconds)
         self._lock = threading.RLock()
         self._state: dict[str, Any] | None = None
-        self._mtime: float | None = None
+        self._mtime: Any = None
 
     # ------------------------------------------------------------------ state
     def _nse_service(self) -> Any:
@@ -381,14 +384,26 @@ class RsiCrossService:
         }
 
     def _load_state_locked(self, force: bool = False) -> dict[str, Any]:
-        if not self.db_path.exists():
-            self._state = self._empty_state(f"RSI Cross DuckDB not built yet ({self.db_path})")
-            self._mtime = None
-            return self._state
-        try:
-            mtime = self.db_path.stat().st_mtime
-        except OSError:
-            mtime = None
+        if self._postgres:
+            try:
+                mtime = read_build_stamp(self.db_path)
+            except Exception as exc:  # noqa: BLE001 - DB/table unavailable must not crash API
+                self._state = self._empty_state(f"RSI Cross PostgreSQL unavailable: {exc}")
+                self._mtime = None
+                return self._state
+            if mtime is None:
+                self._state = self._empty_state("RSI Cross PostgreSQL store not built yet")
+                self._mtime = None
+                return self._state
+        else:
+            if not self.db_path.exists():
+                self._state = self._empty_state(f"RSI Cross DuckDB not built yet ({self.db_path})")
+                self._mtime = None
+                return self._state
+            try:
+                mtime = self.db_path.stat().st_mtime
+            except OSError:
+                mtime = None
         if not force and self._state is not None and mtime == self._mtime and self._state.get("loaded"):
             return self._state
         try:
@@ -483,7 +498,8 @@ class RsiCrossService:
         return {
             "loaded": bool(state.get("loaded")),
             "loaded_at": state.get("loaded_at"),
-            "db_path": str(self.db_path),
+            "db_path": "postgresql:rsi_cross" if self._postgres else str(self.db_path),
+            "backend": "postgresql" if self._postgres else "duckdb",
             "instruments": len(universe),
             "active_symbols": len(universe),
             "total_bars": int(meta.get("futures_bar_rows") or meta.get("futures_contract_rows") or 0),

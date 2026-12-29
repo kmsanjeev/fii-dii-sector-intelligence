@@ -15,8 +15,10 @@ target file.  API readers open short-lived read-only connections.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,21 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from engines.common import config as cfg
+
 SCHEMA_VERSION = "rsi-cross-1.0"
+_DEFAULT_SQLITE_PATH = Path(cfg.RSI_CROSS_DB)
+
+
+def is_postgres_store(db_path: Path | str | None = None) -> bool:
+    """True when the default RSI Cross store is served from PostgreSQL.
+
+    Explicit non-default paths (tests/CLI overrides) keep the DuckDB backend.
+    """
+    if not (os.environ.get("DATABASE_URL") or "").strip():
+        return False
+    requested = Path(db_path) if db_path is not None else Path(cfg.RSI_CROSS_DB)
+    return requested == _DEFAULT_SQLITE_PATH
 SIGNAL_KEYS = {"cross_up", "cross_dn", "above_ma", "below_ma", "none"}
 TIMEFRAMES = ("1D", "1W")
 
@@ -372,6 +388,101 @@ def _insert_frame(con: duckdb.DuckDBPyConnection, view: str, sql: str, frame: pd
     con.unregister(view)
 
 
+def _pg_value(v: Any) -> Any:
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, pd.Timestamp):
+        return v.date()
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if isinstance(v, np.datetime64):
+        return pd.Timestamp(v).date()
+    if hasattr(v, "to_pydatetime"):
+        try:
+            return v.to_pydatetime().date()
+        except Exception:
+            pass
+    if hasattr(v, "item"):
+        try:
+            return v.item()
+        except Exception:
+            pass
+    return v
+
+
+def _write_db_postgres(
+    *,
+    meta: dict[str, Any],
+    universe: pd.DataFrame,
+    futures_contracts: pd.DataFrame,
+    futures_bars: pd.DataFrame,
+    futures_snapshots: pd.DataFrame,
+    cash_bars: pd.DataFrame,
+    nifty_daily: pd.DataFrame,
+    schema: str = "rsi_cross",
+) -> None:
+    import psycopg
+
+    from backend.db.engine import get_psycopg_dsn
+
+    tables = [
+        ("futures_contracts", CONTRACT_COLUMNS, futures_contracts),
+        ("futures_bars", BAR_COLUMNS, futures_bars),
+        ("futures_snapshots", SNAPSHOT_COLUMNS, futures_snapshots),
+        ("universe", UNIVERSE_COLUMNS, universe),
+        ("cash_bars", CASH_BAR_COLUMNS, cash_bars),
+        ("nifty_daily", NIFTY_COLUMNS, nifty_daily),
+    ]
+    meta_rows = [
+        (str(key), value if isinstance(value, str) else json.dumps(value, default=str))
+        for key, value in (meta or {}).items()
+    ]
+    date_columns = {
+        "latest_expiry", "trade_date", "contract_expiry", "expiry_date", "date",
+    }
+    integer_columns = {"bars_since_cross", "bars_count"}
+
+    def _copy_frame(cur, table: str, columns: list[str], frame: pd.DataFrame | None) -> None:
+        out = _as_frame(frame, columns).copy()
+        for column in columns:
+            if column in date_columns:
+                out[column] = pd.to_datetime(out[column], errors="coerce").dt.strftime("%Y-%m-%d")
+            elif column in integer_columns:
+                out[column] = pd.to_numeric(out[column], errors="coerce").round().astype("Int64")
+        buffer = io.StringIO()
+        out.to_csv(buffer, index=False, header=False, na_rep="\\N")
+        with cur.copy(
+            f"COPY {schema}.{table} ({', '.join(columns)}) FROM STDIN WITH (FORMAT CSV, NULL '\\N')"
+        ) as copy:
+            copy.write(buffer.getvalue())
+
+    with psycopg.connect(get_psycopg_dsn()) as con:
+        with con.cursor() as cur:
+            cur.execute(
+                "TRUNCATE TABLE "
+                + ", ".join(f"{schema}.{name}" for name, _, _ in tables)
+                + f", {schema}.meta RESTART IDENTITY CASCADE"
+            )
+            for table, columns, frame in tables:
+                _copy_frame(cur, table, columns, frame)
+            if meta_rows:
+                meta_frame = pd.DataFrame(meta_rows, columns=["key", "value"])
+                buffer = io.StringIO()
+                meta_frame.to_csv(buffer, index=False, header=False, na_rep="\\N")
+                with cur.copy(
+                    f"COPY {schema}.meta (key, value) FROM STDIN WITH (FORMAT CSV, NULL '\\N')"
+                ) as copy:
+                    copy.write(buffer.getvalue())
+        con.commit()
+
+
 def write_db(
     db_path: Path | str,
     *,
@@ -385,9 +496,8 @@ def write_db(
     expected_latest: str | None = None,
     validate: bool = True,
 ) -> dict[str, Any]:
-    """Validate tables and atomically replace the DuckDB store; returns reconciliation report."""
+    """Validate tables and atomically replace the store (PostgreSQL default, DuckDB override)."""
     target = Path(db_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
     report = validate_tables(
         meta=meta,
         universe=universe,
@@ -398,6 +508,18 @@ def write_db(
         nifty_daily=nifty_daily,
         expected_latest=expected_latest,
     ) if validate else {}
+    if is_postgres_store(db_path):
+        _write_db_postgres(
+            meta=meta,
+            universe=universe,
+            futures_contracts=futures_contracts,
+            futures_bars=futures_bars,
+            futures_snapshots=futures_snapshots,
+            cash_bars=cash_bars,
+            nifty_daily=nifty_daily,
+        )
+        return report
+    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.stem + ".tmp" + target.suffix)
     for leftover in (tmp, Path(str(tmp) + ".wal")):
         try:
@@ -503,6 +625,22 @@ def write_db(
 
 
 def _read(db_path: Path | str, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
+    if is_postgres_store(db_path):
+        import psycopg
+
+        from backend.db.engine import get_psycopg_dsn
+
+        try:
+            with psycopg.connect(get_psycopg_dsn()) as con:
+                with con.cursor() as cur:
+                    cur.execute("SET TRANSACTION READ ONLY")
+                    cur.execute(sql.replace("?", "%s"), tuple(params or []))
+                    rows = cur.fetchall()
+                    columns = [d.name for d in cur.description] if cur.description else []
+                con.rollback()
+            return pd.DataFrame(rows, columns=columns) if rows else pd.DataFrame(columns=columns)
+        except Exception as exc:  # noqa: BLE001
+            raise StoreError(f"PostgreSQL read failed: {exc}") from exc
     path = Path(db_path)
     if not path.exists():
         raise StoreError(f"RSI Cross store not found: {path}")
@@ -513,6 +651,14 @@ def _read(db_path: Path | str, sql: str, params: list[Any] | None = None) -> pd.
         raise StoreError(f"DuckDB read failed: {exc}") from exc
     finally:
         con.close()
+
+
+def read_build_stamp(db_path: Path | str) -> str | None:
+    """Cheap state version probe used by the API service cache."""
+    if not is_postgres_store(db_path):
+        return None
+    frame = _read(db_path, "SELECT value FROM meta WHERE key = ?", ["built_at"])
+    return str(frame.iloc[0]["value"]) if not frame.empty else None
 
 
 def read_meta(db_path: Path | str) -> dict[str, str]:

@@ -26,7 +26,6 @@ from pydantic import BaseModel
 
 from backend.auth.middleware import require_auth
 from backend.auth.store import User
-from engines.common import config as cfg
 from engines.rsi_cross.nse_mcp import NseMcpError
 from engines.rsi_cross.saved_screens import SavedScreenExists, SavedScreensStore
 from engines.rsi_cross.service import RsiCrossService, get_rsi_cross_service
@@ -54,7 +53,7 @@ def get_service() -> RsiCrossService:
 
 def get_saved_screens_store() -> SavedScreensStore:
     """FastAPI dependency for saved screens (overridable in tests)."""
-    return SavedScreensStore(cfg.RSI_CROSS_SAVED_SCREENS_DB)
+    return SavedScreensStore()
 
 
 class SavedScreenCreate(BaseModel):

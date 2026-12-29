@@ -1,18 +1,23 @@
-"""Per-user saved RSI Cross screens (SQLite, stdlib only).
+"""Per-user saved RSI Cross screens.
 
-Stores named screener filter/sort query strings under
-``data/rsi_cross/saved_screens.sqlite3`` (gitignored).  Rows are isolated by
-``user_id`` (platform ``require_auth`` user id; ``dev`` while auth is disabled).
+Production uses the PostgreSQL ``rsi_cross.saved_screens`` table.  An explicit
+non-default sqlite path (used by isolated tests/legacy tooling) keeps the
+stdlib SQLite implementation.
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from engines.common import config as cfg
+
 from .indicators import normalize_timeframe
+
+_DEFAULT_SQLITE_PATH = Path(cfg.RSI_CROSS_SAVED_SCREENS_DB)
 
 MAX_NAME_LENGTH = 80
 MIN_NAME_LENGTH = 2
@@ -39,17 +44,42 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 
 
 class SavedScreensStore:
-    def __init__(self, db_path: Path | str):
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, db_path: Path | str | None = None):
+        self.db_path = Path(db_path) if db_path is not None else Path(cfg.RSI_CROSS_SAVED_SCREENS_DB)
+        self._use_postgres = (
+            bool((os.environ.get("DATABASE_URL") or "").strip())
+            and self.db_path == _DEFAULT_SQLITE_PATH
+        )
+        if not self._use_postgres:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @property
+    def _table(self) -> str:
+        return "rsi_cross.saved_screens" if self._use_postgres else "saved_screens"
+
+    def _connect(self):
+        if self._use_postgres:
+            from backend.db.compat import PgCompatConnection
+            from backend.db.engine import get_psycopg_dsn
+
+            return PgCompatConnection(get_psycopg_dsn())
         con = sqlite3.connect(str(self.db_path), timeout=10)
         con.row_factory = sqlite3.Row
         return con
 
     def _init_db(self) -> None:
+        if self._use_postgres:
+            from sqlalchemy import text as sa_text
+
+            from backend.db.engine import get_engine
+            from backend.db.schema import saved_screens as saved_screens_table
+
+            engine = get_engine()
+            with engine.begin() as c:
+                c.execute(sa_text("CREATE SCHEMA IF NOT EXISTS rsi_cross"))
+            saved_screens_table.create(engine, checkfirst=True)
+            return
         with self._connect() as con:
             con.execute(
                 """
@@ -71,7 +101,7 @@ class SavedScreensStore:
     def list(self, user_id: str) -> list[dict[str, Any]]:
         with self._connect() as con:
             rows = con.execute(
-                "SELECT * FROM saved_screens WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+                f"SELECT * FROM {self._table} WHERE user_id = ? ORDER BY created_at DESC, id DESC",
                 (str(user_id),),
             ).fetchall()
         return [_row_to_dict(row) for row in rows]
@@ -94,15 +124,28 @@ class SavedScreensStore:
         clean_timeframe = normalize_timeframe(timeframe)
         created_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as con:
-            try:
-                cur = con.execute(
-                    "INSERT INTO saved_screens (user_id, name, query_string, timeframe, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (str(user_id), clean_name, clean_query, clean_timeframe, created_at),
-                )
-            except sqlite3.IntegrityError as exc:
-                raise SavedScreenExists("You already have a saved screen with that name.") from exc
-            screen_id = int(cur.lastrowid)
+            if self._use_postgres:
+                try:
+                    row = con.execute(
+                        f"INSERT INTO {self._table} (user_id, name, query_string, timeframe, created_at) "
+                        "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                        (str(user_id), clean_name, clean_query, clean_timeframe, created_at),
+                    ).fetchone()
+                except Exception as exc:
+                    if getattr(exc, "sqlstate", None) == "23505":
+                        raise SavedScreenExists("You already have a saved screen with that name.") from exc
+                    raise
+                screen_id = int(row["id"])
+            else:
+                try:
+                    cur = con.execute(
+                        f"INSERT INTO {self._table} (user_id, name, query_string, timeframe, created_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (str(user_id), clean_name, clean_query, clean_timeframe, created_at),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise SavedScreenExists("You already have a saved screen with that name.") from exc
+                screen_id = int(cur.lastrowid)
         return {
             "id": screen_id,
             "user_id": str(user_id),
@@ -115,7 +158,7 @@ class SavedScreensStore:
     def delete(self, user_id: str, screen_id: int) -> bool:
         with self._connect() as con:
             cur = con.execute(
-                "DELETE FROM saved_screens WHERE id = ? AND user_id = ?",
+                f"DELETE FROM {self._table} WHERE id = ? AND user_id = ?",
                 (int(screen_id), str(user_id)),
             )
             return bool(cur.rowcount)

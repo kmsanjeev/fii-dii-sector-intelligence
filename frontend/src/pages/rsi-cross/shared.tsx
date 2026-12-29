@@ -1,8 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { T, FS, FW, CARD_HDR, FIELD_LBL } from '../../styles/tokens'
 import { fetchRsiCrossStatus, type RsiCrossStatus, type SuspectDrop } from '../../api/rsiCross'
+import { isEquityMarketOpen, useEquityMarketOpen } from '../../utils/marketHours'
+
+export { isEquityMarketOpen, useEquityMarketOpen }
 
 export const RC = {
   bg: T.bg,
@@ -26,23 +29,6 @@ export const RC = {
 
 export const LABEL: React.CSSProperties = { ...FIELD_LBL }
 export const CARD_TITLE: React.CSSProperties = { ...CARD_HDR }
-
-export function isEquityMarketOpen(now: Date = new Date()): boolean {
-  // IST is UTC+05:30 with no DST; shift epoch and read UTC fields.
-  const ist = new Date(now.getTime() + 330 * 60_000)
-  const day = ist.getUTCDay()
-  const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes()
-  return day >= 1 && day <= 5 && minutes >= 9 * 60 && minutes <= 15 * 60 + 45
-}
-
-export function useEquityMarketOpen(): boolean {
-  const [open, setOpen] = useState(() => isEquityMarketOpen())
-  useEffect(() => {
-    const timer = window.setInterval(() => setOpen(isEquityMarketOpen()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
-  return open
-}
 
 export function fmtNum(v: number | null | undefined, decimals = 2): string {
   if (v == null || Number.isNaN(Number(v))) return '—'

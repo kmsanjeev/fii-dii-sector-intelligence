@@ -1,6 +1,6 @@
 # ADR-025 - RSI Cross Native Integration
 
-Status: Accepted
+Status: Accepted (archive removed after parity, 2026-12-29)
 Date: 2026-12-24
 
 ## Context
@@ -97,3 +97,11 @@ Decisions agreed with the owner before Phase 0:
   ends 2026-08-20).
 - Enabling `VEDA_AUTH_ENABLED` remains blocked until Phase 3 auth hardening
   is complete.
+
+## Addendum (2026-12-29)
+
+Native RSI Cross parity is complete (Phases 0-3 + CA data-quality + auth hardening).
+The old archived standalone repository `D:\Projects\rsi-cross` was deleted on
+2026-12-29, reclaiming 2.66 GB on `D:`. The native module (`engines/rsi_cross/`,
+`backend/routers/rsi_cross.py`, frontend `/rsi-cross`, `data/rsi_cross/`) is the
+sole authoritative implementation; the historical context above is preserved.

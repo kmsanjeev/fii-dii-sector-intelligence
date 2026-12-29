@@ -294,6 +294,114 @@ def _default_fetch_bulk_quotes(symbols: Sequence[str], timeout_s: float) -> tupl
         raise NseMcpError("Could not reach NSE live MCP. Check internet connectivity and try again.") from exc
 
 
+def fetch_nse_mcp_stock_quotes(
+    symbols: Sequence[str], timeout_s: float = 30.0
+) -> tuple[dict[str, dict[str, Any]], str]:
+    """Fetch normalized NSE MCP cash quotes for ``symbols`` (one snapshot session)."""
+    cleaned = [clean_symbol(str(s)) for s in symbols if str(s).strip()]
+    if not cleaned:
+        raise NseMcpError("No symbols supplied for live quotes.")
+    return _default_fetch_bulk_quotes(cleaned, timeout_s)
+
+
+def normalize_index_quote_payload(
+    payload: dict[str, Any], requested_name: str
+) -> dict[str, Any] | None:
+    """Normalize a ``cm_get_index_quote`` envelope into a flat live index quote."""
+    if not isinstance(payload, dict):
+        return None
+    index = payload.get("index")
+    if not isinstance(index, dict):
+        return None
+    last = _float(index.get("last"))
+    if last is None or last <= 0:
+        return None
+    prev_close = _float(index.get("previousClose"))
+    prev_close = prev_close if prev_close and prev_close > 0 else None
+    change = _float(index.get("change"))
+    if change is None:
+        change = last - prev_close if prev_close is not None else 0.0
+    change_pct = _float(index.get("percChange"))
+    if change_pct is None and prev_close:
+        change_pct = (change / prev_close) * 100.0
+    timestamp = str(index.get("timeVal") or payload.get("nseTimestamp") or "").strip()
+
+    def _rounded(value: Any) -> float | None:
+        number = _float(value)
+        return round(number, 2) if number is not None else None
+
+    return {
+        "name": str(index.get("indexName") or requested_name).strip(),
+        "price": round(last, 2),
+        "change": round(change or 0.0, 2),
+        "change_pct": round(change_pct or 0.0, 2),
+        "prev_close": round(prev_close, 2) if prev_close is not None else None,
+        "open": _rounded(index.get("open")),
+        "high": _rounded(index.get("high")),
+        "low": _rounded(index.get("low")),
+        "timestamp": timestamp,
+        "updated_at": str(payload.get("updatedAt") or ""),
+        "source": "nse_mcp",
+    }
+
+
+async def _fetch_index_quotes_async(
+    index_names: Sequence[str], timeout_s: float
+) -> dict[str, dict[str, Any]]:
+    """Fetch live index quotes sequentially over one NSE MCP session.
+
+    Two legacy ticker names (NIFTY SMALLCAP 100 / NIFTY INFRASTRUCTURE) are not
+    exposed by ``cm_get_index_quote``; their errors are skipped so supported
+    indices can still be served.
+    """
+    ClientSession, streamablehttp_client = _import_mcp()
+    clean: list[str] = []
+    for raw in index_names:
+        name = str(raw or "").strip()
+        if name and name not in clean:
+            clean.append(name)
+
+    async def _run() -> dict[str, dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        async with streamablehttp_client(LIVE_ENDPOINT, terminate_on_close=False) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                for name in clean:
+                    try:
+                        res = await session.call_tool("cm_get_index_quote", {"indexName": name})
+                        text = _text_of(res)
+                        payload = json.loads(text)
+                    except Exception as exc:  # noqa: BLE001 - skip one bad index response
+                        LOG.warning("NSE index quote failed for %s: %s", name, exc)
+                        continue
+                    if getattr(res, "isError", False) or not isinstance(payload, dict) or payload.get("error"):
+                        continue
+                    quote = normalize_index_quote_payload(payload, name)
+                    if quote:
+                        found[name] = quote
+        return found
+
+    return await asyncio.wait_for(_run(), timeout=timeout_s)
+
+
+def fetch_nse_mcp_index_quotes(
+    index_names: Sequence[str], timeout_s: float = 30.0
+) -> dict[str, dict[str, Any]]:
+    """Synchronously fetch normalized live NSE MCP index quotes."""
+    try:
+        quotes = asyncio.run(_fetch_index_quotes_async(index_names, timeout_s))
+    except NseMcpError:
+        raise
+    except (asyncio.TimeoutError, TimeoutError) as exc:
+        raise NseMcpError("Timed out waiting for NSE live index quotes.") from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("NSE live index quotes request failed: %s", exc)
+        raise NseMcpError("Could not reach NSE live MCP for index quotes.") from exc
+    if not quotes:
+        raise NseMcpError("NSE live MCP returned no index quotes.")
+    return quotes
+
+
 def _default_fetch_cash_histories(
     symbols: Sequence[str], timeout_s: float
 ) -> tuple[dict[str, list[Bar]], dict[str, str]]:
@@ -1021,7 +1129,11 @@ class NseMcpService:
         now = time.time()
         with self._lock:
             cached = self._bulk_quotes
-            if cached and now - float(cached["fetched_at"]) < self.bulk_quote_ttl:
+            if (
+                cached
+                and now - float(cached["fetched_at"]) < self.bulk_quote_ttl
+                and set(cleaned).issubset(cached.get("quotes", {}).keys())
+            ):
                 return {
                     "quotes": {s: cached["quotes"].get(s) for s in cleaned},
                     "warnings": [],
