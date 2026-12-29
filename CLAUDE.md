@@ -290,4 +290,13 @@ ADMIN_PASSWORD        Phase 25 (optional; default: admin123 — change before en
 Full guide: `docs/CLAUDE_MASTER_DEV_GUIDE.md`
 Guardrails: `docs/governance/GUARDRAILS.md` (55 rules)
 Module specs: `docs/modules/`
-ADR decisions: `docs/decisions/` (ADR-001 through ADR-020; next = ADR-021)
+ADR decisions: `docs/decisions/` (ADR-001 through ADR-029; ADR-025 RSI Cross, ADR-026 broker MCP/REST evaluation, ADR-027 MCP connections, ADR-028 multi-broker books, ADR-029 heatmap/data integrity)
+
+## CURRENT DELIVERY SNAPSHOT (2026-12-28)
+- PostgreSQL source-of-truth Phases 1/2 complete on `veda-postgres` (127.0.0.1:5433 only; never touch port 5432); pipeline run `20261227_211645` 56/56 DONE. Raw `data/NSE/bhavcopy/**` and `data/NSE/adjusted_equity/**` remain file-backed.
+- Classification v5 (`data/reference/company_classification_v5.csv`, 3,119 rows; 446 stocks + 370 ETFs) is canonical; sector rotation sanity-file bug fixed (27/27 sectors). Lifecycle grouping remains intentional: EARLY_ROTATION -> STRONG_ACCUMULATION -> PRICE_LED -> NEUTRAL -> DISTRIBUTION.
+- REIT/InvIT (`RR`/`IV`) price history + intelligence fixed (252-session bhavcopy + 19 trust parquet backfill; Dhan 6 REITs live valued).
+- Multi-account broker platform live for all 8 MCP + 3 official REST providers: account_key/short_code/label, per-account snapshots/auth/rename/disconnect, Incognito guidance. Live accounts: Dhan PD 184, Dhan SKHUF 42, HDFC Sky MAIN 83/27 MTF.
+- Portfolio Dashboard is first tab with per-account broker gizmos; one book per account; unified Cash/MTF holdings + separate F&O card; broker logos; primary Ledger tab retired to Dashboard fallback.
+- Settings hub (Broker Integration default), Admin Console, Research Control Centre, Empirical Case Intake, RSI Cross-style split LoginPage, top status-line animated 3D login avatar, select dark-theme fix delivered.
+- See `docs/PROJECT_MASTER_STATE.md` and `docs/governance/MASTER_CHECKLIST.md` Sections 29-31 for full completed/pending job list.

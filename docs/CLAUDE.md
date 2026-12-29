@@ -67,7 +67,7 @@ Create a new ADR whenever:
 - A major technology decision is made
 
 ADR naming: `ADR-0NN-Title-With-Hyphens.md`
-Next ADR number: ADR-024
+Next ADR number: ADR-030 (ADR-001 through ADR-029 exist; ADR-025 RSI Cross, ADR-026 broker MCP/REST evaluation, ADR-027 MCP connections, ADR-028 multi-broker books, ADR-029 heatmap/data integrity)
 
 ADR template:
 ```markdown

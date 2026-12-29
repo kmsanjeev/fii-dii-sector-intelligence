@@ -4,6 +4,18 @@
 Phase 4 is at 0%. Everything downstream (Phase 5, 6, 8) is blocked until this is done.
 **Do not start any other module until `company_fundamentals_master_engine.py` is complete.**
 
+### Quantitative risk-overlay additions (2026-08-26)
+
+The following stateless calculation modules are now available and validated:
+
+| File | Status | Notes |
+|------|--------|-------|
+| `piotroski_fscore_engine.py` | ✅ Active | Vectorized nine-point quality overlay; invalid denominator rows are `Unknown` |
+| `altman_zscore_em_engine.py` | ✅ Active | Vectorized Emerging Market score; negative equity is retained as distress evidence |
+
+These modules consume already-loaded financial DataFrames only. They do not
+replace the authoritative company-fundamentals acquisition/master workflow.
+
 ## BUILD SEQUENCE (strict order)
 
 ### STEP 1 — Company Fundamentals Master Engine (NEXT BUILD)

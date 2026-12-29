@@ -754,3 +754,22 @@ Monitoring Outcomes
 through a unified AI-powered ecosystem.
 
 The Master Architecture serves as the blueprint for all future development within the Capital Flow Intelligence Platform.
+
+---
+
+# 2026-12-28 Delivery Addendum
+
+- **Data layer:** governed PostgreSQL source-of-truth Phases 1/2 live on
+  `veda-postgres` (`127.0.0.1:5433`); raw NSE bhavcopy/adjusted-equity blobs remain
+  file-backed pending migration. Canonical classification v5 (3,119 rows) and
+  REIT/InvIT `RR`/`IV` history are live.
+- **Broker layer:** the live broker seam is read-only multi-account: 8 official hosted
+  MCP providers + 3 official Open API providers, account-keyed auth/snapshots/status,
+  no order/execution tools. See `docs/architecture/BROKER_ARCHITECTURE.md` current
+  read-only implementation section and `docs/modules/BROKER_INTEGRATIONS_TOP12.md`.
+- **GUI:** Settings hub, Admin Console, Research/Empirical restyle, Portfolio Dashboard
+  first tab with broker gizmos and uniform holdings UI; see
+  `docs/modules/GUI_PLATFORM.md` 2026-12-28 delivery update.
+- **Auth:** split-screen RSI Cross-style login UI and local role switching while auth
+  enforcement is disabled; production auth policy unchanged. See
+  `docs/modules/AUTH_HARDENING.md` and `docs/modules/PRODUCTION_AUTH_ENABLEMENT.md`.

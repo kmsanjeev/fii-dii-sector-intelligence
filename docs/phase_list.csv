@@ -1,37 +1,48 @@
 Phase,Name,Completion,Verdict,Key Output,Location
-1,Foundation Layer,100%,COMPLETE,equity_master.csv + 7813 bhavcopy files,engines/foundation/
-2,Classification Engine,99.5%,COMPLETE,company_classification_v4.csv (2123 symbols),engines/classification_engine_v4.py
-3,Index Intelligence,100%,COMPLETE,index_momentum.csv + 139 indices,engines/intelligence/
-3B,Guardrails + Test Suite,100%,COMPLETE,guardrails.py + 400+ tests,engines/common/ + tests/
-4A,Company Fundamentals Master,100%,COMPLETE,company_fundamentals_master.csv (2123 symbols),engines/fundamentals/
+1,Foundation Layer,100%,COMPLETE,equity_master.csv + bhavcopy archive,engines/foundation/
+2,Classification Engine,100%,COMPLETE,canonical v5 classification (3119 rows; 446 stocks + 370 ETFs),data/reference/company_classification_v5.csv
+3,Index Intelligence,100%,COMPLETE,index_momentum.csv + 139 indices,engines/intelligence/ + engines/analytics/
+3B,Guardrails + Test Suite,100%,COMPLETE,guardrails + test suite,engines/common/ + tests/
+4A,Company Fundamentals Master,100%,COMPLETE,company_fundamentals_master.csv,engines/fundamentals/
 4B,Industry Master Engine,100%,COMPLETE,industry_master.csv (183 industries),engines/fundamentals/
-4C,Classification V4 Final,100%,COMPLETE,99.53% sector coverage locked,engines/classification_engine_v4.py
+4C,Classification V5,100%,COMPLETE,company_classification_v5.csv + ETF registry,data/reference/company_classification_v5.csv
 4D,NSE Constituents Downloader,100%,COMPLETE,index_membership.csv (30 indices + 506 symbols),engines/foundation/
-5A,Participant Acquisition,100%,COMPLETE,institutional_positioning_history.csv (2581 rows),engines/participant/
-5B,Participant Flow Engine,100%,COMPLETE,participant_flow_scores.csv (2581 rows 62 cols),engines/participant/
-5C,Participant Intelligence,100%,COMPLETE,participant_intelligence.csv -- regime=NEUTRAL Smart Money=-4.7,engines/participant/
-6A,Sector Capital Flow,100%,COMPLETE,sector_capital_flows.csv (74269 rows 2016-2026),engines/sector/
-6B,Sector Flow Scores,100%,COMPLETE,sector_flow_scores.csv (rolling 5D/20D/60D z-scores),engines/sector/
-6C,Sector Rotation Intelligence,100%,COMPLETE,sector_rotation_intelligence.csv (29 sectors),engines/sector/
-7A,Block/Bulk Deal Engine,100%,COMPLETE,institutional_deal_signals.csv (361 signals 12467 deals),engines/corporate/
-7B,Event Calendar Engine,100%,COMPLETE,event_calendar.csv (33839 events) + upcoming_catalysts.csv (12),engines/corporate/
-7C,Corporate Action Intelligence,100%,COMPLETE,corporate_confidence_scores.csv (1111 symbols 40517 actions),engines/corporate/
-8A,Price Momentum Engine,100%,COMPLETE,price_momentum.csv (2441 symbols 5 lookbacks),engines/intelligence/
-8B,Bull Run Probability Engine,100%,COMPLETE,bull_run_probability.csv (2441) + watchlist (225 EMERGING),engines/intelligence/
-9,Alert System (Telegram),100%,COMPLETE,7 alert types + APScheduler -- 118 alerts on first run,alerts/
-10,FastAPI Backend,100%,COMPLETE,16 endpoints + WebSocket live ticker -- port 8001,backend/
-11,React GUI + Charts,100%,COMPLETE,11 pages + TradingView OHLCV -- IST timestamps -- 9 timeframes -- port 5173,frontend/
-12,ML Intelligence Layer,95%,NEAR-COMPLETE,ml_scores_combined.csv (2441) -- ml_shap_values.csv missing (minor),engines/ml/
-13,RAG Knowledge Base,60%,INCOMPLETE,engines built -- FAISS+BM25 indexes never generated (data/intelligence/rag/ missing),engines/ai/knowledge/
-14,Chatbot (Claude API),70%,INCOMPLETE,4 agents + tool registry built -- RAG context broken (Phase 13 gap),engines/ai/chatbot/
-15,Financial Results + Shareholding,85%,INCOMPLETE,4181 XBRL rows + 7228 SHP rows -- valuation_scores.csv never generated,engines/fundamentals/
-16,Management Intelligence,80%,INCOMPLETE,527 announcements + 471 sentiment scores -- holding_trends.csv never generated,engines/management/
-17,Symbol Change History,0%,NOT STARTED,data/NSE/equity_master/symbol_change_history.csv (1038 renames unincorporated),engines/foundation/
-18,Corporate Announcements Intelligence,0%,NOT STARTED,company_announcements.csv + announcement_signals.csv (50000+ rows expected),engines/corporate/
-19,Daily Intelligence Refresh,0%,NOT STARTED,refresh_log.csv -- automated 18:00 IST pipeline,engines/orchestration/
-20,Portfolio Engine,0%,NOT STARTED,positions.csv + portfolio_snapshot.csv,engines/portfolio/
-21,Backtesting Framework,0%,NOT STARTED,backtest_results.csv + strategy_performance.csv,engines/backtest/
-22,Broker Adapter (Read-Only),0%,NOT STARTED,Zerodha Kite Connect -- positions auto-sync,engines/broker/
-23,Research Platform,0%,NOT STARTED,theses.csv + thesis_scores.csv,engines/research/
-24,Execution Platform,0%,NOT STARTED,paper_trader.py + order_manager.py + risk_engine.py,engines/execution/
-25,Commercial Platform,0%,NOT STARTED,backend/auth/ + subscriptions/ + frontend/auth/,backend/auth/
+5A,Participant Acquisition,100%,COMPLETE,institutional_positioning_history.csv,engines/participant/
+5B,Participant Flow Engine,100%,COMPLETE,participant_flow_scores.csv,engines/participant/
+5C,Participant Intelligence,100%,COMPLETE,participant_intelligence.csv (regime/smart money),engines/participant/
+6A,Sector Capital Flow,100%,COMPLETE,sector_capital_flows.csv,engines/participant/
+6B,Sector Flow Scores,100%,COMPLETE,sector_flow_scores.csv (rolling 5D/20D/60D),engines/participant/
+6C,Sector Rotation Intelligence,100%,COMPLETE,sector_rotation_intelligence.csv (27/27 sectors; lifecycle grouping),engines/participant/
+7A,Block/Bulk Deal Engine,100%,COMPLETE,institutional_deal_signals.csv,engines/corporate/
+7B,Event Calendar Engine,100%,COMPLETE,event_calendar.csv + upcoming_catalysts.csv,engines/corporate/
+7C,Corporate Action Intelligence,100%,COMPLETE,corporate_confidence_scores.csv,engines/corporate/
+8A,Price Momentum Engine,100%,COMPLETE,price_momentum.csv,engines/intelligence/
+8B,Bull Run Probability Engine,100%,COMPLETE,bull_run_probability.csv + watchlist,engines/intelligence/
+9,Alert System (Telegram),100%,COMPLETE,alerts + APScheduler,alerts/
+10,FastAPI Backend,100%,COMPLETE,API + SSE/WS on port 8001,backend/
+11,React GUI + Charts,100%,COMPLETE,React/Vite workspace on port 5173,frontend/
+12,ML Intelligence Layer,100%,COMPLETE,ml_scores_combined.csv + feature matrix,engines/ml/
+13,RAG Knowledge Base,100%,COMPLETE,FAISS + BM25 indexes + retrieval,engines/ai/knowledge/
+14,Chatbot (Claude/Veda),100%,COMPLETE,chat engine + agents + tools,engines/ai/chatbot/
+15,Financial Results + Shareholding,100%,COMPLETE,quarterly_results.csv + valuation + shareholding,engines/fundamentals/
+15B,Extended Financials Engine,100%,COMPLETE,extended_financials.csv (OPM/ROCE/Book Value/CAGR),engines/fundamentals/
+16,Management Intelligence,100%,COMPLETE,holding trends + announcements + sentiment,engines/management/
+17,Symbol Change History,100%,COMPLETE,symbol_change_history.csv,engines/foundation/
+18,Corporate Announcements Intelligence,100%,COMPLETE,company_announcements.csv + announcement_signals.csv,engines/corporate/
+19,Daily Intelligence Refresh,100%,COMPLETE,refresh scheduler + pipeline,engines/orchestration/
+20,Portfolio Engine,100%,COMPLETE,transactions/positions/intelligence + Dashboard/books,engines/portfolio/ + frontend/src/pages/PortfolioPage.tsx
+21,Backtesting Framework,100%,COMPLETE,backtest engines + intraday ORB+VWAP foundation,engines/backtest/
+22,Broker Adapter (Read-Only),100%,COMPLETE,8 official MCP + 3 official Open API multi-account providers,engines/broker/
+23,Research Platform,100%,COMPLETE,screener/comparator/notes + Research Control Centre,engines/research/
+24,Execution Platform,100%,COMPLETE,risk engine/order manager/TCA + Trade Desk paper flow,engines/execution/ + backend/services/playbook_paper_book.py
+25,Commercial Platform,100%,COMPLETE,auth sessions/roles/API keys + production auth hardening,backend/auth/
+26,PostgreSQL Source-of-Truth Migration,100%,COMPLETE,Phases 1/2 on veda-postgres 127.0.0.1:5433; pipeline 20261227_211645 56/56,migrations/ + backend/db/
+27,Multi-Account Broker Platform + Portfolio Desk,100%,COMPLETE,8 MCP + 3 Open API accounts; Dashboard gizmos; unified Cash/MTF + F&O card,backend/routers/broker.py + frontend/src/pages/PortfolioPage.tsx
+28,Live Index Marquee (1s),100%,COMPLETE,NSE allIndices + NSE MCP fallback; cache-bust; holiday/30D fallback,backend/services/live_indices.py + frontend/src/components/platform/IndicesTicker.tsx
+29,Data Control Last-Run History + Checkpoint/Resume,100%,COMPLETE,/api/data/runs persisted history + artifact fallback + durable background worker,backend/routers/data_ops.py + data/cache/data_ops_run_history.json
+30,RSI Cross Native Integration,100%,COMPLETE,engines/rsi_cross + /api/rsi-cross/* + /rsi-cross React workspace + data/rsi_cross; old archive deleted,engines/rsi_cross/ + frontend/src/pages/rsi-cross/
+31,Trade Desk Futures Playbook + NSE MCP Live Price,100%,COMPLETE,/trade-desk bounded LONG/SHORT plans; /api/futures-playbook + /quotes; green live / red closed dot; UNCALIBRATED/PAPER ONLY,backend/services/futures_playbook.py + backend/services/nse_stock_quotes.py + frontend/src/pages/FuturesPlaybookPage.tsx
+32,Paper Book (Costs/Guards/EOD Journal),100%,COMPLETE,ARMED->OPEN->T1/T2/SL/SQUARE-OFF lifecycle; net P&L/R costs; 5/day 5 open Rs25k risk -Rs10k kill switch 13:00 cutoff; EOD journal,backend/services/playbook_paper_book.py + backend/services/paper_costs.py
+33,Replay & Validation Pack,100%,COMPLETE,Backfill 218/218 F&O symbols 993011 5m bars/63 sessions (26 MB equity_proxy); full replay 3023 trades 32.98% win -191.398R -0.063R expectancy PF 0.85 maxDD 197.012R NEGATIVE/NOT VALIDATED; confirmation gate 5m ORB+VWAP+RVOL fail-closed complete,engines/backtest/intraday_store.py + backend/services/playbook_replay.py + backend/services/playbook_confirmation.py
+34,Old rsi-cross Archive Cleanup,100%,COMPLETE,19546 files deleted; 2.66 GB freed on D: (10.78->13.43 GB free); 0 project files on C:; empty locked shell 0 bytes + 3 tiny recent shortcuts,D:\Projects\rsi-cross (removed)
+35,Real Futures Feed + Strategy Redesign/Calibration + Walk-Forward,20%,BLOCKED,Current bars are cash equity_proxy without OI; default ORB+VWAP negative (-0.063R expectancy PF 0.85); need futures bars+OI + redesign/calibration to positive out-of-sample edge before paper/live; broker-verify costs/margin pending,backend/services/intraday_ingest.py

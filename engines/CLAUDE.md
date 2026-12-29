@@ -30,7 +30,11 @@ engines/
 │   ├── gann_engine.py                         ✅ active — Gann price/time tools (ADR-022)
 │   └── kundli_interpretator.py                ✅ active — narrative layer over kundli_engine.py
 ├── analytics/
-│   └── price_adjustment_engine.py             ✅ active
+│   ├── price_adjustment_engine.py             ✅ active
+│   ├── enhanced_rrg_engine.py                 ✅ active — vectorized Enhanced EMA RRG
+│   └── max_pain_gex_engine.py                 ✅ active — vectorized Max Pain profile
+├── risk/
+│   └── multi_factor_risk_engine.py             ✅ active — stateless Phase 2 risk/stress math
 ├── classification/      ← EMPTY placeholder (content lives in fundamentals/)
 ├── corporate/           ← EMPTY placeholder (Phase 5)
 ├── management/          ← EMPTY placeholder (Phase 6)
@@ -48,6 +52,17 @@ engines/
 ├── index_taxonomy_engine.py                   ✅ Phase 3 active
 └── sector_leadership_persistence_engine.py    ✅ Phase 3 active (316 lines)
 ```
+
+### Quantitative Phase 3/4 library increment (2026-08-26)
+
+The pure calculation modules in `analytics/` and `fundamentals/` accept local
+`pandas.DataFrame`/`Series` inputs and do not own ingestion, persistence, API,
+or presentation concerns. RRG and fundamental calculations are O(N) through
+Pandas/NumPy vectorization. Max Pain uses NumPy broadcasting and matrix
+multiplication; its required candidate-by-strike payout surface is O(N^2) in
+the number of unique strikes, with no Python row loop. Focused tests are in
+`tests/test_quantitative_phase3_phase4.py`; evidence is recorded in
+`docs/current-state/quantitative-phase3-phase4-vectorized-modules-001/`.
 
 ## ENGINE TEMPLATE (mandatory structure for all new engines)
 
