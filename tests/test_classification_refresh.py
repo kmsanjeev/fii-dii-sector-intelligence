@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import pandas as pd
 
+from pathlib import Path
+
 from engines.analytics.classification_refresh_engine import (
     NSE_INDUSTRY_TO_SECTOR,
     aggregate_symbol_industries,
+    apply_screener_verified_overlay,
     build_classification_v5,
     map_nse_industry,
     refresh_nifty50_file,
@@ -73,3 +76,32 @@ def test_refresh_nifty50_file_schema():
     assert list(df.columns) == ["symbol", "company_name", "industry_nse", "index_name", "index_slug", "sector_hint", "downloaded_date"]
     assert df["symbol"].tolist() == ["BSE"]
     assert df["downloaded_date"].tolist() == ["2026-12-26"]
+
+
+def test_screener_verified_overlay_updates_and_appends_stocks_only(tmp_path: Path):
+    v5 = pd.DataFrame([
+        {"SYMBOL": "OLD", "COMPANY_NAME": "Old Name", "SECTOR": "OTHER", "THEME": "UNCLASSIFIED",
+         "INDUSTRY_NSE": "", "SOURCE": "NSE_INDEX_CONSTITUENTS", "LAST_UPDATED": "2026-12-26"},
+        {"SYMBOL": "KEEP", "COMPANY_NAME": "Keep", "SECTOR": "IT", "THEME": "DIGITAL_INDIA",
+         "INDUSTRY_NSE": "Information Technology", "SOURCE": "INDUSTRY_MASTER", "LAST_UPDATED": "2026-06-30"},
+    ])
+    verified = pd.DataFrame([
+        {"SYMBOL": "OLD", "COMPANY_NAME": "Old Screener", "INSTRUMENT_TYPE": "STOCK", "SECTOR": "PHARMA",
+         "THEME": "HEALTHCARE_EXPANSION", "INDUSTRY_SCREENER": "Pharmaceuticals", "LAST_UPDATED": "2026-12-28"},
+        {"SYMBOL": "NEW", "COMPANY_NAME": "New Screener", "INSTRUMENT_TYPE": "STOCK", "SECTOR": "AUTO",
+         "THEME": "EV_TRANSITION", "INDUSTRY_SCREENER": "Auto Components & Equipments", "LAST_UPDATED": "2026-12-28"},
+        {"SYMBOL": "GOLDETF", "COMPANY_NAME": "Gold ETF", "INSTRUMENT_TYPE": "ETF", "SECTOR": "",
+         "THEME": "", "INDUSTRY_SCREENER": "", "LAST_UPDATED": "2026-12-28"},
+    ])
+    vf = tmp_path / "verified.csv"
+    verified.to_csv(vf, index=False)
+    out, report = apply_screener_verified_overlay(v5, vf, as_of="2026-12-28")
+    by_sym = out.set_index("SYMBOL")
+
+    assert by_sym.loc["OLD", "SECTOR"] == "PHARMA"
+    assert by_sym.loc["OLD", "SOURCE"] == "SCREENER_VERIFIED"
+    assert by_sym.loc["NEW", "SECTOR"] == "AUTO"
+    assert by_sym.loc["KEEP", "SECTOR"] == "IT"
+    assert "GOLDETF" not in by_sym.index
+    assert report["screener_verified_updated"] == 1
+    assert report["screener_verified_added"] == 1

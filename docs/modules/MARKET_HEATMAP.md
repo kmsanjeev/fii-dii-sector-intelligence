@@ -79,7 +79,7 @@ Returns `503` with the build command when the snapshot is missing; invalid perio
 ## Frontend
 
 * Route `/heatmap` → `frontend/src/pages/HeatMapPage.tsx`; nav label **Heat Map**.
-* `/broker` redirects to `/portfolio`; broker export CSV upload lives in Portfolio → Ledger.
+* `/broker` redirects to `/portfolio`; broker export CSV upload lives via Portfolio → Dashboard → Open manual ledger.
 * **Horizontal side-by-side layout at all widths:** `CURRENT | PRIOR` maps share identical
   tile layout, tile sizes (20D avg traded value) and one shared colour scale; narrow screens
   scroll horizontally instead of stacking vertically. Treemaps are laid out in real CSS pixels

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from engines.common import config as cfg
+from engines.common.holiday_engine import get_trading_days
 from engines.common.logger import get_logger
 from engines.common.progress import progress
 
@@ -124,6 +125,15 @@ def _weekdays_between(start: str, end: str):
         d += timedelta(days=1)
 
 
+def _trading_dates_between(start: str, end: str) -> list[str]:
+    """Return NSE trading sessions between start and end (inclusive)."""
+    start_d = datetime.strptime(start, "%Y-%m-%d").date()
+    end_d = datetime.strptime(end, "%Y-%m-%d").date()
+    if end_d < start_d:
+        return []
+    return [d.strftime("%Y-%m-%d") for d in get_trading_days(start_d, end_d)]
+
+
 def _to_nse_fmt(date_str: str) -> str:
     """'2026-06-16' → '16-06-2026'"""
     return datetime.strptime(date_str, "%Y-%m-%d").strftime("%d-%m-%Y")
@@ -164,7 +174,7 @@ class ParticipantAcquisitionEngine:
         last_date = existing["Date"].max() if not existing.empty else FNO_MIN_DATE
         today = datetime.now().strftime("%Y-%m-%d")
         missing_dates = [
-            d for d in _weekdays_between(last_date, today)
+            d for d in _trading_dates_between(last_date, today)
             if d > last_date and d <= today
         ]
 
@@ -280,7 +290,7 @@ class ParticipantAcquisitionEngine:
         today = datetime.now().strftime("%Y-%m-%d")
 
         missing_dates = [
-            d for d in _weekdays_between(start_date, today)
+            d for d in _trading_dates_between(start_date, today)
             if d > last_date and d <= today
         ]
 

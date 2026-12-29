@@ -28,6 +28,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from engines.analytics.heatmap_engine import is_etf_symbol
 from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.progress import progress
@@ -38,7 +39,11 @@ logger = get_logger("sector_capital_flow")
 # Paths
 # ---------------------------------------------------------------------------
 BHAV_ROOT = cfg.NSE_EQUITY_BHAVCOPY_DIR
-CLASSIFICATION   = cfg.DATA_DIR / "reference" / "company_classification_v4.csv"
+# Use the enriched v5 classification (v4 + NSE + Screener-verified additions).
+# v4 is retained only as a legacy fallback.
+CLASSIFICATION = cfg.DATA_DIR / "reference" / "company_classification_v5.csv"
+LEGACY_CLASSIFICATION = cfg.DATA_DIR / "reference" / "company_classification_v4.csv"
+ETF_REGISTRY = cfg.DATA_DIR / "reference" / "etf_instruments.csv"
 FNO_HISTORY      = cfg.DATA_DIR / "historical" / "institutional" / "institutional_positioning_history.csv"
 INTELLIGENCE_DIR = cfg.INTELLIGENCE_DIR
 OUTPUT_FILE      = INTELLIGENCE_DIR / "sector_capital_flows.csv"
@@ -72,17 +77,19 @@ class SectorCapitalFlowEngine:
     First run processes 2016–latest (~2500 dates); subsequent runs are incremental.
     """
 
-    def __init__(self):
+    def __init__(self, full_rebuild: bool = False):
         INTELLIGENCE_DIR.mkdir(parents=True, exist_ok=True)
         self.sector_map: dict[str, str] = {}
+        self.etf_symbols: set[str] = set()
         self.fno: pd.DataFrame = pd.DataFrame()
+        self.full_rebuild = full_rebuild
 
     def run(self) -> bool:
-        logger.info("[SectorCapitalFlow] Starting Phase 6A")
+        logger.info("[SectorCapitalFlow] Starting Phase 6A (full_rebuild=%s)", self.full_rebuild)
         self._load_sector_map()
         self._load_fno_history()
 
-        existing = self._load_existing()
+        existing = pd.DataFrame(columns=OUTPUT_SCHEMA) if self.full_rebuild else self._load_existing()
         last_date = existing["date"].max() if not existing.empty else ""
         start_date = FNO_START_DATE if not last_date else last_date
 
@@ -117,13 +124,32 @@ class SectorCapitalFlowEngine:
     # Data loading
     # ------------------------------------------------------------------
     def _load_sector_map(self):
-        if not CLASSIFICATION.exists():
-            raise FileNotFoundError(f"Classification file missing: {CLASSIFICATION}")
-        df = pd.read_csv(CLASSIFICATION, usecols=["SYMBOL", "SECTOR"])
-        df["SYMBOL"] = df["SYMBOL"].str.strip().str.upper()
-        df["SECTOR"] = df["SECTOR"].str.strip().str.upper().fillna("OTHER")
+        classification_file = CLASSIFICATION if CLASSIFICATION.exists() else LEGACY_CLASSIFICATION
+        if not classification_file.exists():
+            raise FileNotFoundError(f"Classification file missing: {classification_file}")
+        df = pd.read_csv(classification_file, usecols=["SYMBOL", "SECTOR"])
+        df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip().str.upper()
+        df["SECTOR"] = df["SECTOR"].astype(str).str.strip().str.upper().replace({"NAN": "", "": ""})
+        df = df[(df["SYMBOL"] != "") & (df["SECTOR"] != "")]
         self.sector_map = dict(zip(df["SYMBOL"], df["SECTOR"]))
-        logger.info("[6A] Sector map: %d symbols", len(self.sector_map))
+
+        # ETFs / exchange-traded commodities are not sector constituents.  They
+        # appear in the EQ bhavcopy series, so exclude them before computing
+        # sector turnover weights; otherwise they are dumped into OTHER.
+        self.etf_symbols = set()
+        if ETF_REGISTRY.exists():
+            etf_df = pd.read_csv(ETF_REGISTRY, usecols=["SYMBOL"])
+            self.etf_symbols = {
+                str(value).strip().upper()
+                for value in etf_df["SYMBOL"].dropna()
+                if str(value).strip()
+            }
+        logger.info(
+            "[6A] Sector map: %d symbols (%s); ETFs excluded: %d",
+            len(self.sector_map),
+            classification_file.name,
+            len(self.etf_symbols),
+        )
 
     def _load_fno_history(self):
         if not FNO_HISTORY.exists():
@@ -223,6 +249,12 @@ class SectorCapitalFlowEngine:
         bhav["TTL_TRD_QNTY"] = pd.to_numeric(bhav["TTL_TRD_QNTY"], errors="coerce")
         bhav = bhav.dropna(subset=["CLOSE_PRICE", "TTL_TRD_QNTY"])
 
+        # Exclude ETFs / exchange-traded commodities from sector attribution.
+        etf_mask = bhav["SYMBOL"].isin(self.etf_symbols) | bhav["SYMBOL"].map(is_etf_symbol)
+        bhav = bhav[~etf_mask].copy()
+        if bhav.empty:
+            return []
+
         # Turnover proxy in crores
         bhav["turnover"] = bhav["CLOSE_PRICE"] * bhav["TTL_TRD_QNTY"] / 1e7
 
@@ -314,5 +346,7 @@ class SectorCapitalFlowEngine:
 
 
 if __name__ == "__main__":
-    engine = SectorCapitalFlowEngine()
-    engine.run()
+    engine = SectorCapitalFlowEngine(full_rebuild="--full-rebuild" in sys.argv)
+    ok = engine.run()
+    if not ok:
+        raise SystemExit(1)

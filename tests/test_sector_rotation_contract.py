@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -9,6 +11,30 @@ from engines.participant.sector_rotation_intelligence_engine import (
     _cross_sectional_score,
     _rolling_return,
 )
+
+
+def test_price_history_candidates_exclude_sanity_extracts(tmp_path: Path) -> None:
+    year_dir = tmp_path / "2026"
+    sanity_dir = tmp_path / "sanity"
+    year_dir.mkdir()
+    sanity_dir.mkdir()
+    canonical = year_dir / "bhavcopy_20261223.csv"
+    sanity = sanity_dir / "bhavcopy_20261223_sanity.csv"
+    canonical.write_text("SYMBOL,SERIES,CLOSE_PRICE\nAAA,EQ,100\n", encoding="utf-8")
+    sanity.write_text("SYMBOL,SERIES,CLOSE_PRICE\nBOSCHLTD,EQ,3270\n", encoding="utf-8")
+    candidates = SectorRotationIntelligenceEngine._candidate_price_files(tmp_path)
+    assert [path for _, path in candidates] == [canonical]
+    assert sanity not in [path for _, path in candidates]
+
+
+def test_rotation_signal_uses_anchored_price_direction() -> None:
+    engine = SectorRotationIntelligenceEngine
+    assert engine._rotation_signal(20.0, -0.4) == "EARLY_ROTATION"
+    assert engine._rotation_signal(20.0, 0.4) == "STRONG_ACCUMULATION"
+    assert engine._rotation_signal(-20.0, -0.4) == "DISTRIBUTION"
+    assert engine._rotation_signal(-20.0, 0.4) == "PRICE_LED"
+    assert engine._rotation_signal(5.0, 0.4) == "NEUTRAL"
+    assert engine._rotation_signal(20.0, None) == "NEUTRAL"
 
 
 def test_cross_sectional_score_preserves_missing_values() -> None:

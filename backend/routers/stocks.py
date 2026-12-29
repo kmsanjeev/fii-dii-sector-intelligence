@@ -9,7 +9,7 @@ GET /api/stocks                       — all 2441 symbols (paginated)
 import json
 import math
 import threading
-import time
+
 from pathlib import Path
 
 import pandas as pd
@@ -185,19 +185,35 @@ def _extended_fundamentals(sym: str, close_now: float | None, qr_df, tech_df=Non
     # Shares outstanding ≈ net_profit_cr × 1e7 / eps  (when quarterly data available)
     if qr_df is not None and "symbol" in qr_df.columns:
         sym_qr = qr_df[qr_df["symbol"].str.upper() == sym].copy()
-        if not sym_qr.empty and "eps" in sym_qr.columns and "net_profit_cr" in sym_qr.columns:
+        if not sym_qr.empty:
             sym_qr["_dt"] = pd.to_datetime(sym_qr.get("date_end", sym_qr.get("date_start", "")), errors="coerce")
-            sym_qr = sym_qr.sort_values("_dt", ascending=False)
-            # Use most recent row with both eps and net_profit_cr non-null
-            for _, r in sym_qr.iterrows():
-                eps = r.get("eps")
-                pat = r.get("net_profit_cr")
-                if eps and pat and float(eps) != 0 and not (isinstance(eps, float) and math.isnan(eps)):
-                    shares_cr = abs(float(pat) * 1e7 / float(eps)) / 1e7  # shares in crores
-                    if close_now and shares_cr > 0:
-                        extras["market_cap_cr"] = round(close_now * shares_cr, 0)
-                        extras["shares_outstanding_cr"] = round(shares_cr, 2)
-                    break
+            # Use one canonical reporting basis (Consolidated if available at latest period).
+            if "standalone_or_consolidated" in sym_qr.columns:
+                sym_qr["_basis"] = sym_qr["standalone_or_consolidated"].astype(str).str.upper()
+                valid_dates = sym_qr["_dt"].dropna()
+                if not valid_dates.empty:
+                    latest_dt_all = valid_dates.max()
+                    at_latest = sym_qr[sym_qr["_dt"] == latest_dt_all]
+                    chosen = "CONSOLIDATED" if at_latest["_basis"].str.contains("CONSOL", na=False).any() else (
+                        "STANDALONE" if at_latest["_basis"].str.contains("STAND", na=False).any() else ""
+                    )
+                    if chosen:
+                        cons_mask = sym_qr["_basis"].str.contains("CONSOL", na=False) if chosen == "CONSOLIDATED" else sym_qr["_basis"].str.contains("STAND", na=False)
+                        filtered = sym_qr[cons_mask]
+                        if not filtered.empty:
+                            sym_qr = filtered.copy()
+            sym_qr = sym_qr.sort_values("_dt").drop_duplicates("_dt", keep="last")
+            if "eps" in sym_qr.columns and "net_profit_cr" in sym_qr.columns:
+                # Use most recent row with both eps and net_profit_cr non-null
+                for _, r in sym_qr.sort_values("_dt", ascending=False).iterrows():
+                    eps = r.get("eps")
+                    pat = r.get("net_profit_cr")
+                    if eps and pat and float(eps) != 0 and not (isinstance(eps, float) and math.isnan(eps)):
+                        shares_cr = abs(float(pat) * 1e7 / float(eps)) / 1e7  # shares in crores
+                        if close_now and shares_cr > 0:
+                            extras["market_cap_cr"] = round(close_now * shares_cr, 0)
+                            extras["shares_outstanding_cr"] = round(shares_cr, 2)
+                        break
 
         # ── Quarterly growth (YOY preferred, QOQ fallback) ────────────────────
         if len(sym_qr) >= 2:
@@ -214,9 +230,11 @@ def _extended_fundamentals(sym: str, close_now: float | None, qr_df, tech_df=Non
                     prior = yoy_window.iloc[-1]
                     growth_period = "YOY"
                 else:
-                    # Fall back to QoQ (previous consecutive quarter)
-                    prior = sym_qr.iloc[-2]
-                    growth_period = "QOQ"
+                    # Fall back to QoQ only for a consecutive quarter (~90 days)
+                    prev_dt = sym_qr.iloc[-2]["_dt"]
+                    if pd.notna(prev_dt) and 75 <= (latest_dt - prev_dt).days <= 105:
+                        prior = sym_qr.iloc[-2]
+                        growth_period = "QOQ"
             if prior is not None:
                 r_now  = _safe(latest.get("revenue_cr"))
                 r_prev = _safe(prior.get("revenue_cr"))
@@ -252,14 +270,11 @@ def _generate_insights(sym: str, row, fundamentals: dict, technical: dict,
     label      = str(row.get("label", ""))
     score      = float(row.get("bull_run_score", 0) or 0)
     ret365     = _safe(row.get("ret_365d"))
-    ret30      = _safe(row.get("ret_30d"))
     sector     = str(row.get("sector", "")).upper()
     close      = technical.get("close_now") or _safe(row.get("close_now"))
 
     # ── Scores ────────────────────────────────────────────────────────────────
     ml_bull    = ml_scores.get("ml_bull_run_score")
-    ml_accum   = ml_scores.get("accumulation_score")
-    fwd_score  = ml_scores.get("forward_return_score")
 
     # ── Technicals ────────────────────────────────────────────────────────────
     vs_200     = technical.get("vs_dma_200")
@@ -268,7 +283,6 @@ def _generate_insights(sym: str, row, fundamentals: dict, technical: dict,
     dma_50     = technical.get("dma_50")
     high_52w   = technical.get("high_52w")
     low_52w    = technical.get("low_52w")
-    prox_high  = technical.get("prox_52w_high")
     trend      = technical.get("trend_signal", "")
 
     # ── Fundamentals ──────────────────────────────────────────────────────────
@@ -278,10 +292,7 @@ def _generate_insights(sym: str, row, fundamentals: dict, technical: dict,
     opm        = fundamentals.get("opm_pct")
     val_label  = fundamentals.get("valuation_label", "")
     yoy_profit = fundamentals.get("yoy_profit_pct")
-    yoy_rev    = fundamentals.get("yoy_revenue_pct")
     sales_cagr = fundamentals.get("sales_growth_3y_pct")
-    mktcap     = fundamentals.get("market_cap_cr")
-    bvps       = fundamentals.get("book_value_per_share")
 
     # ── Holding trends ─────────────────────────────────────────────────────────
     fii_d = dii_d = pro_d = period_lbl = None
@@ -571,13 +582,12 @@ def _build_structured_thesis(sym: str, row, fundamentals: dict, technical: dict,
     mgmt_label = management.get("management_label", "")
     ml_bull    = ml_scores.get("ml_bull_run_score")
 
-    fii_d = dii_d = pro_d = period_lbl = None
+    fii_d = dii_d = pro_d = None
     if holding_trends:
         latest     = holding_trends[-1]
         fii_d      = latest.get("fii_delta")
         dii_d      = latest.get("dii_delta")
         pro_d      = latest.get("promoter_delta")
-        period_lbl = latest.get("period", "latest quarter")
 
     bull_signals: list[str] = []
     bear_signals: list[str] = []
@@ -907,6 +917,37 @@ def get_all_stocks(
     }
 
 
+def _trust_out_of_scope_detail(sym: str) -> str | None:
+    """Return an explicit out-of-scope message for REIT/InvIT trust units.
+
+    Trust units (REITs/InvITs) are not part of the equity master / equity
+    series and have no equity stock page.  They must fail with an explicit
+    state instead of a silent generic 404.
+    """
+    name = ""
+    try:
+        cls = pd.read_csv(
+            "data/reference/company_classification_v5.csv",
+            dtype=str,
+            usecols=["SYMBOL", "COMPANY_NAME"],
+        )
+        hit = cls[cls["SYMBOL"].astype(str).str.upper() == sym]
+        if not hit.empty:
+            name = str(hit.iloc[0].get("COMPANY_NAME") or "")
+    except (OSError, ValueError, KeyError):
+        pass
+    tokens = ("reit", "invit", "real estate trust", "infrastructure trust", "highways trust", "office parks")
+    lower = name.lower()
+    if sym in {"BIRET", "EMBASSY", "MINDSPACE", "NXST", "PGINVIT", "INDIGRID", "IRBINVIT", "CUBEINVIT"} or any(t in lower for t in tokens):
+        label = name or sym
+        kind = "InvIT" if ("invit" in lower or "infrastructure trust" in lower or "highways trust" in lower) else "REIT"
+        return (
+            f"Symbol '{sym}' ({label}) is a {kind}/trust unit and is out of scope "
+            "for the equity stock page (N/A)."
+        )
+    return None
+
+
 @router.get("/{symbol}")
 def get_stock_detail(symbol: str):
     bull_df = data_loader.get("bull_run")
@@ -929,6 +970,9 @@ def get_stock_detail(symbol: str):
         if known.empty:
             if bull_df is None or bull_df.empty:
                 raise HTTPException(status_code=503, detail="stock identity sources not loaded")
+            out_of_scope = _trust_out_of_scope_detail(sym)
+            if out_of_scope:
+                raise HTTPException(status_code=404, detail=out_of_scope)
             raise HTTPException(status_code=404, detail=f"Symbol '{sym}' not found")
         technical_master = data_loader.get("technical")
         technical_row = (
@@ -974,7 +1018,12 @@ def get_stock_detail(symbol: str):
             r = val_row.iloc[0]
             fundamentals = {
                 "pe_ratio":         _safe(r.get("pe_ratio")),
+                "pb_ratio":         _safe(r.get("pb_ratio")),
                 "roe_pct":          _safe(r.get("roe_pct")),
+                "net_margin_pct":   _safe(r.get("net_margin_pct")),
+                "roe_basis":        str(r.get("roe_basis", "") or ""),
+                "pe_basis":         str(r.get("pe_basis", "") or ""),
+                "eps_ttm":          _safe(r.get("eps_ttm")),
                 "valuation_score":  _safe(r.get("valuation_score")),
                 "valuation_label":  str(r.get("valuation_label", "")),
                 "revenue_ttm_cr":   _safe(r.get("revenue_ttm_cr")),
@@ -982,6 +1031,11 @@ def get_stock_detail(symbol: str):
                 "yoy_revenue_pct":  _safe(r.get("yoy_revenue_pct")),
                 "yoy_profit_pct":   _safe(r.get("yoy_profit_pct")),
                 "as_of_date":       str(r.get("as_of_date", "")),
+                "price_date":       str(r.get("price_date", "") or ""),
+                "ttm_contiguous":   bool(r.get("ttm_contiguous")) if pd.notna(r.get("ttm_contiguous")) else None,
+                "ttm_status":       str(r.get("ttm_status", "") or ""),
+                "ttm_periods":      str(r.get("ttm_periods", "") or ""),
+                "ttm_basis":        str(r.get("ttm_basis", "") or ""),
             }
 
     # Extended fundamentals (market cap, 52W High, quarterly growth)
@@ -1021,6 +1075,13 @@ def get_stock_detail(symbol: str):
             total_eq = _safe(r.get("total_equity_cr"))
             if total_eq is not None:
                 fundamentals["total_equity_cr"] = total_eq
+            # Current-basis share count (reflects bonus/split actions after period end).
+            shares_cur = _safe(r.get("shares_cr_current"))
+            if shares_cur is not None and shares_cur > 0 and close_now_val:
+                fundamentals["shares_outstanding_cr"] = round(shares_cur, 2)
+                fundamentals["market_cap_cr"] = round(close_now_val * shares_cur, 0)
+            fundamentals["extended_as_of_date"] = str(r.get("as_of_date", "") or "")
+            fundamentals["balance_sheet_basis"] = str(r.get("basis", "") or "")
 
     # Sector-aware fundamentals note — banks/NBFCs file XBRL under IndAS Banking
     # taxonomy (Net Interest Income, NIM, etc.) which Phase 15 doesn't parse yet.
@@ -1033,9 +1094,12 @@ def get_stock_detail(symbol: str):
     shareholding: dict = {}
     shp_df = data_loader.get("shareholding")
     if shp_df is not None:
-        shp_rows = shp_df[shp_df["symbol"].str.upper() == sym]
+        shp_rows = shp_df[shp_df["symbol"].str.upper() == sym].copy()
         if not shp_rows.empty:
-            shp_rows = shp_rows.sort_values("quarter_end_date")
+            shp_rows["_shp_date"] = pd.to_datetime(
+                shp_rows["quarter_end_date"], format="mixed", dayfirst=True, errors="coerce"
+            )
+            shp_rows = shp_rows.sort_values(["_shp_date", "quarter_end_date"], kind="mergesort")
             r = shp_rows.iloc[-1]
             shareholding = {
                 "promoter_pct":     _safe(r.get("promoter_pct")),
@@ -1178,8 +1242,9 @@ def get_stock_detail(symbol: str):
                 "data_status": str(r.get("data_status", "EOD")),
             }
 
-    # Quarterly results (last 4 quarters)
+    # Quarterly results (last 4 quarters) + extended history (last 8) for charts
     quarterly_results: list = []
+    quarterly_history: list = []
     qr_df = data_loader.get("quarterly_results")
     if qr_df is not None and "symbol" in qr_df.columns:
         qr_rows = qr_df[qr_df["symbol"].str.upper() == sym].copy()
@@ -1190,21 +1255,24 @@ def get_stock_detail(symbol: str):
             )
             if date_col:
                 qr_rows["_sort"] = pd.to_datetime(qr_rows[date_col], errors="coerce")
-                qr_rows = qr_rows.sort_values("_sort", ascending=False).head(4).drop(columns=["_sort"])
+                qr_rows = qr_rows.sort_values("_sort", ascending=False).drop(columns=["_sort"])
             _QR_KEEP = {
                 "quarter_label", "window_label", "date_end", "date_start",
                 "period", "period_end_date", "quarter_end_date",
                 "revenue", "revenue_cr", "net_profit", "net_profit_cr",
+                "net_profit_attributable_cr",
                 "eps", "total_income", "total_expenses",
                 "yoy_revenue_pct", "yoy_profit_pct", "qoq_revenue_pct", "qoq_profit_pct",
                 "standalone_or_consolidated",
             }
-            for _, r in qr_rows.iterrows():
-                quarterly_results.append({
+            def _qr_dict(r):
+                return {
                     k: (_safe(v) if isinstance(v, float) else str(v) if not isinstance(v, (int, type(None))) else v)
                     for k, v in r.items()
                     if k in _QR_KEEP
-                })
+                }
+            quarterly_results = [_qr_dict(r) for _, r in qr_rows.head(4).iterrows()]
+            quarterly_history = [_qr_dict(r) for _, r in qr_rows.head(8).iterrows()]
 
     # Sector rotation signal for this stock's sector
     sector_rotation_signal = ""
@@ -1495,6 +1563,7 @@ def get_stock_detail(symbol: str):
         "contract_version":   stock_intelligence["contract_version"],
         "sector":             str(row.get("sector", "")),
         "close_now":          _safe(row.get("close_now")),
+        "cmp_close_inr":      _safe(row.get("close_now")),
         "bull_run_score":     _safe(row.get("bull_run_score")),
         "label":              str(row.get("label", "")),
         "market_regime":      str(row.get("market_regime", "")),
@@ -1528,6 +1597,7 @@ def get_stock_detail(symbol: str):
         "catalyst":                catalyst,
         "sector_rotation_signal":  sector_rotation_signal,
         "quarterly_results":       quarterly_results,
+        "quarterly_history":       quarterly_history,
         "analyst_insights":        _generate_insights(sym, row, fundamentals, technical, shareholding, holding_trends, fno, management, ml_scores),
         # Phase D — four new intelligence cards
         "structured_thesis":       structured_thesis,
@@ -1553,6 +1623,16 @@ def get_stock_detail(symbol: str):
                 "fno_intel",
                 "sector_rotation",
                 "announcements",
+                "quarterly_results",
+                "valuation_scores",
+                "extended_financials",
+                "shareholding",
+                "holding_trends",
+                "key_levels",
+                "news_signals",
+                "news_sentiment",
+                "consensus_scores",
+                "agm_signals",
             ),
         ),
     }
@@ -1600,7 +1680,27 @@ def get_stock_announcements(symbol: str, limit: int = Query(20, ge=1, le=100)):
     if rows.empty:
         return {"symbol": sym, "announcements": [], "total": 0}
 
-    rows = rows.sort_values("date", ascending=False).head(limit)
+    # NSE announcement feeds can contain duplicate rows for the same seq_id;
+    # deduplicate before limiting so unique older items are not crowded out.
+    seq_key = (
+        rows["seq_id"].astype(str).str.strip()
+        if "seq_id" in rows.columns
+        else pd.Series("", index=rows.index)
+    )
+    fallback_key = (
+        rows.get("date", pd.Series("", index=rows.index)).astype(str).str.strip()
+        + "|"
+        + rows.get("announcement_type", pd.Series("", index=rows.index)).astype(str).str.strip()
+        + "|"
+        + rows.get("title_snippet", pd.Series("", index=rows.index)).astype(str).str.strip().str[:120]
+    )
+    rows["_dedupe_key"] = seq_key.where(~seq_key.isin(["", "nan", "None"]), fallback_key)
+    rows = (
+        rows.sort_values("date", ascending=False)
+            .drop_duplicates(subset=["_dedupe_key"], keep="first")
+    )
+    total_unique = int(len(rows))
+    rows = rows.head(limit)
 
     announcements = []
     for _, r in rows.iterrows():
@@ -1630,7 +1730,7 @@ def get_stock_announcements(symbol: str, limit: int = Query(20, ge=1, le=100)):
     return {
         "symbol":        sym,
         "announcements": _clean(announcements),
-        "total":         int(len(df[df["symbol"].str.upper() == sym])),
+        "total":         total_unique,
     }
 
 

@@ -48,6 +48,8 @@ V4_FILE = cfg.REFERENCE_DIR / "company_classification_v4.csv"
 V5_FILE = cfg.REFERENCE_DIR / "company_classification_v5.csv"
 META_FILE = cfg.REFERENCE_DIR / "company_classification_v5_meta.json"
 NIFTY50_FILE = cfg.INDICES_DIR / "nifty_50_constituents.csv"
+SCREENER_VERIFIED_FILE = cfg.REFERENCE_DIR / "company_classification_screener_verified.csv"
+ETF_REGISTRY_FILE = cfg.REFERENCE_DIR / "etf_instruments.csv"
 
 # NSE index constituent "Industry" -> platform 27-sector taxonomy.
 # Ambiguous broad industries deliberately map to OTHER so we do not guess.
@@ -138,6 +140,94 @@ def build_classification_v5(
         "ambiguous_or_other_industry": int(diagnostics["ambiguous_or_other_industry"]),
         "nse_industry_to_sector": NSE_INDUSTRY_TO_SECTOR,
     }
+    return out, report
+
+
+def apply_screener_verified_overlay(
+    df: pd.DataFrame,
+    verified_file: Path | None = None,
+    *,
+    as_of: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Overlay Screener-verified non-ETF classifications onto v5.
+
+    The verified file is the durable output of Screener.in validation for
+    previously unclassified/OTHER symbols.  Only ``INSTRUMENT_TYPE == STOCK``
+    rows with a non-empty canonical sector are applied; ETFs remain excluded
+    from the sector taxonomy.  Existing v5 rows are updated for the verified
+    symbols, and missing stocks are appended.
+    """
+    as_of = as_of or date.today().isoformat()
+    path = Path(verified_file or SCREENER_VERIFIED_FILE)
+    out = df.copy()
+    out["SYMBOL"] = out["SYMBOL"].astype(str).str.strip().str.upper()
+    report: dict[str, Any] = {
+        "screener_verified_stocks": 0,
+        "screener_verified_updated": 0,
+        "screener_verified_added": 0,
+        "screener_verified_etfs_excluded": 0,
+    }
+    if not path.exists():
+        return out, report
+
+    verified = pd.read_csv(path, dtype=str, keep_default_na=False)
+    verified["SYMBOL"] = verified["SYMBOL"].astype(str).str.strip().str.upper()
+    verified["INSTRUMENT_TYPE"] = verified.get("INSTRUMENT_TYPE", "").astype(str).str.strip().str.upper()
+    verified["SECTOR"] = verified.get("SECTOR", "").astype(str).str.strip().str.upper()
+    verified = verified[
+        (verified["INSTRUMENT_TYPE"] == "STOCK")
+        & (verified["SYMBOL"] != "")
+        & (~verified["SECTOR"].isin({"", "NAN", "UNCLASSIFIED"}))
+    ].drop_duplicates("SYMBOL", keep="last")
+    report["screener_verified_stocks"] = int(len(verified))
+
+    # ETFs are never sector-classified, even if a stale row is present.
+    etf_symbols: set[str] = set()
+    if ETF_REGISTRY_FILE.exists():
+        etf_df = pd.read_csv(ETF_REGISTRY_FILE, usecols=["SYMBOL"], dtype=str)
+        etf_symbols = {
+            str(v).strip().upper() for v in etf_df["SYMBOL"].dropna() if str(v).strip()
+        }
+    if etf_symbols:
+        before = len(out)
+        out = out[~out["SYMBOL"].isin(etf_symbols)].copy()
+        report["screener_verified_etfs_excluded"] = int(before - len(out))
+
+    by_symbol = {row["SYMBOL"]: row for _, row in verified.iterrows()}
+    rows: list[pd.Series] = []
+    existing_symbols = set(out["SYMBOL"])
+    for _, row in out.iterrows():
+        sym = row["SYMBOL"]
+        if sym in by_symbol:
+            vr = by_symbol[sym]
+            row = row.copy()
+            row["COMPANY_NAME"] = str(vr.get("COMPANY_NAME") or row.get("COMPANY_NAME") or sym).strip()
+            row["SECTOR"] = vr["SECTOR"]
+            row["THEME"] = str(vr.get("THEME") or row.get("THEME") or "UNCLASSIFIED").strip() or "UNCLASSIFIED"
+            row["INDUSTRY_NSE"] = str(vr.get("INDUSTRY_SCREENER") or row.get("INDUSTRY_NSE") or "").strip()
+            row["SOURCE"] = "SCREENER_VERIFIED"
+            row["LAST_UPDATED"] = as_of
+            report["screener_verified_updated"] += 1
+        rows.append(row)
+
+    columns = list(out.columns)
+    for _, vr in verified.iterrows():
+        sym = str(vr["SYMBOL"]).strip().upper()
+        if not sym or sym in existing_symbols:
+            continue
+        rows.append(pd.Series({
+            "SYMBOL": sym,
+            "COMPANY_NAME": str(vr.get("COMPANY_NAME") or sym).strip(),
+            "SECTOR": vr["SECTOR"],
+            "THEME": str(vr.get("THEME") or "UNCLASSIFIED").strip() or "UNCLASSIFIED",
+            "INDUSTRY_NSE": str(vr.get("INDUSTRY_SCREENER") or "").strip(),
+            "SOURCE": "SCREENER_VERIFIED",
+            "LAST_UPDATED": as_of,
+        }))
+        existing_symbols.add(sym)
+        report["screener_verified_added"] += 1
+
+    out = pd.DataFrame(rows, columns=columns).drop_duplicates("SYMBOL", keep="first").reset_index(drop=True)
     return out, report
 
 
@@ -246,11 +336,13 @@ def refresh_nifty50_file(nifty_rows: list[dict[str, Any]], *, as_of: str) -> pd.
 
 class ClassificationRefreshEngine:
     def __init__(self, *, v4_file: Path | None = None, v5_file: Path | None = None,
-                 meta_file: Path | None = None, nifty50_file: Path | None = None):
+                 meta_file: Path | None = None, nifty50_file: Path | None = None,
+                 verified_file: Path | None = None):
         self.v4_file = Path(v4_file or V4_FILE)
         self.v5_file = Path(v5_file or V5_FILE)
         self.meta_file = Path(meta_file or META_FILE)
         self.nifty50_file = Path(nifty50_file or NIFTY50_FILE)
+        self.verified_file = Path(verified_file or SCREENER_VERIFIED_FILE)
 
     def run(self) -> bool:
         v4 = pd.read_csv(self.v4_file, low_memory=False)
@@ -261,6 +353,11 @@ class ClassificationRefreshEngine:
         symbol_inds = aggregate_symbol_industries(lists)
         as_of = date.today().isoformat()
         v5, report = build_classification_v5(v4, symbol_inds, as_of=as_of)
+        v5, verified_report = apply_screener_verified_overlay(
+            v5, self.verified_file, as_of=as_of
+        )
+        report.update(verified_report)
+        report["total_symbols"] = int(len(v5))
         _atomic_csv(v5, self.v5_file)
 
         nifty_entry = next((e for e in lists if str(e.get("index", "")).lower() == "nifty 50"), None)

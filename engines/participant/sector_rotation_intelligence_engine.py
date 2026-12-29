@@ -244,19 +244,37 @@ class SectorRotationIntelligenceEngine:
             logger.warning("[6C] Could not load official NIFTY 50 cache: %s", exc)
             return pd.Series(dtype=float)
 
+    @staticmethod
+    def _candidate_price_files(source_dir: Path) -> list[tuple[str, Path]]:
+        """Return canonical year-partitioned bhavcopy CSVs, newest sorted by date.
+
+        Excludes the sibling ``sanity/`` anomaly extracts.  Those files contain
+        only flagged single-symbol rows (e.g. one stock for 2026-12-23); if read
+        as a daily close snapshot they overwrite the full market file and wipe
+        most sector returns to NaN.
+        """
+        if not source_dir.exists():
+            return []
+        candidates: list[tuple[str, Path]] = []
+        for year_dir in sorted(
+            path for path in source_dir.iterdir()
+            if path.is_dir() and path.name.isdigit()
+        ):
+            for path in sorted(year_dir.rglob("*.csv")):
+                date = _date_from_file(path)
+                if date:
+                    candidates.append((date, path))
+        return sorted(candidates, key=lambda item: item[0])
+
     def _build_price_history(
         self, sector_map: dict[str, str], benchmark_symbols: set[str]
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         # Use corporate-action-adjusted bhavcopy so bonus/split ex-dates do not
         # distort 5D/20D returns or the benchmark (e.g. TECHM 1:1 bonus).
         source_dir = cfg.ADJUSTED_EQUITY_DIR if cfg.ADJUSTED_EQUITY_DIR.exists() else cfg.NSE_EQUITY_BHAVCOPY_DIR
-        candidates = []
-        for path in source_dir.rglob("*.csv"):
-            date = _date_from_file(path)
-            if date:
-                candidates.append((date, path))
+        candidates = self._candidate_price_files(source_dir)
         # Include enough history for 20D + rolling prior-rank comparisons.
-        candidates = sorted(candidates, key=lambda item: item[0])[
+        candidates = candidates[
             -(max(PRICE_HISTORY_DAYS, 45) + 1) :
         ]
         frames: dict[str, pd.Series] = {}
@@ -525,8 +543,15 @@ class SectorRotationIntelligenceEngine:
         current["legacy_index_momentum_score"] = current["sector"].map(legacy_price_map)
         # Current price momentum = cross-sectional score of the freshly
         # computed 5D relative return (adjusted prices, official NIFTY 50).
-        price = _cross_sectional_score(pd.to_numeric(current["relative_return_5d"], errors="coerce"))
+        # Keep this rank score for composite ranking, but use the anchored 5D
+        # relative return direction (outperforming vs underperforming NIFTY)
+        # for the rotation quadrant.  A cross-sectional rank centred on its
+        # own median cannot serve as a directional sign: in a broad selloff
+        # the top half still has negative relative return.
+        relative_5d = pd.to_numeric(current["relative_return_5d"], errors="coerce")
+        price = _cross_sectional_score(relative_5d)
         current["price_momentum_score"] = price
+        current["price_direction_5d"] = relative_5d
         fii = pd.to_numeric(current.get("FII_flow_score"), errors="coerce")
         fpi = pd.to_numeric(current["fpi_score"], errors="coerce")
         # Weighted score over AVAILABLE components only (no fillna(0) for
@@ -540,13 +565,14 @@ class SectorRotationIntelligenceEngine:
         )
         current["combined_score"] = (num / den.where(den > 0)).round(2)
         current["rotation_signal"] = [
-            self._legacy_rotation_signal(flow, score) for flow, score in zip(fii, price)
+            self._rotation_signal(flow, direction)
+            for flow, direction in zip(fii, relative_5d)
         ]
         current["capital_flow_alignment"] = [
             "UNKNOWN"
-            if pd.isna(flow) or pd.isna(score)
-            else ("ALIGNED" if (flow > 0) == (score > 0) else "DIVERGENT")
-            for flow, score in zip(fii, price)
+            if pd.isna(flow) or pd.isna(direction)
+            else ("ALIGNED" if (flow > 0) == (direction > 0) else "DIVERGENT")
+            for flow, direction in zip(fii, relative_5d)
         ]
         current["price_rank"] = price.rank(ascending=False, method="min")
         current["combined_rank"] = current["combined_score"].rank(
@@ -761,19 +787,29 @@ class SectorRotationIntelligenceEngine:
         return history.sort_values(["date", "sector"]).reset_index(drop=True)
 
     @staticmethod
-    def _legacy_rotation_signal(flow_score: object, price_score: object) -> str:
-        flow, price = _finite(flow_score), _finite(price_score)
-        if flow is None or price is None:
+    def _rotation_signal(flow_score: object, price_direction: object) -> str:
+        """Classify the flow/price quadrant using anchored price direction.
+
+        ``price_direction`` is the 5D relative return versus the benchmark
+        (positive = outperforming, negative = underperforming), not the
+        median-centred cross-sectional rank score.
+        """
+        flow, direction = _finite(flow_score), _finite(price_direction)
+        if flow is None or direction is None:
             return "NEUTRAL"
-        if flow > 15 and price > 0:
+        if flow > 15 and direction > 0:
             return "STRONG_ACCUMULATION"
-        if flow > 15 and price < 0:
+        if flow > 15 and direction < 0:
             return "EARLY_ROTATION"
-        if flow < -15 and price < 0:
+        if flow < -15 and direction < 0:
             return "DISTRIBUTION"
-        if flow < -15 and price > 0:
+        if flow < -15 and direction > 0:
             return "PRICE_LED"
         return "NEUTRAL"
+
+    # Backward-compatible alias for external callers/tests.  New code must
+    # pass anchored price direction, not a cross-sectional rank score.
+    _legacy_rotation_signal = _rotation_signal
 
     @staticmethod
     def _save_atomic(df: pd.DataFrame, path: Path) -> None:

@@ -6,10 +6,11 @@ GET /api/market/freshness — data load timestamps for all datasets
 
 import math
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from backend.services import data_loader
 from backend.services.cross_layer_intelligence import build_cross_layer_intelligence
+from backend.services.live_indices import KEY_INDICES, get_live_indices_service
 
 router = APIRouter(prefix="/api/market", tags=["market"])
 
@@ -36,6 +37,10 @@ def get_market_regime():
     regime = str(latest.get("Market_Regime", "UNKNOWN"))
     smart_money = _nullable_float(latest.get("Smart_Money_Score"))
     fii_conviction = _nullable_float(latest.get("FII_conviction"), 1)
+    dii_conviction = _nullable_float(latest.get("DII_conviction"), 1)
+    client_conviction = _nullable_float(latest.get("CLIENT_conviction"), 1)
+    retail_score = _nullable_float(latest.get("Retail_Score"))
+    retail_cash_flow = _nullable_float(latest.get("RETAIL_flow_score"))
     data_date = str(latest.get("date", ""))
 
     flows_df = data_loader.get("participant_flows")
@@ -58,6 +63,10 @@ def get_market_regime():
         "regime": regime,
         "smart_money_score": smart_money,
         "fii_conviction_pct": fii_conviction,
+        "dii_conviction_pct": dii_conviction,
+        "client_conviction_pct": client_conviction,
+        "retail_score": retail_score,
+        "retail_cash_flow_score": retail_cash_flow,
         "flow_scores": flow_snapshot,
         "data_date": data_date,
         "data_status": data_status,
@@ -118,21 +127,14 @@ def get_market_context():
     }
 
 
-@router.get("/indices")
-def get_indices_ticker():
-    """Snapshot of key index 30D returns for the ticker tape."""
+def _static_index_snapshot() -> list[dict]:
+    """Stored 30D index returns used outside market hours and as live fallback."""
     df = data_loader.get("index_momentum")
     if df is None or df.empty:
-        return {"indices": [], "count": 0}
+        return []
 
-    KEY = [
-        "NIFTY 50", "NIFTY BANK", "NIFTY IT", "NIFTY PHARMA",
-        "NIFTY AUTO", "NIFTY FMCG", "NIFTY REALTY", "NIFTY METAL",
-        "NIFTY MIDCAP 150", "NIFTY SMALLCAP 100", "NIFTY NEXT 50",
-        "NIFTY INFRASTRUCTURE", "NIFTY MIDCAP 50",
-    ]
     result = []
-    for name in KEY:
+    for name in KEY_INDICES:
         rows = df[df["INDEX_NAME"] == name]
         if rows.empty:
             continue
@@ -144,8 +146,19 @@ def get_indices_ticker():
         except (TypeError, ValueError):
             ret30 = ret365 = mom = 0.0
         result.append({"name": name, "ret_30d": ret30, "ret_365d": ret365, "momentum_score": mom})
+    return result
 
-    return {"indices": result, "count": len(result)}
+
+@router.get("/indices")
+def get_indices_ticker(response: Response):
+    """Key index ticker: live NSE levels in market hours, 30D returns otherwise."""
+    response.headers["Cache-Control"] = "no-store"
+    static_indices = _static_index_snapshot()
+    payload = get_live_indices_service().snapshot(static_indices)
+    if not payload.get("indices"):
+        payload["indices"] = []
+        payload["count"] = 0
+    return payload
 
 
 @router.get("/freshness")

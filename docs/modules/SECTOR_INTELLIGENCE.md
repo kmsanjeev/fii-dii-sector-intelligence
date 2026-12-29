@@ -709,3 +709,22 @@ Which sectors are weakening,
 and identifying opportunities before they become obvious to the broader market.
 
 Sector Intelligence is the first actionable layer of the platform's Capital Flow framework and serves as the bridge between Institutional Intelligence and Theme Intelligence.
+
+
+---
+
+# 2026-12-28 — Sector Rotation & Classification v5 Hardening
+
+- **Sanity-file exclusion bug fixed:** `sector_*` sanity outputs under
+  `sanity/*_sanity.csv` are excluded from rotation inputs; 27/27 sectors restored.
+- **Relative performance axis:** price axis is anchored for cross-sectional relative
+  performance; visible rotation/sector fixes applied.
+- **Classification v5:** canonical `data/reference/company_classification_v5.csv`
+  (3,119 rows) resolves the 816 `OTHER` bucket into 446 stocks + 370 ETFs. Added ETF
+  registry and `sector_capital_flow_engine.py` v5 with ETF exclusion. Evidence:
+  `docs/audits/OTHER_BUCKET_816_SCREENER_VALIDATION_2026-12-28.md`.
+- **Lifecycle grouping preserved intentionally:**
+  `EARLY_ROTATION -> STRONG_ACCUMULATION -> PRICE_LED -> NEUTRAL -> DISTRIBUTION`.
+- **Known limitations:** after the 2026-12-28 participant/sector refresh the sector snapshot is 21/27 NEUTRAL, 4 early rotation, 1 price led, 1 distribution under the +/-15 flow deadband;
+  FII flow is market-level turnover-weighted proxy; composite renormalises missing FPI
+  (15/27 sectors matched).
