@@ -29,6 +29,7 @@ import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
+from urllib.parse import quote
 
 from engines.broker import mcp_broker as mb
 from engines.common.logger import get_logger
@@ -377,10 +378,10 @@ def _parse_kite_candles(payload: Any) -> list[tuple[float, float, float, float, 
     return rows
 
 
-def _fetch_kite(connection: dict, symbol: str, timeframe: str, *, now: Any = None) -> list[tuple]:
+def _fetch_kite(connection: dict, symbol: str, timeframe: str, *, now: Any = None, days: int | None = None) -> list[tuple]:
     token = _kite_instrument_token(connection, symbol)
     interval = KITE_INTERVAL[timeframe]
-    days = TIMEFRAME_DAYS[timeframe]
+    days = int(days) if days else TIMEFRAME_DAYS[timeframe]
     end = _reference_date(now)
     start = end - timedelta(days=days)
     chunks = _chunk_ranges(start, end, KITE_MAX_DAYS[interval])
@@ -534,38 +535,52 @@ def _hdfc_row(item: Any) -> tuple[float, float, float, float, float, float] | No
     return (ts, o, h, l, c, max(0.0, v))
 
 
-def _fetch_hdfc(connection: dict, symbol: str, timeframe: str, *, now: Any = None) -> list[tuple]:
+def _fetch_hdfc(connection: dict, symbol: str, timeframe: str, *, now: Any = None, days: int | None = None) -> list[tuple]:
     _, search_text = mb.call_readonly_tool("hdfc-sky", connection, "search", {"searchTerm": symbol})
     search_payload = _parse_json_text(search_text)
     if search_payload is None:
         raise IntradayUnavailable("HDFC_SEARCH_INVALID", "HDFC Sky scrip search returned invalid JSON.")
     token, exchange = _find_hdfc_token(search_payload, symbol)
     end = _reference_date(now)
-    days = TIMEFRAME_DAYS[timeframe]
+    days = int(days) if days else TIMEFRAME_DAYS[timeframe]
     start = end - timedelta(days=days)
     chunks = _chunk_ranges(start, end, HDFC_CHUNK_DAYS)
     rows: list[tuple] = []
-    for idx, (chunk_start, chunk_end) in enumerate(chunks):
-        _, text = mb.call_readonly_tool(
-            "hdfc-sky", connection, "getCandleData",
-            {
-                "symbol": symbol,
-                "exchange": exchange,
-                "token": str(token),
-                "chartType": "MINUTE",
-                "series": "EQ",
-                "startDate": chunk_start.isoformat(),
-                "endDate": chunk_end.isoformat(),
-            },
-        )
-        payload = _parse_json_text(text)
-        if payload is None:
-            raise IntradayUnavailable("HDFC_HISTORY_INVALID", "HDFC Sky candles returned invalid JSON.")
-        if isinstance(payload, dict) and payload.get("error"):
-            raise IntradayUnavailable("HDFC_HISTORY_ERROR", str(payload.get("error"))[:180])
-        rows.extend(_parse_hdfc_candles(payload))
-        if idx < len(chunks) - 1:
-            time.sleep(HDFC_CHUNK_SLEEP_S)
+    # HDFC getCandleData expects URL-encoded symbols for names containing '&'
+    # (e.g. M&M -> M%26M); raw '&' returns an empty candle set.
+    variants = [symbol]
+    encoded = quote(symbol, safe="")
+    if encoded != symbol:
+        variants.append(encoded)
+    last_error: str | None = None
+    for variant in variants:
+        rows = []
+        for idx, (chunk_start, chunk_end) in enumerate(chunks):
+            _, text = mb.call_readonly_tool(
+                "hdfc-sky", connection, "getCandleData",
+                {
+                    "symbol": variant,
+                    "exchange": exchange,
+                    "token": str(token),
+                    "chartType": "MINUTE",
+                    "series": "EQ",
+                    "startDate": chunk_start.isoformat(),
+                    "endDate": chunk_end.isoformat(),
+                },
+            )
+            payload = _parse_json_text(text)
+            if payload is None:
+                raise IntradayUnavailable("HDFC_HISTORY_INVALID", "HDFC Sky candles returned invalid JSON.")
+            if isinstance(payload, dict) and payload.get("error"):
+                last_error = str(payload.get("error"))[:180]
+                break
+            rows.extend(_parse_hdfc_candles(payload))
+            if idx < len(chunks) - 1:
+                time.sleep(HDFC_CHUNK_SLEEP_S)
+        if rows:
+            break
+    if not rows and last_error:
+        raise IntradayUnavailable("HDFC_HISTORY_ERROR", last_error)
     if not rows:
         raise IntradayUnavailable("HDFC_HISTORY_EMPTY", f"HDFC Sky returned no {timeframe} candles for {symbol}.")
     target_min = TIMEFRAME_MINUTES[timeframe]
@@ -884,7 +899,7 @@ def _extract_candles_generic(payload: Any) -> list[tuple[float, float, float, fl
     return rows
 
 
-def _fetch_indmoney(connection: dict, symbol: str, timeframe: str, *, now: Any = None) -> list[tuple]:
+def _fetch_indmoney(connection: dict, symbol: str, timeframe: str, *, now: Any = None, days: int | None = None) -> list[tuple]:
     tools = mb._oauth_list_tools("indmoney", connection)
     by_name = {str(t.get("name") or ""): t for t in tools if isinstance(t, dict)}
     lookup_tool = by_name.get(INDMONEY_LOOKUP_TOOL)
@@ -903,7 +918,7 @@ def _fetch_indmoney(connection: dict, symbol: str, timeframe: str, *, now: Any =
         raise IntradayUnavailable("INDMONEY_KEY_NOT_FOUND", f"INDmoney instrument key not found for {symbol}.")
 
     today = _reference_date(now)
-    days = TIMEFRAME_DAYS[timeframe]
+    days = int(days) if days else TIMEFRAME_DAYS[timeframe]
     ohlc_args = _guess_ohlc_args(ohlc_tool, ind_key, timeframe, days, today)
     if ohlc_args is None:
         raise IntradayUnavailable("INDMONEY_OHLC_SCHEMA", "INDmoney OHLC tool schema could not be mapped.")
@@ -948,6 +963,7 @@ def fetch_intraday_bars(
     *,
     connections: dict[str, dict] | None = None,
     now: Any = None,
+    days: int | None = None,
 ) -> dict[str, Any]:
     """Fetch intraday candles from the first working connected broker MCP.
 
@@ -975,7 +991,10 @@ def fetch_intraday_bars(
         if fetcher is None:
             continue
         try:
-            rows = fetcher(connection, symbol, timeframe, now=now)
+            if days is None:
+                rows = fetcher(connection, symbol, timeframe, now=now)
+            else:
+                rows = fetcher(connection, symbol, timeframe, now=now, days=days)
             bars = _rows_to_chart_bars(rows)
             if not bars:
                 raise IntradayUnavailable("EMPTY_RESPONSE", f"{provider} returned no usable {timeframe} bars.")

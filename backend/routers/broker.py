@@ -59,6 +59,14 @@ class ProviderResolutionRequest(BaseModel):
 
 class McpConnectRequest(BaseModel):
     ucc: Optional[str] = None
+    short_code: Optional[str] = None
+    label: Optional[str] = None
+    account_id: Optional[str] = None
+
+
+class AccountUpdateRequest(BaseModel):
+    short_code: Optional[str] = None
+    label: Optional[str] = None
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
@@ -269,13 +277,32 @@ def broker_mcp_connect(provider: str, force: bool = False, req: Optional[McpConn
     try:
         key = mcp_broker.validate_provider(provider)
         if key in mcp_broker.OAUTH_PROVIDERS:
+            account_id = (req.account_id if req else None)
+            short_code = (req.short_code if req else None)
+            label = (req.label if req else None)
+            if account_id or short_code or label is not None:
+                return mcp_broker._begin_oauth_connect(
+                    key, force=force, account_id=account_id, short_code=short_code, label=label,
+                )
             return mcp_broker._begin_oauth_connect(key, force=force)
         if key == "hdfc-sky":
+            if req and (req.account_id or req.short_code or req.label is not None):
+                return mcp_broker.begin_hdfc_connect(
+                    force=force, account_id=req.account_id, short_code=req.short_code, label=req.label,
+                )
             return mcp_broker.begin_hdfc_connect(force=force)
         if key == "kotak-neo":
             code = (req.ucc if req and req.ucc else ucc) or ""
+            if req and (req.account_id or req.short_code or req.label is not None):
+                return mcp_broker.begin_kotak_connect(
+                    code, force=force, account_id=req.account_id, short_code=req.short_code, label=req.label,
+                )
             return mcp_broker.begin_kotak_connect(code, force=force)
         if key == "motilal-oswal":
+            if req and (req.account_id or req.short_code or req.label is not None):
+                return mcp_broker.begin_mosl_connect(
+                    force=force, account_id=req.account_id, short_code=req.short_code, label=req.label,
+                )
             return mcp_broker.begin_mosl_connect(force=force)
         raise mcp_broker.MCPBrokerError(
             f"Provider '{key}' does not use an MCP connect flow.", code="MCP_UNSUPPORTED_PROVIDER", status_code=400,
@@ -285,24 +312,32 @@ def broker_mcp_connect(provider: str, force: bool = False, req: Optional[McpConn
 
 
 @router.post("/mcp/hdfc-sky/verify")
-def broker_mcp_hdfc_verify():
+def broker_mcp_hdfc_verify(account_id: Optional[str] = None):
     """Check whether the pending HDFC Sky browser login has completed."""
     try:
+        if account_id:
+            return mcp_broker.verify_hdfc_connection(account_id=account_id)
         return mcp_broker.verify_hdfc_connection()
     except mcp_broker.MCPBrokerError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("/mcp/{provider}/verify")
-def broker_mcp_verify(provider: str):
+def broker_mcp_verify(provider: str, account_id: Optional[str] = None):
     """Check whether a pending login-link MCP login (HDFC Sky / Kotak Neo / Motilal Oswal) completed."""
     try:
         key = mcp_broker.validate_provider(provider)
         if key == "hdfc-sky":
+            if account_id:
+                return mcp_broker.verify_hdfc_connection(account_id=account_id)
             return mcp_broker.verify_hdfc_connection()
         if key == "kotak-neo":
+            if account_id:
+                return mcp_broker.verify_kotak_connection(account_id=account_id)
             return mcp_broker.verify_kotak_connection()
         if key == "motilal-oswal":
+            if account_id:
+                return mcp_broker.verify_mosl_connection(account_id=account_id)
             return mcp_broker.verify_mosl_connection()
         raise mcp_broker.MCPBrokerError(
             f"Provider '{key}' does not use a login-link verification flow.",
@@ -341,6 +376,38 @@ def broker_mcp_disconnect(provider: str):
     try:
         return mcp_broker.disconnect_provider(provider)
     except mcp_broker.MCPBrokerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.patch("/accounts/{account_key}")
+def broker_account_update(account_key: str, req: AccountUpdateRequest):
+    """Rename an account's initials/label without disconnecting or losing snapshots."""
+    try:
+        return mcp_broker.update_account(
+            account_key, short_code=req.short_code, label=req.label,
+        )
+    except mcp_broker.MCPBrokerError as exc:
+        if exc.code == "MCP_ACCOUNT_NOT_FOUND":
+            try:
+                return rest_brokers.update_account(
+                    account_key, short_code=req.short_code, label=req.label,
+                )
+            except mcp_broker.MCPBrokerError as rest_exc:
+                raise HTTPException(status_code=rest_exc.status_code, detail=str(rest_exc)) from rest_exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.delete("/accounts/{account_key}")
+def broker_account_disconnect(account_key: str):
+    """Disconnect one account (MCP or official API) without touching other accounts."""
+    try:
+        return mcp_broker.disconnect_provider(account_key)
+    except mcp_broker.MCPBrokerError as exc:
+        if exc.code == "MCP_UNSUPPORTED_PROVIDER":
+            try:
+                return rest_brokers.disconnect_provider(account_key)
+            except mcp_broker.MCPBrokerError as rest_exc:
+                raise HTTPException(status_code=rest_exc.status_code, detail=str(rest_exc)) from rest_exc
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 

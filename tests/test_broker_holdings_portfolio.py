@@ -77,6 +77,20 @@ def test_normalize_holdings_includes_hdfc_net_holding_quantity():
     assert acc.pnl == round(28 * (1048.8 - 1832.02), 2)
 
 
+def test_normalize_holdings_includes_hdfc_mtf_pms_quantity_rows():
+    from engines.broker import mcp_broker
+
+    rows = [
+        {"symbol": "GABRIEL", "exchange": "NSE", "quantity": 0, "free_quantity": 0,
+         "pledge_quantity": 0, "net_holding_quantity": 0, "pms_quantity": 33,
+         "actual_buy_avg": 1550.55, "buy_avg": 1550.55, "ltp": 1465.5},
+    ]
+    holdings = mcp_broker.normalize_holdings(rows)
+    assert [(h.symbol, h.qty) for h in holdings] == [("GABRIEL", 33)]
+    assert holdings[0].avg_cost == 1550.55
+    assert holdings[0].current_value == round(33 * 1465.5, 2)
+
+
 def test_hdfc_holdings_retry_on_null_payload(monkeypatch):
     from engines.broker import mcp_broker
 
@@ -108,8 +122,10 @@ def test_hdfc_positions_normalization_handles_fno_and_short(monkeypatch):
     from engines.broker import mcp_broker
 
     def fake_call(conn, tool, args=None):
-        assert tool == "fetchPositions"
-        if args.get("type") == "historical":
+        assert tool in {"fetchPositions", "fetchHoldings"}
+        if tool == "fetchHoldings":
+            payload = {"status": "success", "message": "", "data": {"holdings": []}}
+        elif args.get("type") == "historical":
             payload = {"status": "success", "message": "", "data": [
                 {"symbol": "NIFTY26DECFUT", "exchange": "NFO", "product": "NRML", "segment": "Derivatives",
                  "net_quantity": 50, "average_price": 24000.0, "ltp": 24100.0, "multiplier": 50},
@@ -131,6 +147,29 @@ def test_hdfc_positions_normalization_handles_fno_and_short(monkeypatch):
     ] == [
         ("NIFTY26DECFUT", "NFO", "NRML", "Derivatives", 50, 24000.0, 24100.0, 250000.0),
         ("YESBANK", "NSE", "MIS", "Capital", -10, 20.5, 19.5, 10.0),
+    ]
+
+
+def test_hdfc_positions_include_mtf_holdings_rows(monkeypatch):
+    from engines.broker import mcp_broker
+
+    def fake_call(conn, tool, args=None):
+        if tool == "fetchHoldings":
+            payload = {"status": "success", "message": "", "data": {"holdings": [
+                {"symbol": "TEJASNET", "exchange": "NSE", "quantity": 78, "net_holding_quantity": 78,
+                 "pms_quantity": 78, "buy_avg": 636.58, "ltp": 386.5},
+                {"symbol": "GABRIEL", "exchange": "NSE", "quantity": 0, "net_holding_quantity": 0,
+                 "pms_quantity": 33, "actual_buy_avg": 1550.55, "buy_avg": 1550.55, "ltp": 1465.5},
+            ]}}
+        else:
+            payload = {"status": "success", "message": "", "data": []}
+        result = {"content": [{"type": "text", "text": json.dumps(payload)}]}
+        return result, mcp_broker.result_text(result)
+
+    monkeypatch.setattr(mcp_broker, "_hdfc_call", fake_call)
+    positions = mcp_broker._hdfc_positions({"provider": "hdfc-sky", "session_id": "s"})
+    assert [(p.symbol, p.product, p.segment, p.qty, p.avg_cost) for p in positions] == [
+        ("GABRIEL", "MTF", "MTF", 33, 1550.55),
     ]
 
 

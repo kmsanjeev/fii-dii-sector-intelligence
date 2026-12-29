@@ -1,6 +1,6 @@
-# Top-12 Indian Broker Integrations (Settings)
+# Top-12 Indian Broker Integrations (Settings → Broker Integration)
 
-Settings → Brokers & Platform pre-lists the top 12 Indian broking firms A–Z.
+**Updated 2026-12-28.** Settings → Broker Integration pre-lists the top 12 Indian broking firms A–Z.
 Every row now has an official read-only integration except SBIcap Securities, which has no
 public API or MCP and remains CSV-import only. No community wrapper is used anywhere.
 
@@ -17,7 +17,7 @@ public API or MCP and remains CSV-import only. No community wrapper is used anyw
 | 7 | Kotak Securities (Kotak Securities Ltd.) | `kotak-neo` | Kotak Neo MCP (`neo.kotaksecurities.com/mcp-server/mcp`) | 5-char UCC → `get_login` link → QR scan in Kotak Neo app → `validate_login` | `get_holdings`, `get_positions` | Static allowlist; `get_logout` blocked; server exposes no order tools |
 | 8 | Motilal Oswal (Motilal Oswal Financial Services Ltd.) | `motilal-oswal` | MO MCP (`mcp.motilaloswal.com/mcp/`, `mosl-openapi-mcp-server`) | `initiate_login` link → browser login → `check_auth_status` | `mosl_get_holdings`, `mosl_get_positions`, `mosl_get_tradebook` | Strict static allowlist; `mosl_place_order`, `mosl_modify_order`, `mosl_cancel_order`, `mosl_position_conversion`, `mosl_logout` blocked |
 | 9 | Paytm Money (Paytm Money Ltd.) | `paytm-money` | Paytm Money Open API (`developer.paytmmoney.com`) — no official MCP exists | API key + API secret + request token → `POST /accounts/v2/gettoken` (secret/request token discarded; daily JWT) | `GET /holdings/v1/get-user-holdings-data`, `GET /data/v1/position` | Read-only GETs only; only issued JWTs + API key stored encrypted |
-| 10 | SBIcap Securities (SBIcap Securities Ltd.) | — | None (no public API or MCP published) | — | Portfolio → Ledger CSV upload | CSV import only |
+| 10 | SBIcap Securities (SBIcap Securities Ltd.) | — | None (no public API or MCP published) | — | Portfolio → Dashboard → Open manual ledger CSV upload | CSV import only |
 | 11 | Upstox (Upstox Securities Pvt. Ltd.) | `upstox` | Upstox MCP (`mcp.upstox.com`) | OAuth 2.1 + PKCE + refresh; daily re-authorization | Dynamic discovery (`holdings`, `positions`) | Server is read-only by design; mutating-name guard also applied |
 | 12 | Zerodha (Zerodha Broking Ltd.) | `zerodha-kite` | Kite MCP (`mcp.kite.trade`) | OAuth 2.1 + PKCE | `portfolio(mode=holdings|positions)` | tool + mode allowlist; order/GTT/alert mutations blocked |
 
@@ -71,7 +71,7 @@ available for reconnects. If port 52155 is occupied, connect returns a clear 409
 - Official APIs (`Angel One`, `ICICI Securities`, `Paytm Money`): credential form with
   password-type inputs for secrets, one-shot connect, never displays secrets again, and
   Reconnect/Disconnect once connected.
-- SBIcap Securities: `CSV IMPORT ONLY` badge with an **Import CSV** link to `/portfolio`.
+- SBIcap Securities: `CSV IMPORT ONLY` badge with an **Import CSV** link to `/portfolio` (manual ledger fallback opened from Portfolio Dashboard).
 
 ## Verification (2026-12-26)
 
@@ -91,6 +91,30 @@ available for reconnects. If port 52155 is occupied, connect returns a clear 409
   tools; order tools identified and blocked), Kotak Neo MCP initialize/tools-list (13 tools).
   Actual account login/sync requires the owner's broker credentials and was not attempted.
 
+
+## Multi-account rollout (2026-12-28)
+
+- **Every provider now supports multiple accounts:** the 8 official read-only MCP providers
+  and the 3 official read-only Open API providers use an account-keyed store. SBIcap remains
+  CSV-only.
+- **Identity:** immutable `account_key` (`provider` for primary/legacy account,
+  `provider-<SHORTCODE>` for additional accounts), mutable `short_code` (2-6 uppercase
+  letters/numbers, unique per broker) and optional `label`. Primary accounts keep provider
+  keys (`dhan`, `hdfc-sky`, `angel-one`) for compatibility.
+- **Connect flows:** connect endpoints accept `short_code`/`account_id`; initial login of a
+  new account requires initials in Settings; additional-account UI shows an
+  Incognito/Private-window warning + copyable login link (no auto `window.open` on normal
+  browser). Pending retries reuse pending state and issue a fresh link. Duplicate initials are
+  blocked only against committed accounts.
+- **Account operations:** `GET /api/broker/status` returns account-keyed `accounts[]` plus
+  aggregated provider summaries; `PATCH /api/broker/accounts/{account_key}` renames
+  initials/label; `DELETE /api/broker/accounts/{account_key}` disconnects one account.
+- **Snapshots & sync:** `broker_holdings_<account_key>.csv` / `broker_positions_<account_key>.csv`;
+  combined CSVs include account key in `broker`; sync reports `provider`/`account_key`/`short_code`;
+  `/api/portfolio` returns a book per connected account.
+- **Live state (2026-12-28):** Dhan `PD` 184 holdings, Dhan `SKHUF` 42 holdings, HDFC Sky
+  `MAIN` 83 holdings / 27 MTF.
+
 ## Caveats
 
 - Groww / Upstox / INDmoney / Kotak / Motilal tool names/schemas are live-discovered after
@@ -104,4 +128,4 @@ available for reconnects. If port 52155 is occupied, connect returns a clear 409
   browser (current local/dev deployment).
 - Angel One / ICICI / Paytm Money day sessions require reconnecting after midnight IST.
 - SBIcap Securities cannot be connected programmatically until it publishes an official
-  API/MCP; CSV upload through Portfolio → Ledger remains available.
+  API/MCP; CSV upload through Portfolio → Dashboard → Open manual ledger remains available.

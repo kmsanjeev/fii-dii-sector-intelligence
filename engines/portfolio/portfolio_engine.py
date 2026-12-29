@@ -50,15 +50,66 @@ def broker_positions_snapshot_path(provider: str) -> Path:
 # Intelligence sources (read-only -- G-D-01)
 BULL_RUN_CSV   = cfg.INTELLIGENCE_DIR / "bull_run_probability.csv"
 ML_SCORES_CSV  = cfg.INTELLIGENCE_DIR / "ml_bull_run_scores.csv"
+ML_SCORES_COMBINED_CSV = cfg.INTELLIGENCE_DIR / "ml_scores_combined.csv"
 ANN_CSV        = cfg.INTELLIGENCE_DIR / "company_announcements.csv"
 CONFIDENCE_CSV = cfg.INTELLIGENCE_DIR / "corporate_confidence_scores.csv"
 ROTATION_CSV   = cfg.INTELLIGENCE_DIR / "sector_rotation_intelligence.csv"
+KEY_LEVELS_CSV = cfg.INTELLIGENCE_DIR / "key_levels.csv"
+CLASSIFICATION_CSV = cfg.DATA_DIR / "reference" / "company_classification_v5.csv"
 
 TRANSACTION_COLS = ["date", "symbol", "action", "qty", "price", "notes"]
 POSITION_COLS    = ["symbol", "qty", "avg_cost", "invested", "first_bought", "last_action_date"]
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
+
+# company_announcements.csv is ~110 MB / ~470k rows.  Re-reading and parsing it
+# for every broker overlay made /api/portfolio take 20-60s (longer than the
+# frontend's 15s timeout), so Sync appeared to do nothing.  Cache the 30-day
+# symbol aggregate keyed by file mtime/size and use PyArrow when available.
+_ANN_CACHE: dict[tuple[str, int, int, str], pd.DataFrame] = {}
+
+
+def _announcement_scores_30d(cut30: pd.Timestamp) -> pd.DataFrame:
+    if not ANN_CSV.exists():
+        return pd.DataFrame(columns=["symbol", "ann_score_30d"])
+    stat = ANN_CSV.stat()
+    cutoff_key = cut30.strftime("%Y-%m-%d")
+    cache_key = (str(ANN_CSV), stat.st_mtime_ns, stat.st_size, cutoff_key)
+    cached = _ANN_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        import pyarrow.csv as pcsv
+
+        table = pcsv.read_csv(
+            str(ANN_CSV),
+            convert_options=pcsv.ConvertOptions(
+                include_columns=["symbol", "date", "signal_score"]
+            ),
+        )
+        ann = table.to_pandas()
+    except Exception:  # noqa: BLE001 - fall back to pandas if pyarrow unavailable
+        ann = pd.read_csv(
+            ANN_CSV, usecols=["symbol", "date", "signal_score"], dtype=str
+        )
+
+    ann["date"] = pd.to_datetime(ann["date"], errors="coerce")
+    ann["signal_score"] = pd.to_numeric(ann["signal_score"], errors="coerce").fillna(0)
+    ann["symbol"] = ann["symbol"].astype(str).str.strip().str.upper()
+    s30 = (
+        ann[ann["date"] >= cut30]
+        .groupby("symbol")["signal_score"]
+        .sum()
+        .rename("ann_score_30d")
+        .reset_index()
+    )
+    if len(_ANN_CACHE) > 8:
+        _ANN_CACHE.clear()
+    _ANN_CACHE[cache_key] = s30
+    return s30
+
 
 def _atomic_save(df: pd.DataFrame, path: Path) -> None:
     tmp = path.with_suffix(".tmp.csv")
@@ -442,24 +493,52 @@ def overlay_intelligence(positions: pd.DataFrame, broker_ltps: dict[str, float] 
     else:
         df[["sector", "bull_run_label", "bull_run_score", "intel_as_of"]] = None
 
-    # ML scores
+    # Sector fallback from canonical classification (covers REITs/InvITs and
+    # any symbol absent from an intelligence snapshot).
+    if "sector" not in df.columns:
+        df["sector"] = None
+    if CLASSIFICATION_CSV.exists():
+        try:
+            cls = pd.read_csv(CLASSIFICATION_CSV, usecols=["SYMBOL", "SECTOR"])
+            cls["SYMBOL"] = cls["SYMBOL"].astype(str).str.strip().str.upper()
+            cls_map = dict(zip(cls["SYMBOL"], cls["SECTOR"].astype(str)))
+            missing = (
+                df["sector"].isna()
+                | df["sector"].astype(str).str.strip().isin(["", "nan", "None"])
+            )
+            df.loc[missing, "sector"] = df.loc[missing, "symbol"].map(cls_map)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[Portfolio] Classification sector fallback failed: %s", exc)
+
+    # ML scores: canonical combined scores override the legacy snapshot; the
+    # legacy file still supplies ml_label where available.
+    score_map: dict[str, float] = {}
+    label_map: dict[str, str] = {}
     if ML_SCORES_CSV.exists():
-        ml = pd.read_csv(ML_SCORES_CSV, usecols=["symbol", "ml_bull_run_score", "ml_label"])
-        ml["symbol"] = ml["symbol"].str.strip().str.upper()
-        df = df.merge(ml, on="symbol", how="left")
-    else:
-        df[["ml_bull_run_score", "ml_label"]] = None
+        try:
+            legacy_ml = pd.read_csv(ML_SCORES_CSV, usecols=["symbol", "ml_bull_run_score", "ml_label"])
+            legacy_ml["symbol"] = legacy_ml["symbol"].astype(str).str.strip().str.upper()
+            legacy_scores = pd.to_numeric(legacy_ml["ml_bull_run_score"], errors="coerce")
+            score_map.update(zip(legacy_ml["symbol"], legacy_scores))
+            label_map.update(zip(legacy_ml["symbol"], legacy_ml["ml_label"]))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[Portfolio] Legacy ML overlay failed: %s", exc)
+    if ML_SCORES_COMBINED_CSV.exists():
+        try:
+            live_ml = pd.read_csv(ML_SCORES_COMBINED_CSV, usecols=["symbol", "ml_bull_run_score"])
+            live_ml["symbol"] = live_ml["symbol"].astype(str).str.strip().str.upper()
+            live_scores = pd.to_numeric(live_ml["ml_bull_run_score"], errors="coerce")
+            for sym, val in zip(live_ml["symbol"], live_scores):
+                if pd.notna(val):
+                    score_map[sym] = float(val)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[Portfolio] Combined ML overlay failed: %s", exc)
+    df["ml_bull_run_score"] = df["symbol"].map(score_map)
+    df["ml_label"] = df["symbol"].map(label_map)
 
     # Announcement score (30-day rolling sum of signal_score)
     if ANN_CSV.exists():
-        ann = pd.read_csv(ANN_CSV, usecols=["symbol", "date", "signal_score"], dtype=str)
-        ann["date"]         = pd.to_datetime(ann["date"], errors="coerce")
-        ann["signal_score"] = pd.to_numeric(ann["signal_score"], errors="coerce").fillna(0)
-        ann["symbol"]       = ann["symbol"].str.strip().str.upper()
-        cut30 = pd.Timestamp.now() - pd.Timedelta(days=30)
-        s30 = (ann[ann["date"] >= cut30]
-               .groupby("symbol")["signal_score"].sum()
-               .rename("ann_score_30d").reset_index())
+        s30 = _announcement_scores_30d(pd.Timestamp.now() - pd.Timedelta(days=30))
         df = df.merge(s30, on="symbol", how="left")
     else:
         df["ann_score_30d"] = None
@@ -480,12 +559,31 @@ def overlay_intelligence(positions: pd.DataFrame, broker_ltps: dict[str, float] 
     else:
         df["rotation_signal"] = None
 
+    # Long stop-loss / ATR targets from Key Levels (Phase KL)
+    if KEY_LEVELS_CSV.exists():
+        try:
+            kl = pd.read_csv(
+                KEY_LEVELS_CSV,
+                usecols=["symbol", "stop_loss", "target_1atr", "target_2atr"],
+            )
+            kl["symbol"] = kl["symbol"].astype(str).str.strip().str.upper()
+            df = df.merge(kl.drop_duplicates("symbol"), on="symbol", how="left")
+        except Exception as exc:  # noqa: BLE001 - additive overlay must not break portfolio
+            logger.warning("[Portfolio] Key-levels overlay failed: %s", exc)
+            for col in ("stop_loss", "target_1atr", "target_2atr"):
+                if col not in df.columns:
+                    df[col] = None
+    else:
+        for col in ("stop_loss", "target_1atr", "target_2atr"):
+            df[col] = None
+
     # Key signal (one-liner for UI)
     df["key_signal"] = df.apply(_key_signal, axis=1)
 
     # Round numeric outputs
     for col in ["ltp", "current_value", "unrealized_pnl", "avg_cost", "invested",
-                "bull_run_score", "ml_bull_run_score", "ann_score_30d", "corp_confidence"]:
+                "bull_run_score", "ml_bull_run_score", "ann_score_30d", "corp_confidence",
+                "stop_loss", "target_1atr", "target_2atr"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").round(2)
 
@@ -633,13 +731,23 @@ def _load_positions_snapshot(provider: str) -> pd.DataFrame:
     return df
 
 
-def broker_portfolio(provider: str, display_name: str = "", active: bool = False) -> dict:
-    """One broker's synced holdings with intelligence overlay + its open positions.
+def broker_portfolio(
+    provider: str,
+    display_name: str = "",
+    active: bool = False,
+    *,
+    account_key: str | None = None,
+    short_code: str | None = None,
+    label: str | None = None,
+) -> dict:
+    """One broker account's synced holdings with intelligence overlay + open positions.
 
-    Holdings from this broker are kept separate from other brokers (tabs on the
-    Portfolio page) and from the manual transaction ledger.
+    ``provider`` is the broker id (e.g. ``dhan``) used by UI branding; the
+    snapshot files are keyed by ``account_key`` so multiple accounts at the same
+    broker stay separate.
     """
-    snap = load_broker_snapshot(provider)
+    storage_key = account_key or provider
+    snap = load_broker_snapshot(storage_key)
     positions = _positions_to_frame(_snapshot_positions_rows(snap))
     ltp_map: dict[str, float] = {}
     if not snap.empty and "ltp" in snap.columns:
@@ -653,10 +761,13 @@ def broker_portfolio(provider: str, display_name: str = "", active: bool = False
     intel = overlay_intelligence(positions, broker_ltps=ltp_map) if not positions.empty else pd.DataFrame(columns=POSITION_COLS)
     records = json.loads(intel.to_json(orient="records")) if not intel.empty else []
     analytics = json_safe(compute_analytics(intel)) if not intel.empty else json_safe(compute_analytics(pd.DataFrame()))
-    pos_df = _load_positions_snapshot(provider)
+    pos_df = _load_positions_snapshot(storage_key)
     open_positions = json.loads(pos_df.to_json(orient="records")) if not pos_df.empty else []
     return {
         "provider": provider,
+        "account_key": storage_key,
+        "short_code": short_code,
+        "label": label,
         "display_name": display_name or provider,
         "active": active,
         "holdings_count": len(records),

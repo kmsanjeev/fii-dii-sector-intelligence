@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, getApiErrorDetail } from '../api/client'
-import { brokerLetter, brokerShort, formatInr, formatSignedInr } from '../format'
+import { brokerShort, formatInr, formatSignedInr } from '../format'
+import { BrokerLogo } from '../components/BrokerLogo'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -23,7 +24,11 @@ type Position = {
   corp_confidence:     number | null
   rotation_signal:     string | null
   key_signal:          string | null
+  stop_loss:           number | null
+  target_1atr:         number | null
+  target_2atr:         number | null
   first_bought:        string | null
+  product?:            string | null
 }
 
 type SectorConc = { sector: string; value: number; pct: number }
@@ -54,6 +59,9 @@ type BrokerPositionRow = {
 
 type BrokerPortfolio = {
   provider:        string
+  account_key?:    string | null
+  short_code?:     string | null
+  label?:          string | null
   display_name?:   string
   active?:         boolean
   holdings_count:  number
@@ -169,7 +177,9 @@ function failureStatus(err: unknown): number | undefined {
 
 async function fetchPortfolio(): Promise<Portfolio> {
   try {
-    return (await api.get<Portfolio>('/portfolio')).data
+    // Portfolio overlays broker snapshots + announcement history; allow more
+    // than the default 15s timeout on the first cold request.
+    return (await api.get<Portfolio>('/portfolio', { timeout: 60_000 })).data
   } catch (err) {
     throw new Error(getApiErrorDetail(err, 'Failed to load portfolio'))
   }
@@ -225,6 +235,8 @@ type BrokerConnectionStatus = {
 
 type SyncProviderResult = {
   provider:        string
+  account_key?:    string | null
+  short_code?:     string | null
   display_name?:   string
   status:          string
   holdings_count:  number
@@ -272,16 +284,24 @@ function BrokerSyncBar() {
     onSuccess: (result) => {
       const rows = result.providers ?? []
       const failed = rows.filter(r => r.status !== 'DONE')
+      const rowLabel = (r: SyncProviderResult) =>
+        `${brokerShort(r.provider)}${r.short_code ? ` · ${r.short_code}` : ''}`
+      const hasAccountLabels = rows.some(r => !!r.short_code || !!(r.account_key && r.account_key !== r.provider))
+      const scopeWord = hasAccountLabels ? 'accounts' : 'brokers'
       const base = rows.length > 1
-        ? `Synced ${result.holdings_count ?? 0} holdings across ${rows.length} brokers (${rows.map(r => `${brokerShort(r.provider)} ${r.holdings_count}`).join(' · ')}) + ${result.trades_imported ?? 0} trades imported.`
+        ? `Synced ${result.holdings_count ?? 0} holdings across ${rows.length} ${scopeWord} (${rows.map(r => `${rowLabel(r)} ${r.holdings_count}`).join(' · ')}) + ${result.trades_imported ?? 0} trades imported.`
         : `Synced ${result.holdings_count ?? 0} holdings + ${result.trades_imported ?? 0} trades imported.`
       const text = failed.length
-        ? `${base} Warnings: ${failed.map(f => `${brokerShort(f.provider)}: ${f.error ?? 'error'}`).join('; ')}`
+        ? `${base} Warnings: ${failed.map(f => `${rowLabel(f)}: ${f.error ?? 'error'}`).join('; ')}`
         : base
       setMsg({ text, ok: failed.length === 0 })
       qc.invalidateQueries({ queryKey: ['portfolio'] })
       qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
       qc.invalidateQueries({ queryKey: ['broker-status'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_risk'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_stress'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_factors'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_mc'] })
     },
     onError: (err: Error) => setMsg({ text: err.message, ok: false }),
   })
@@ -446,6 +466,100 @@ const dangerBtn: React.CSSProperties = {
 
 // ── Book tables ───────────────────────────────────────────────────────────────
 
+function ProductBadge({ product }: { product?: string | null }) {
+  const raw = (product || 'Cash').trim()
+  const isMtf = /MTF/i.test(raw)
+  const tone = isMtf
+    ? { border: '#F59E0B55', background: '#F59E0B18', color: '#F59E0B' }
+    : { border: '#33415588', background: '#1E293B66', color: '#94A3B8' }
+  return (
+    <span style={{
+      display: 'inline-block', padding: '1px 6px', borderRadius: 3,
+      border: `1px solid ${tone.border}`, background: tone.background,
+      color: tone.color, fontSize: 9, fontWeight: 700, lineHeight: 1.5,
+    }}>
+      {isMtf ? 'MTF' : raw}
+    </span>
+  )
+}
+
+type PositionSortKey =
+  | 'symbol' | 'product' | 'qty' | 'avg_cost' | 'ltp' | 'invested' | 'current_value'
+  | 'unrealized_pnl' | 'bull_run_label' | 'bull_run_score' | 'ml_bull_run_score'
+  | 'sector' | 'key_signal' | 'stop_loss' | 'target_1atr' | 'target_2atr'
+
+type SortState = { key: PositionSortKey; dir: 'asc' | 'desc' }
+
+function positionSortValue(p: Position, key: PositionSortKey): string | number | null {
+  switch (key) {
+    case 'symbol':             return p.symbol
+    case 'product':            return p.product ?? 'Cash'
+    case 'qty':                return p.qty
+    case 'avg_cost':           return p.avg_cost
+    case 'ltp':                return p.ltp
+    case 'invested':           return p.invested
+    case 'current_value':      return p.current_value
+    case 'unrealized_pnl':     return p.unrealized_pnl
+    case 'bull_run_label':     return p.bull_run_label
+    case 'bull_run_score':     return p.bull_run_score
+    case 'ml_bull_run_score':  return p.ml_bull_run_score
+    case 'sector':             return p.sector
+    case 'key_signal':         return p.key_signal
+    case 'stop_loss':          return p.stop_loss
+    case 'target_1atr':        return p.target_1atr
+    case 'target_2atr':        return p.target_2atr
+  }
+}
+
+function makePositionComparator(sort: SortState) {
+  const dir = sort.dir === 'asc' ? 1 : -1
+  return (a: Position, b: Position) => {
+    const av = positionSortValue(a, sort.key)
+    const bv = positionSortValue(b, sort.key)
+    if (av == null && bv == null) return a.symbol.localeCompare(b.symbol)
+    if (av == null) return 1
+    if (bv == null) return -1
+    let cmp: number
+    if (typeof av === 'number' && typeof bv === 'number') {
+      cmp = av - bv
+    } else {
+      cmp = String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' })
+    }
+    if (cmp === 0) return a.symbol.localeCompare(b.symbol)
+    return cmp * dir
+  }
+}
+
+function SortableTh({
+  label, sortKey, sort, onSort, align, style,
+}: {
+  label: string
+  sortKey: PositionSortKey
+  sort: SortState
+  onSort: (key: PositionSortKey) => void
+  align?: 'left' | 'right' | 'center'
+  style?: React.CSSProperties
+}) {
+  const active = sort.key === sortKey
+  const arrow = active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''
+  return (
+    <th
+      onClick={() => onSort(sortKey)}
+      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      title={`Sort by ${label}`}
+      style={{
+        ...style,
+        textAlign: align ?? 'left',
+        cursor: 'pointer',
+        userSelect: 'none',
+        color: active ? '#E2E8F0' : undefined,
+      }}
+    >
+      {label}{arrow}
+    </th>
+  )
+}
+
 function PortfolioPositionsTable({
   rows, showInvested = false, showRemove = false, delSym = null,
   onAskDelete, onConfirmDelete, onCancelDelete, deleting = false,
@@ -459,33 +573,48 @@ function PortfolioPositionsTable({
   onCancelDelete?: () => void
   deleting?: boolean
 }) {
-  const sorted = rows.slice().sort((a, b) =>
-    (b.current_value ?? b.invested ?? 0) - (a.current_value ?? a.invested ?? 0))
+  const [sort, setSort] = useState<SortState>({ key: 'current_value', dir: 'desc' })
+  const toggleSort = (key: PositionSortKey) => {
+    setSort(prev => {
+      if (prev.key === key) return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      const asc = key === 'symbol' || key === 'product' || key === 'sector' || key === 'bull_run_label' || key === 'key_signal'
+      return { key, dir: asc ? 'asc' : 'desc' }
+    })
+  }
+  const sorted = rows.slice().sort(makePositionComparator(sort))
+  const sortProps = { sort, onSort: toggleSort }
   return (
     <div style={{ overflowX: 'auto', maxHeight: '56vh', overflowY: 'auto' }}>
-      <table className="cf-table" style={{ minWidth: showInvested ? 1060 : 960 }}>
+      <table className="cf-table" style={{ minWidth: showInvested ? 1360 : 1260 }}>
         <thead>
           <tr>
-            <th>Symbol</th>
-            <th style={{ textAlign: 'right' }}>Qty</th>
-            <th style={{ textAlign: 'right' }}>Avg Cost</th>
-            <th style={{ textAlign: 'right' }}>LTP</th>
-            {showInvested && <th style={{ textAlign: 'right' }}>Invested</th>}
-            <th style={{ textAlign: 'right' }}>Value</th>
-            <th style={{ textAlign: 'right' }}>P&amp;L</th>
-            <th style={{ textAlign: 'center' }}>Label</th>
-            <th style={{ textAlign: 'right' }}>Score</th>
-            <th style={{ textAlign: 'right' }}>ML</th>
-            <th>Sector</th>
-            <th>Signal</th>
+            <SortableTh label="Symbol" sortKey="symbol" {...sortProps} />
+            <SortableTh label="Product" sortKey="product" align="center" {...sortProps} />
+            <SortableTh label="Qty" sortKey="qty" align="right" {...sortProps} />
+            <SortableTh label="Avg Cost" sortKey="avg_cost" align="right" {...sortProps} />
+            <SortableTh label="LTP" sortKey="ltp" align="right" {...sortProps} />
+            {showInvested && <SortableTh label="Invested" sortKey="invested" align="right" {...sortProps} />}
+            <SortableTh label="Value" sortKey="current_value" align="right" {...sortProps} />
+            <SortableTh label="P&L" sortKey="unrealized_pnl" align="right" {...sortProps} />
+            <SortableTh label="Long SL" sortKey="stop_loss" align="right" {...sortProps} />
+            <SortableTh label="Target 1" sortKey="target_1atr" align="right" {...sortProps} />
+            <SortableTh label="Target 2" sortKey="target_2atr" align="right" {...sortProps} />
+            <SortableTh label="Label" sortKey="bull_run_label" align="center" {...sortProps} />
+            <SortableTh label="Score" sortKey="bull_run_score" align="right" {...sortProps} />
+            <SortableTh label="ML" sortKey="ml_bull_run_score" align="right" {...sortProps} />
+            <SortableTh label="Sector" sortKey="sector" {...sortProps} />
+            <SortableTh label="Signal" sortKey="key_signal" {...sortProps} />
             {showRemove && <th />}
           </tr>
         </thead>
         <tbody>
-          {sorted.map(p => (
-            <tr key={p.symbol}>
+          {sorted.map((p, idx) => (
+            <tr key={`${p.symbol}-${p.product ?? 'Cash'}-${idx}`}>
               <td>
                 <a className="cf-symbol" href={`/stocks/${p.symbol}`}>{p.symbol}</a>
+              </td>
+              <td style={{ textAlign: 'center' }}>
+                <ProductBadge product={p.product} />
               </td>
               <td className="cf-num" style={{ textAlign: 'right', color: '#CBD5E1' }}>{p.qty}</td>
               <td className="cf-num" style={{ textAlign: 'right', color: '#94A3B8' }}>
@@ -505,6 +634,20 @@ function PortfolioPositionsTable({
               <td style={{ textAlign: 'right' }}>
                 <PnlCell val={p.unrealized_pnl} pct={p.unrealized_pnl_pct} />
               </td>
+              {([
+                { key: 'sl' as const, val: p.stop_loss, color: '#F97316', tip: 'Long stop loss from key levels' },
+                { key: 't1' as const, val: p.target_1atr, color: '#22C55E', tip: '1 ATR target from key levels' },
+                { key: 't2' as const, val: p.target_2atr, color: '#22C55E', tip: '2 ATR target from key levels' },
+              ]).map(({ key, val, color, tip }) => (
+                <td
+                  key={key}
+                  className="cf-num"
+                  title={tip}
+                  style={{ textAlign: 'right', color: val != null ? color : '#334155', whiteSpace: 'nowrap' }}
+                >
+                  {val != null ? `₹${val.toFixed(2)}` : '--'}
+                </td>
+              ))}
               <td style={{ textAlign: 'center' }}>
                 <LabelBadge label={p.bull_run_label} />
               </td>
@@ -547,11 +690,74 @@ function PortfolioPositionsTable({
   )
 }
 
-function BrokerPositionsTable({ rows }: { rows: BrokerPositionRow[] }) {
+function isMtfPosition(p: BrokerPositionRow): boolean {
+  const tokens = [p.product, p.segment].map(v => String(v ?? '').toUpperCase())
+  return tokens.some(t => t.includes('MTF'))
+}
+
+function positionMix(rows: BrokerPositionRow[]): string {
+  const mtf = rows.filter(isMtfPosition).length
+  const fno = rows.length - mtf
+  return [mtf ? `${mtf} MTF` : '', fno ? `${fno} F&O` : ''].filter(Boolean).join(' · ')
+}
+
+function buildUnifiedHoldings(holdings: Position[], openPositions: BrokerPositionRow[]) {
+  const mtfPositions = openPositions.filter(isMtfPosition)
+  const usedMtf = new Set<BrokerPositionRow>()
+  const rows: Position[] = holdings.map(h => {
+    const match = mtfPositions.find(p => (
+      !usedMtf.has(p)
+      && p.symbol.toUpperCase() === h.symbol.toUpperCase()
+      && Math.abs((Number(p.qty) || 0) - (Number(h.qty) || 0)) < 1e-6
+      && Math.abs((Number(p.avg_cost) || 0) - (Number(h.avg_cost) || 0)) < 0.01
+    ))
+    if (match) {
+      usedMtf.add(match)
+      return { ...h, product: 'MTF' }
+    }
+    return { ...h, product: 'Cash' }
+  })
+
+  // MTF positions not already represented by an identical holding row are
+  // added so no broker's financed position is dropped from the unified book.
+  for (const p of mtfPositions) {
+    if (usedMtf.has(p)) continue
+    const qty = Number(p.qty) || 0
+    const avg = Number(p.avg_cost) || 0
+    const ltp = Number(p.ltp) || 0
+    const invested = qty * avg
+    const cv = ltp > 0 ? qty * ltp : invested
+    const pnl = Number.isFinite(Number(p.pnl)) ? Number(p.pnl) : cv - invested
+    const pct = invested > 0 ? (pnl / invested) * 100 : null
+    rows.push({
+      symbol: p.symbol, qty, avg_cost: avg, invested, ltp, current_value: cv,
+      unrealized_pnl: pnl, unrealized_pnl_pct: pct, sector: null,
+      bull_run_label: null, bull_run_score: null, ml_bull_run_score: null,
+      ml_label: null, ann_score_30d: null, corp_confidence: null,
+      rotation_signal: null, key_signal: null, stop_loss: null,
+      target_1atr: null, target_2atr: null, first_bought: p.last_synced ?? null,
+      product: 'MTF',
+    })
+  }
+
+  return {
+    rows,
+    cashCount: rows.filter(r => r.product === 'Cash').length,
+    mtfCount: rows.filter(r => r.product === 'MTF').length,
+  }
+}
+
+function FnoPositionsCard({ rows }: { rows: BrokerPositionRow[] }) {
   return (
-    <div style={{ borderTop: '1px solid #1E2332' }}>
-      <div style={{ padding: '7px 12px 2px', color: '#93C5FD', fontSize: 9.5, fontWeight: 700, letterSpacing: 1.4 }}>
-        OPEN POSITIONS (F&amp;O / MTF) — {rows.length}
+    <div className="cf-panel" style={{ marginTop: 10 }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+        padding: '7px 12px', borderBottom: '1px solid #1E2332', fontSize: 10,
+      }}>
+        <span style={{ color: '#93C5FD', fontSize: 9.5, fontWeight: 700, letterSpacing: 1.4 }}>
+          F&amp;O POSITIONS — {rows.length}
+        </span>
+        <span style={{ color: '#64748B' }}>Open derivative positions</span>
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table className="cf-table" style={{ minWidth: 720 }}>
@@ -590,6 +796,162 @@ function BrokerPositionsTable({ rows }: { rows: BrokerPositionRow[] }) {
   )
 }
 
+function BrokerGizmo({
+  broker, order, onOpen,
+}: {
+  broker: BrokerPortfolio
+  order: number
+  onOpen: () => void
+}) {
+  const unified = buildUnifiedHoldings(broker.positions, broker.open_positions)
+  const fnoCount = broker.open_positions.filter(p => !isMtfPosition(p)).length
+  const code = broker.short_code ? `${brokerShort(broker.provider)} · ${broker.short_code}` : brokerShort(broker.provider)
+  const a = broker.analytics
+  const pnl = a.unrealized_pnl ?? 0
+  const pnlPct = a.unrealized_pnl_pct ?? 0
+  const positive = pnl >= 0
+  const rowsByValue = unified.rows.slice().sort((x, y) => (y.current_value ?? 0) - (x.current_value ?? 0))
+  const top = rowsByValue.slice(0, 3)
+  const totalValue = rowsByValue.reduce((sum, r) => sum + (r.current_value ?? 0), 0) || a.current_value || 1
+  return (
+    <div
+      data-testid={`broker-gizmo-${broker.account_key || broker.provider}`}
+      style={{
+        border: '1px solid #1E2332', borderRadius: 6, background: '#0A0D14',
+        padding: 10, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <BrokerLogo provider={broker.provider} size={20} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ color: '#E2E8F0', fontWeight: 700, fontSize: 11 }}>
+            <span style={{ color: '#475569', marginRight: 5 }}>#{order}</span>{code}
+          </div>
+          <div style={{ color: '#64748B', fontSize: 9 }}>{broker.display_name || broker.provider}</div>
+        </div>
+        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+          {broker.active && (
+            <span style={{
+              border: '1px solid #22C55E55', background: '#22C55E18', color: '#22C55E',
+              borderRadius: 3, padding: '1px 5px', fontSize: 8.5, fontWeight: 700, letterSpacing: 0.5,
+            }}>
+              LAST CONNECTED
+            </span>
+          )}
+          <button
+            className="cf-btn"
+            onClick={onOpen}
+            style={{ border: '1px solid #1E3A5F', color: '#60A5FA', fontSize: 9.5, padding: '2px 7px' }}
+          >
+            Open book →
+          </button>
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+        <span style={{ color: '#E2E8F0', fontSize: 18, fontWeight: 700 }}>{formatInr(a.current_value)}</span>
+        <span style={{ color: positive ? '#22C55E' : '#EF4444', fontSize: 10.5, fontWeight: 700 }}>
+          {formatSignedInr(pnl)} ({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}%)
+        </span>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+        {[
+          { label: 'Invested', value: formatInr(a.total_invested) },
+          { label: 'Holdings', value: String(unified.rows.length) },
+          { label: 'Cash / MTF', value: `${unified.cashCount} / ${unified.mtfCount}` },
+          { label: 'F&O', value: String(fnoCount) },
+        ].map(item => (
+          <div key={item.label} style={{ background: '#0F1420', border: '1px solid #1A2232', borderRadius: 4, padding: '5px 6px' }}>
+            <div style={{ color: '#64748B', fontSize: 8.5, letterSpacing: 0.5 }}>{item.label.toUpperCase()}</div>
+            <div className="cf-num" style={{ color: '#CBD5E1', fontSize: 10.5, fontWeight: 700, marginTop: 2 }}>{item.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {top.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ color: '#475569', fontSize: 8.5, letterSpacing: 0.7 }}>TOP HOLDINGS</div>
+          {top.map(r => {
+            const weight = ((r.current_value ?? 0) / totalValue) * 100
+            return (
+              <div key={`${r.symbol}-${r.product ?? 'Cash'}`} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 9.5 }}>
+                <span style={{ color: '#CBD5E1', width: 92, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {r.symbol}
+                </span>
+                <div style={{ flex: 1, height: 4, background: '#1E2332', borderRadius: 2, overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.min(100, Math.max(0, weight))}%`, height: 4, background: '#3B82F6' }} />
+                </div>
+                <span className="cf-num" style={{ color: '#64748B', width: 60, textAlign: 'right' }}>{formatInr(r.current_value)}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PortfolioDashboard({
+  brokers, ledgerPositions, onOpen, onOpenLedger,
+}: {
+  brokers: BrokerPortfolio[]
+  ledgerPositions: Position[]
+  onOpen: (broker: BrokerPortfolio) => void
+  onOpenLedger: () => void
+}) {
+  const ledgerValue = ledgerPositions.reduce((sum, p) => sum + (p.current_value ?? 0), 0)
+  return (
+    <div className="cf-panel" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+        <span style={{ color: '#E2E8F0', fontSize: 11, fontWeight: 700, letterSpacing: 1.2 }}>
+          PORTFOLIO DASHBOARD
+        </span>
+        <span style={{ color: '#64748B', fontSize: 9.5 }}>
+          Independent broker accounts in connection sequence · open a gizmo to inspect its holdings
+        </span>
+      </div>
+
+      {brokers.length > 0 ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 10 }}>
+          {brokers.map((b, idx) => (
+            <BrokerGizmo
+              key={b.account_key || b.provider}
+              broker={b}
+              order={idx + 1}
+              onOpen={() => onOpen(b)}
+            />
+          ))}
+        </div>
+      ) : (
+        <div style={{ padding: '16px 6px', color: '#64748B', fontSize: 10.5, textAlign: 'center' }}>
+          No broker accounts connected yet. Connect a broker in{' '}
+          <a href="/settings" style={{ color: '#60A5FA' }}>Settings → Broker Integration</a> to see independent account gizmos here.
+        </div>
+      )}
+
+      <div style={{
+        borderTop: '1px solid #1E2332', paddingTop: 8, display: 'flex', alignItems: 'center',
+        gap: 10, flexWrap: 'wrap', color: '#64748B', fontSize: 9.5,
+      }}>
+        <span>
+          <b style={{ color: '#94A3B8' }}>Manual ledger / CSV import</b>
+          {ledgerPositions.length > 0
+            ? ` — ${ledgerPositions.length} manually tracked position${ledgerPositions.length !== 1 ? 's' : ''} · ${formatInr(ledgerValue)}`
+            : ' — optional fallback for brokers without API/MCP (e.g. SBIcap) or manual lots'}
+        </span>
+        <button
+          className="cf-btn"
+          onClick={onOpenLedger}
+          style={{ border: '1px solid #334155', color: '#94A3B8', fontSize: 9.5, padding: '2px 8px' }}
+        >
+          Open manual ledger
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export function PortfolioPage() {
@@ -599,7 +961,8 @@ export function PortfolioPage() {
     queryKey:      ['portfolio'],
     queryFn:       fetchPortfolio,
     staleTime:     60_000,
-    refetchOnWindowFocus: false,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
 
   // Active tab: a connected broker book, or the manual ledger.
@@ -679,7 +1042,11 @@ export function PortfolioPage() {
       setBrokerMsg(d.message || `Broker CSV imported (${d.holdings_count ?? 0} holdings, ${d.trades_count ?? 0} trades).`)
       qc.invalidateQueries({ queryKey: ['portfolio'] })
       qc.invalidateQueries({ queryKey: ['portfolio_transactions'] })
-      qc.invalidateQueries({ queryKey: ['broker_status'] })
+      qc.invalidateQueries({ queryKey: ['broker-status'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_risk'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_stress'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_factors'] })
+      qc.invalidateQueries({ queryKey: ['portfolio_mc'] })
     } catch (err) {
       setBrokerErr(getApiErrorDetail(err, 'Broker CSV import failed'))
     }
@@ -718,12 +1085,21 @@ export function PortfolioPage() {
     open_positions: [],
   }
   const ledgerPos = ledger?.positions ?? []
-  const tabIds = [...brokerTabs.map(b => b.provider), 'ledger']
-  const resolvedTab = activeTab && tabIds.includes(activeTab) ? activeTab : (brokerTabs[0]?.provider ?? 'ledger')
-  const activeBroker = brokerTabs.find(b => b.provider === resolvedTab)
-  const activeLabel = activeBroker ? brokerShort(activeBroker.provider) : 'Ledger'
+  const brokerTabKey = (b: BrokerPortfolio) => b.account_key || b.provider
+  const tabIds = ['dashboard', ...brokerTabs.map(brokerTabKey), 'ledger']
+  const resolvedTab = activeTab && tabIds.includes(activeTab) ? activeTab : 'dashboard'
+  const activeBroker = resolvedTab === 'dashboard' ? undefined : brokerTabs.find(b => brokerTabKey(b) === resolvedTab)
+  const activeLabel = activeBroker
+    ? `${brokerShort(activeBroker.provider)}${activeBroker.short_code ? ` · ${activeBroker.short_code}` : ''}`
+    : (resolvedTab === 'ledger' ? 'Ledger' : 'Dashboard')
   const activePositions = activeBroker ? activeBroker.positions : ledgerPos
   const activeOpenPositions = activeBroker ? activeBroker.open_positions : []
+  const unifiedHoldings = activeBroker
+    ? buildUnifiedHoldings(activePositions, activeOpenPositions)
+    : { rows: ledgerPos, cashCount: ledgerPos.length, mtfCount: 0 }
+  const fnoPositions = activeBroker
+    ? activeOpenPositions.filter(p => !isMtfPosition(p))
+    : []
 
   const pnlPositive = (a?.unrealized_pnl ?? 0) >= 0
   const pnlColor    = pnlPositive ? '#22C55E' : '#EF4444'
@@ -782,40 +1158,46 @@ export function PortfolioPage() {
         </div>
       )}
 
-      {/* Book tabs: one per connected broker + Ledger (books are not mixed) */}
+      {/* First tab is the dashboard; each connected account gets its own book tab. */}
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div role="tablist" aria-label="Portfolio books" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {brokerTabs.map(b => (
-            <button
-              key={b.provider}
-              role="tab"
-              aria-selected={resolvedTab === b.provider}
-              className="cf-tab"
-              onClick={() => setActiveTab(b.provider)}
-            >
-              <span className="cf-tile">{brokerLetter(b.provider)}</span>
-              <span>{brokerShort(b.provider)}</span>
-              <span className="cf-count">{b.holdings_count}</span>
-              {(b.open_positions?.length ?? 0) > 0 && (
-                <span className="cf-count" style={{ color: '#93C5FD' }}>+{b.open_positions.length} pos</span>
-              )}
-            </button>
-          ))}
           <button
             role="tab"
-            aria-selected={resolvedTab === 'ledger'}
+            aria-selected={resolvedTab === 'dashboard'}
             className="cf-tab"
-            onClick={() => setActiveTab('ledger')}
+            onClick={() => setActiveTab('dashboard')}
           >
-            <span className="cf-tile">L</span>
-            <span>Ledger</span>
-            <span className="cf-count">{ledgerPos.length}</span>
+            <span className="cf-tile">D</span>
+            <span>Dashboard</span>
+            <span className="cf-count">{brokerTabs.length}</span>
           </button>
+          {brokerTabs.map(b => {
+            const tabKey = brokerTabKey(b)
+            return (
+              <button
+                key={tabKey}
+                role="tab"
+                aria-selected={resolvedTab === tabKey}
+                className="cf-tab"
+                onClick={() => setActiveTab(tabKey)}
+              >
+                <BrokerLogo provider={b.provider} size={16} />
+                <span>{brokerShort(b.provider)}</span>
+                {b.short_code && (
+                  <span style={{ color: '#93C5FD', fontSize: 9.5, fontWeight: 700 }}>{b.short_code}</span>
+                )}
+                <span className="cf-count">{b.holdings_count}</span>
+                {(b.open_positions?.length ?? 0) > 0 && (
+                  <span className="cf-count" style={{ color: '#93C5FD' }}>{positionMix(b.open_positions ?? [])}</span>
+                )}
+              </button>
+            )
+          })}
         </div>
         <span style={{ color: '#475569', fontSize: 9.5, paddingBottom: 6 }}>
-          {brokerTabs.length > 1
-            ? `${brokerTabs.length} broker books kept separate · summary above combines all`
-            : 'Broker books stay separate from the manual ledger'}
+          {brokerTabs.length > 0
+            ? `${brokerTabs.length} connected account${brokerTabs.length !== 1 ? 's' : ''} · dashboard first · books kept separate`
+            : 'Dashboard · connect a broker to add account books'}
         </span>
       </div>
 
@@ -830,7 +1212,16 @@ export function PortfolioPage() {
         </div>
       )}
 
-      {!isLoading && !error && (
+      {!isLoading && !error && resolvedTab === 'dashboard' && (
+        <PortfolioDashboard
+          brokers={brokerTabs}
+          ledgerPositions={ledgerPos}
+          onOpen={b => setActiveTab(brokerTabKey(b))}
+          onOpenLedger={() => setActiveTab('ledger')}
+        />
+      )}
+
+      {!isLoading && !error && resolvedTab !== 'dashboard' && (
         <div className="cf-panel">
           {/* Active book header */}
           <div style={{
@@ -843,7 +1234,12 @@ export function PortfolioPage() {
             {activeBroker ? (
               <>
                 <span style={{ color: '#64748B' }}>
-                  Holdings <b className="cf-num" style={{ color: '#E2E8F0' }}>{activePositions.length}</b>
+                  Holdings <b className="cf-num" style={{ color: '#E2E8F0' }}>{unifiedHoldings.rows.length}</b>
+                </span>
+                <span style={{ color: '#64748B' }}>
+                  <b className="cf-num" style={{ color: '#94A3B8' }}>{unifiedHoldings.cashCount}</b> Cash
+                  <span style={{ color: '#475569' }}> · </span>
+                  <b className="cf-num" style={{ color: unifiedHoldings.mtfCount ? '#F59E0B' : '#64748B' }}>{unifiedHoldings.mtfCount}</b> MTF
                 </span>
                 <span style={{ color: '#64748B' }}>
                   Value <b className="cf-num" style={{ color: '#E2E8F0' }}>{formatInr(activeBroker.analytics.current_value)}</b>
@@ -855,16 +1251,11 @@ export function PortfolioPage() {
                   </b>
                 </span>
                 <span style={{ color: '#64748B' }}>
-                  Open F&amp;O/MTF positions{' '}
-                  <b className="cf-num" style={{ color: activeOpenPositions.length ? '#93C5FD' : '#64748B' }}>
-                    {activeOpenPositions.length}
+                  F&amp;O positions{' '}
+                  <b className="cf-num" style={{ color: fnoPositions.length ? '#93C5FD' : '#64748B' }}>
+                    {fnoPositions.length}
                   </b>
                 </span>
-                {activeBroker.provider === 'hdfc-sky' && (
-                  <span style={{ color: '#475569' }} title="HDFC quantity uses net_holding_quantity (free + pledged/MTF shares)">
-                    includes pledged / MTF shares
-                  </span>
-                )}
                 {activeBroker.active && (
                   <span style={{ color: '#22C55E', fontSize: 9, fontWeight: 700 }}>LAST CONNECTED</span>
                 )}
@@ -881,14 +1272,13 @@ export function PortfolioPage() {
 
           {activeBroker ? (
             <>
-              {activePositions.length > 0 ? (
-                <PortfolioPositionsTable rows={activePositions} />
+              {unifiedHoldings.rows.length > 0 ? (
+                <PortfolioPositionsTable rows={unifiedHoldings.rows} />
               ) : (
                 <div style={{ padding: '18px 12px', color: '#64748B', fontSize: 10.5 }}>
                   No holdings synced for {activeLabel} yet. Use "Sync Holdings + Trades" above to pull this broker's book.
                 </div>
               )}
-              {activeOpenPositions.length > 0 && <BrokerPositionsTable rows={activeOpenPositions} />}
             </>
           ) : (
             <>
@@ -997,7 +1387,7 @@ export function PortfolioPage() {
 
               {ledgerPos.length > 0 ? (
                 <PortfolioPositionsTable
-                  rows={ledgerPos}
+                  rows={unifiedHoldings.rows}
                   showInvested
                   showRemove
                   delSym={delSym}
@@ -1019,6 +1409,10 @@ export function PortfolioPage() {
             </>
           )}
         </div>
+      )}
+
+      {!isLoading && !error && activeBroker && fnoPositions.length > 0 && (
+        <FnoPositionsCard rows={fnoPositions} />
       )}
 
       {/* Risk / stress / sector analytics — collapsed by default */}

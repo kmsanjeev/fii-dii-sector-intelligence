@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api, getApiErrorDetail } from '../api/client'
-import { brokerLetter, brokerShort, formatInr, formatSignedInr } from '../format'
+import { brokerShort, formatInr, formatSignedInr } from '../format'
+import { BrokerLogo } from '../components/BrokerLogo'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -433,7 +434,7 @@ export function BrokerPage() {
           </div>
         )}
         <Link to="/settings" style={{ marginLeft: 'auto', color: '#60A5FA', fontSize: 10, textDecoration: 'none' }}>
-          Manage in Settings →
+          Manage in Settings → Broker Integration
         </Link>
       </div>
 
@@ -445,7 +446,7 @@ export function BrokerPage() {
           <Link to="/settings" style={{
             marginLeft: 10, color: '#22C55E', fontSize: 11, fontWeight: 700, textDecoration: 'none',
           }}>
-            Connect Broker in Settings →
+            Open Settings → Broker Integration
           </Link>
         </div>
       ) : (
@@ -465,7 +466,7 @@ export function BrokerPage() {
                   onClick={() => setActive(b.provider)}
                   title={b.last_synced ? `Last synced ${b.last_synced}` : 'Not synced yet'}
                 >
-                  <span className="cf-tile">{brokerLetter(b.provider)}</span>
+                  <BrokerLogo provider={b.provider} size={16} />
                   <span>{brokerShort(b.provider)}</span>
                   <span className="cf-count">{b.holdings_count}</span>
                   {(b.positions_count ?? 0) > 0 && (

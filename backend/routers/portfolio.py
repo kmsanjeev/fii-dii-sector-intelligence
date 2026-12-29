@@ -79,12 +79,38 @@ def _json_safe(value):
 
 
 def _connected_broker_portfolios() -> list[dict]:
-    """Per-broker portfolio payloads for every connected broker MCP."""
+    """Per-account portfolio payloads for every connected MCP/API broker account."""
     out: list[dict] = []
+    summaries: list[dict] = []
     try:
         from engines.broker import mcp_broker
 
-        summary = mcp_broker.get_status_summary()
+        summaries.append(mcp_broker.get_status_summary())
+    except Exception:  # noqa: BLE001 - broker tabs are additive to the ledger view
+        pass
+    try:
+        from engines.broker import rest_brokers
+
+        summaries.append(rest_brokers.get_status_summary())
+    except Exception:  # noqa: BLE001
+        pass
+    for summary in summaries:
+        accounts = summary.get("accounts") or []
+        if accounts:
+            for acc in accounts:
+                if not acc.get("connected"):
+                    continue
+                account_key = str(acc.get("account_key") or acc.get("provider") or "")
+                provider = str(acc.get("provider") or account_key)
+                out.append(broker_portfolio(
+                    provider,
+                    display_name=acc.get("account_display_name") or acc.get("display_name") or provider,
+                    active=bool(acc.get("active")),
+                    account_key=account_key,
+                    short_code=acc.get("short_code"),
+                    label=acc.get("label"),
+                ))
+            continue
         for pid, info in (summary.get("providers") or {}).items():
             if not info.get("connected"):
                 continue
@@ -93,8 +119,6 @@ def _connected_broker_portfolios() -> list[dict]:
                 display_name=info.get("display_name") or pid,
                 active=bool(info.get("active")),
             ))
-    except Exception:  # noqa: BLE001 - broker tabs are additive to the ledger view
-        return out
     return out
 
 

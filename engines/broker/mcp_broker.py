@@ -122,6 +122,9 @@ PROVIDER_LABELS = {
     "motilal-oswal": "Motilal Oswal MCP",
 }
 LOGIN_LINK_PROVIDERS = ("hdfc-sky", "kotak-neo", "motilal-oswal")
+# All hosted MCP providers use the account-keyed store so every broker can hold
+# multiple accounts with user-assigned initials.
+MULTI_ACCOUNT_PROVIDERS = frozenset(SUPPORTED_PROVIDERS)
 
 # OAuth 2.1 (PKCE + dynamic client registration) configuration for the
 # authorization-code providers. Redirect URI is ``<public base>/api/broker/mcp/
@@ -518,6 +521,7 @@ def _empty_store() -> dict:
         "pending": {},
         "clients": {},
         "active_provider": None,
+        "active_account": None,
     }
 
 
@@ -529,7 +533,167 @@ def _normalize_store(raw: Any) -> dict:
                 store[key] = raw[key]
         if raw.get("active_provider") in SUPPORTED_PROVIDERS:
             store["active_provider"] = raw["active_provider"]
+        if isinstance(raw.get("active_account"), str) and raw.get("active_account"):
+            store["active_account"] = raw["active_account"]
     return store
+
+
+# ── Multi-account helpers (Dhan first) ───────────────────────────────────────
+
+def _connection_provider(account_key: str, conn: Optional[dict]) -> str:
+    """Return the canonical broker provider for a stored connection/account key."""
+    raw = str((conn or {}).get("provider") or account_key or "").strip().lower()
+    try:
+        return validate_provider(raw)
+    except MCPBrokerError:
+        return raw or str(account_key or "").lower()
+
+
+def _connection_short_code(account_key: str, conn: Optional[dict]) -> str:
+    conn = conn or {}
+    code = str(conn.get("short_code") or "").strip().upper()
+    if code:
+        return code
+    if account_key == _connection_provider(account_key, conn):
+        return "MAIN"
+    return ""
+
+
+def _account_display_name(account_key: str, conn: Optional[dict]) -> str:
+    conn = conn or {}
+    provider = _connection_provider(account_key, conn)
+    base = PROVIDER_LABELS.get(provider, provider)
+    code = _connection_short_code(account_key, conn)
+    label = str(conn.get("label") or "").strip()
+    if code and label:
+        return f"{base} · {code} ({label})"
+    if code:
+        return f"{base} · {code}"
+    if label:
+        return f"{base} · {label}"
+    return base
+
+
+def account_display_name(account_key: str, conn: Optional[dict]) -> str:
+    """Public helper used by sync/portfolio layers for a human-readable account label."""
+    return _account_display_name(account_key, conn)
+
+
+def _normalize_short_code(value: Any) -> str:
+    code = str(value or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{2,6}", code):
+        raise MCPBrokerError(
+            "Account initials must be 2-6 letters/numbers (e.g. SK, PD, HUF).",
+            code="MCP_ACCOUNT_CODE_INVALID",
+            status_code=400,
+        )
+    return code
+
+
+def _accounts_for_provider(store: dict, provider: str) -> list[tuple[str, dict]]:
+    connections = (store or {}).get("connections") or {}
+    out = []
+    for key, conn in connections.items():
+        if isinstance(conn, dict) and _connection_provider(key, conn) == provider:
+            out.append((key, conn))
+    return out
+
+
+def _short_code_taken(
+    store: dict,
+    provider: str,
+    code: str,
+    *,
+    exclude_key: Optional[str] = None,
+    include_pending: bool = False,
+) -> bool:
+    target = str(code or "").strip().upper()
+    if not target:
+        return False
+    for key, conn in _accounts_for_provider(store, provider):
+        if exclude_key and key == exclude_key:
+            continue
+        if _connection_short_code(key, conn) == target:
+            return True
+    if include_pending:
+        pending = (store or {}).get("pending") or {}
+        for key, item in pending.items():
+            if not isinstance(item, dict):
+                continue
+            if _connection_provider(key, item) != provider:
+                continue
+            if exclude_key and key == exclude_key:
+                continue
+            if str(item.get("short_code") or "").strip().upper() == target:
+                return True
+    return False
+
+
+def _new_account_key(store: dict, provider: str, short_code: str) -> str:
+    connections = (store or {}).get("connections") or {}
+    pending = (store or {}).get("pending") or {}
+    if not _accounts_for_provider(store, provider) and provider not in pending:
+        return provider
+    slug = re.sub(r"[^A-Z0-9]", "", str(short_code or "").upper()) or "ACCT"
+    base = f"{provider}-{slug}"
+    key = base
+    n = 2
+    while key in connections or key in pending or key in SUPPORTED_PROVIDERS:
+        key = f"{base}-{n}"
+        n += 1
+    return key
+
+
+def _pending_key_for_new_account(store: dict, provider: str, code: str) -> str:
+    connections = (store or {}).get("connections") or {}
+    for pk, item in ((store or {}).get("pending") or {}).items():
+        if (
+            isinstance(item, dict)
+            and pk not in connections
+            and _connection_provider(pk, item) == provider
+            and str(item.get("short_code") or "").strip().upper() == code
+        ):
+            return pk
+    return _new_account_key(store, provider, code)
+
+
+def _ordered_account_keys(store: dict, *, connected_only: bool = False) -> list[str]:
+    connections = (store or {}).get("connections") or {}
+    keys = []
+    for key, conn in connections.items():
+        if not isinstance(conn, dict):
+            continue
+        if _connection_provider(key, conn) not in SUPPORTED_PROVIDERS:
+            continue
+        if connected_only and not (conn.get("connected") and not conn.get("requires_reauth")):
+            continue
+        keys.append(key)
+    order = {pid: i for i, pid in enumerate(SUPPORTED_PROVIDERS)}
+
+    def sort_key(key: str):
+        conn = connections.get(key) or {}
+        provider = _connection_provider(key, conn)
+        return (order.get(provider, len(order)), 0 if key == provider else 1, key)
+
+    return sorted(keys, key=sort_key)
+
+
+def _resolve_active_account_key(store: dict, connections: Optional[dict] = None) -> Optional[str]:
+    connections = connections if connections is not None else ((store or {}).get("connections") or {})
+    connected = _ordered_account_keys({"connections": connections}, connected_only=True)
+    if not connected:
+        return None
+    active_account = (store or {}).get("active_account")
+    if active_account in connected:
+        return active_account
+    active_provider = (store or {}).get("active_provider")
+    if active_provider in connected:
+        return active_provider
+    if active_provider:
+        for key in connected:
+            if _connection_provider(key, connections.get(key)) == active_provider:
+                return key
+    return connected[0]
 
 
 def _load_store() -> dict:
@@ -578,12 +742,23 @@ def _save_store(store: dict) -> None:
         pass
 
 
-def _public_connection_summary(provider: str, conn: Optional[dict]) -> dict:
+def _public_connection_summary(
+    provider: str,
+    conn: Optional[dict],
+    account_key: Optional[str] = None,
+) -> dict:
     conn = conn or {}
+    key = str(account_key or conn.get("account_key") or provider)
+    actual_provider = _connection_provider(key, conn) if conn else provider
     connected = bool(conn.get("connected")) and not bool(conn.get("requires_reauth"))
+    short_code = _connection_short_code(key, conn) if conn else ""
     return {
-        "provider": provider,
-        "display_name": PROVIDER_LABELS.get(provider, provider),
+        "provider": actual_provider,
+        "account_key": key,
+        "short_code": short_code or None,
+        "label": str(conn.get("label") or "") or None,
+        "display_name": PROVIDER_LABELS.get(actual_provider, actual_provider),
+        "account_display_name": _account_display_name(key, conn) if conn else PROVIDER_LABELS.get(actual_provider, actual_provider),
         "connected": connected,
         "requires_reauth": bool(conn.get("requires_reauth")),
         "connected_at": conn.get("connected_at"),
@@ -595,111 +770,225 @@ def _public_connection_summary(provider: str, conn: Optional[dict]) -> dict:
 
 
 def get_status_summary() -> dict:
-    """Public, secret-free connection status for all MCP broker providers."""
+    """Public, secret-free connection status for all MCP broker providers + accounts."""
     store = _load_store()
     connections = store.get("connections") or {}
-    providers = {
-        pid: _public_connection_summary(pid, connections.get(pid))
-        for pid in SUPPORTED_PROVIDERS
+    active_key = _resolve_active_account_key(store, connections)
+
+    accounts = []
+    for key in _ordered_account_keys(store):
+        conn = connections.get(key) or {}
+        provider = _connection_provider(key, conn)
+        item = _public_connection_summary(provider, conn, account_key=key)
+        item["active"] = key == active_key
+        accounts.append(item)
+
+    providers: dict[str, dict] = {}
+    for pid in SUPPORTED_PROVIDERS:
+        prog = [a for a in accounts if a["provider"] == pid]
+        if not prog:
+            providers[pid] = _public_connection_summary(pid, None)
+            continue
+        connected_prog = [a for a in prog if a["connected"]]
+        pick = next((a for a in prog if a["active"]), connected_prog[0] if connected_prog else prog[0])
+        pick_conn = connections.get(pick["account_key"]) or {}
+        summary = _public_connection_summary(pid, pick_conn, account_key=pick["account_key"])
+        summary["connected"] = bool(connected_prog)
+        summary["requires_reauth"] = (not connected_prog) and any(a.get("requires_reauth") for a in prog)
+        summary["active"] = any(a["active"] for a in prog)
+        summary["account_count"] = len(prog)
+        summary["account_keys"] = [a["account_key"] for a in prog]
+        summary["accounts"] = prog
+        if not connected_prog:
+            summary["connected_at"] = None
+            summary["validated_at"] = None
+        providers[pid] = summary
+
+    active_account = accounts and next((a for a in accounts if a["account_key"] == active_key), None)
+    active_provider = active_account["provider"] if active_account else None
+    return {
+        "providers": providers,
+        "accounts": accounts,
+        "active_provider": active_provider,
+        "active_account": active_key,
     }
-    connected_ids = [pid for pid, info in providers.items() if info["connected"]]
-    active = store.get("active_provider")
-    if active not in connected_ids:
-        active = connected_ids[0] if connected_ids else None
-    for pid, info in providers.items():
-        info["active"] = pid == active
-    return {"providers": providers, "active_provider": active}
 
 
 def get_active_connection() -> Optional[dict]:
-    """Decrypted connection dict for the active connected provider, or None."""
+    """Decrypted connection dict for the active connected account, or None."""
     store = _load_store()
     connections = store.get("connections") or {}
-    candidates = [
-        pid for pid in SUPPORTED_PROVIDERS
-        if (connections.get(pid) or {}).get("connected")
-        and not (connections.get(pid) or {}).get("requires_reauth")
-    ]
-    active = store.get("active_provider")
-    if active not in candidates:
-        active = candidates[0] if candidates else None
+    active = _resolve_active_account_key(store, connections)
     if not active:
         return None
     conn = dict(connections.get(active) or {})
-    conn["provider"] = active
+    conn["provider"] = _connection_provider(active, conn)
+    conn["account_key"] = active
+    conn["short_code"] = _connection_short_code(active, conn)
     return conn
 
 
 def get_connected_connections() -> dict[str, dict]:
-    """Decrypted connections for every connected provider (canonical provider order).
+    """Decrypted connections for every connected account (canonical order).
 
-    Multi-broker sync pulls each connected broker independently; ``active_provider``
-    is only the most recently connected broker for display/back-compat.
+    Keys are account keys. For legacy/single-account providers the key equals the
+    provider id (``dhan``, ``hdfc-sky``); additional Dhan accounts use keys such
+    as ``dhan-PD``. Each connection carries ``provider`` + ``account_key`` +
+    ``short_code`` so sync can keep snapshots separate while reporting the
+    broker provider.
     """
     store = _load_store()
     connections = store.get("connections") or {}
     out: dict[str, dict] = {}
-    for provider in SUPPORTED_PROVIDERS:
-        conn = connections.get(provider) or {}
-        if conn.get("connected") and not conn.get("requires_reauth"):
-            item = dict(conn)
-            item["provider"] = provider
-            out[provider] = item
+    for key in _ordered_account_keys(store, connected_only=True):
+        conn = connections.get(key) or {}
+        if not conn.get("connected") or conn.get("requires_reauth"):
+            continue
+        item = dict(conn)
+        provider = _connection_provider(key, conn)
+        item["provider"] = provider
+        item["account_key"] = key
+        item["short_code"] = _connection_short_code(key, conn)
+        item["label"] = str(conn.get("label") or "")
+        item["display_name"] = _account_display_name(key, item)
+        out[key] = item
     return out
 
 
-def _require_connection(provider: str, *, allow_reauth: bool = False) -> dict:
+def _require_connection(connection_key: str, *, allow_reauth: bool = False) -> dict:
     store = _load_store()
-    conn = (store.get("connections") or {}).get(provider)
-    if not conn or (not conn.get("connected") and not allow_reauth):
+    connections = store.get("connections") or {}
+    key = str(connection_key or "")
+    conn = connections.get(key)
+    if conn is None:
+        # Allow legacy provider ids to resolve to the primary account key.
+        provider = validate_provider(key)
+        if provider in connections:
+            key = provider
+            conn = connections.get(key)
+    if not conn:
+        provider = _connection_provider(key, None)
+        label = PROVIDER_LABELS.get(provider, provider)
         raise MCPAuthError(
-            f"{PROVIDER_LABELS.get(provider, provider)} is not connected; connect it in Settings.",
+            f"{label} is not connected; connect it in Settings.",
+            code="MCP_NOT_CONNECTED",
+            status_code=409,
+        )
+    provider = _connection_provider(key, conn)
+    label = PROVIDER_LABELS.get(provider, provider)
+    if not conn.get("connected") and not allow_reauth:
+        raise MCPAuthError(
+            f"{label} is not connected; connect it in Settings.",
             code="MCP_NOT_CONNECTED",
             status_code=409,
         )
     if conn.get("requires_reauth") and not allow_reauth:
         raise MCPAuthError(
-            f"{PROVIDER_LABELS.get(provider, provider)} session expired; reconnect it in Settings.",
+            f"{label} session expired; reconnect it in Settings.",
             code="MCP_REAUTH_REQUIRED",
             status_code=401,
         )
     out = dict(conn)
     out["provider"] = provider
+    out["account_key"] = key
+    out["short_code"] = _connection_short_code(key, conn)
     return out
 
 
-def _mark_reauth(provider: str, message: str) -> None:
+def _mark_reauth(connection_key: str, message: str) -> None:
     store = _load_store()
-    conn = (store.get("connections") or {}).get(provider)
+    connections = store.get("connections") or {}
+    key = str(connection_key or "")
+    conn = connections.get(key)
     if not conn:
         return
+    was_active = _resolve_active_account_key(store, connections) == key
     conn["connected"] = False
     conn["requires_reauth"] = True
     conn["last_error"] = _sanitize_error(message)
-    if store.get("active_provider") == provider:
-        remaining = [
-            pid for pid in SUPPORTED_PROVIDERS
-            if (store.get("connections", {}).get(pid) or {}).get("connected")
-            and not (store.get("connections", {}).get(pid) or {}).get("requires_reauth")
-        ]
-        store["active_provider"] = remaining[0] if remaining else None
+    if was_active:
+        store["active_account"] = None
+        store["active_provider"] = None
+        next_key = _resolve_active_account_key(store, connections)
+        if next_key:
+            store["active_account"] = next_key
+            store["active_provider"] = _connection_provider(next_key, connections.get(next_key))
     _save_store(store)
 
 
-def disconnect_provider(provider: str) -> dict:
-    provider = validate_provider(provider)
+def update_account(
+    connection_key: str,
+    *,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
+    """Rename an account's user-facing initials/label without touching snapshots."""
     store = _load_store()
-    store.get("connections", {}).pop(provider, None)
-    store.get("pending", {}).pop(provider, None)
-    if store.get("active_provider") == provider:
-        remaining = [
-            pid for pid in SUPPORTED_PROVIDERS
-            if (store.get("connections", {}).get(pid) or {}).get("connected")
-            and not (store.get("connections", {}).get(pid) or {}).get("requires_reauth")
-        ]
-        store["active_provider"] = remaining[0] if remaining else None
+    connections = store.get("connections") or {}
+    key = str(connection_key or "").strip()
+    if key not in connections or not isinstance(connections.get(key), dict):
+        raise MCPBrokerError(
+            f"Broker account '{key}' was not found.",
+            code="MCP_ACCOUNT_NOT_FOUND",
+            status_code=404,
+        )
+    conn = dict(connections.get(key) or {})
+    provider = _connection_provider(key, conn)
+    if short_code is not None:
+        code = _normalize_short_code(short_code)
+        if _short_code_taken(store, provider, code, exclude_key=key, include_pending=True):
+            raise MCPBrokerError(
+                f"Account initials '{code}' is already used by another {PROVIDER_LABELS.get(provider, provider)} account.",
+                code="MCP_ACCOUNT_CODE_TAKEN",
+                status_code=409,
+            )
+        conn["short_code"] = code
+    if label is not None:
+        conn["label"] = str(label).strip()
+    connections[key] = conn
+    store["connections"] = connections
     _save_store(store)
-    return {"provider": provider, "status": "DISCONNECTED", **get_status_summary()}
+    summary = _public_connection_summary(provider, conn, account_key=key)
+    summary["active"] = _resolve_active_account_key(store, connections) == key
+    return {
+        "status": "UPDATED",
+        "provider": provider,
+        "account_key": key,
+        "short_code": _connection_short_code(key, conn),
+        "account": summary,
+        **get_status_summary(),
+    }
+
+
+def disconnect_provider(connection_key: str) -> dict:
+    """Disconnect one account (exact account key) or a legacy provider key."""
+    store = _load_store()
+    connections = store.get("connections") or {}
+    pending = store.get("pending") or {}
+    key = str(connection_key or "").strip()
+    conn = connections.get(key)
+    if conn is None and key not in pending:
+        key = validate_provider(key)
+        conn = connections.get(key)
+    provider = _connection_provider(key, conn)
+    was_active = _resolve_active_account_key(store, connections) == key
+    connections.pop(key, None)
+    pending.pop(key, None)
+    for pk in list(pending.keys()):
+        p = pending.get(pk) or {}
+        if isinstance(p, dict) and str(p.get("account_key") or "") == key:
+            pending.pop(pk, None)
+    store["connections"] = connections
+    store["pending"] = pending
+    if was_active:
+        store["active_account"] = None
+        store["active_provider"] = None
+        next_key = _resolve_active_account_key(store, connections)
+        if next_key:
+            store["active_account"] = next_key
+            store["active_provider"] = _connection_provider(next_key, connections.get(next_key))
+    _save_store(store)
+    return {"provider": provider, "account_key": key, "status": "DISCONNECTED", **get_status_summary()}
 
 
 # ── Generic MCP Streamable HTTP client ───────────────────────────────────────
@@ -1043,15 +1332,106 @@ def _register_dhan_client(store: dict) -> dict:
     return _register_oauth_client("dhan", store)
 
 
-def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
+def _begin_oauth_connect(
+    provider: str,
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
     conf = _oauth_conf(provider)
     store = _load_store()
-    existing = (store.get("connections") or {}).get(provider) or {}
-    if existing.get("connected") and not existing.get("requires_reauth") and not force:
-        return {
-            "provider": provider, "connected": True, "mode": "oauth",
-            "message": f"{PROVIDER_LABELS[provider]} is already connected.",
-        }
+    connections = store.get("connections") or {}
+    existing = connections.get(provider) or {}
+    pending_key = provider
+    pending_short_code = ""
+    pending_label = ""
+
+    if provider in MULTI_ACCOUNT_PROVIDERS:
+        if account_id:
+            account_key = str(account_id).strip()
+            target = connections.get(account_key)
+            if not isinstance(target, dict):
+                raise MCPBrokerError(
+                    f"Broker account '{account_key}' was not found.",
+                    code="MCP_ACCOUNT_NOT_FOUND",
+                    status_code=404,
+                )
+            if _connection_provider(account_key, target) != provider:
+                raise MCPBrokerError(
+                    f"Account '{account_key}' does not belong to {PROVIDER_LABELS.get(provider, provider)}.",
+                    code="MCP_ACCOUNT_PROVIDER_MISMATCH",
+                    status_code=400,
+                )
+            if target.get("connected") and not target.get("requires_reauth") and not force:
+                return {
+                    "provider": provider,
+                    "account_key": account_key,
+                    "short_code": _connection_short_code(account_key, target),
+                    "connected": True,
+                    "mode": "oauth",
+                    "message": f"{_account_display_name(account_key, target)} is already connected.",
+                }
+            pending_key = account_key
+            pending_short_code = _connection_short_code(account_key, target)
+            if short_code is not None and str(short_code).strip():
+                code = _normalize_short_code(short_code)
+                if _short_code_taken(store, provider, code, exclude_key=account_key):
+                    raise MCPBrokerError(
+                        f"Account initials '{code}' is already used by another {PROVIDER_LABELS.get(provider, provider)} account.",
+                        code="MCP_ACCOUNT_CODE_TAKEN",
+                        status_code=409,
+                    )
+                pending_short_code = code
+            pending_label = str(label if label is not None else target.get("label") or "")
+        elif short_code is not None and str(short_code).strip():
+            # Add a new account next to the existing connected account(s).
+            code = _normalize_short_code(short_code)
+            # Only committed accounts block a short code. A retry while the OAuth
+            # callback is still pending should replace that pending attempt and
+            # issue a fresh login link instead of claiming the initials are taken.
+            if _short_code_taken(store, provider, code):
+                raise MCPBrokerError(
+                    f"Account initials '{code}' is already used by another {PROVIDER_LABELS.get(provider, provider)} account.",
+                    code="MCP_ACCOUNT_CODE_TAKEN",
+                    status_code=409,
+                )
+            pending_match = None
+            for pk, item in (store.get("pending") or {}).items():
+                if (
+                    isinstance(item, dict)
+                    and pk not in connections
+                    and _connection_provider(pk, item) == provider
+                    and str(item.get("short_code") or "").strip().upper() == code
+                ):
+                    pending_match = pk
+                    break
+            pending_key = pending_match or _new_account_key(store, provider, code)
+            pending_short_code = code
+            pending_label = str(label or "").strip()
+        else:
+            # Legacy/default flow (and existing tests): reconnect the primary account.
+            if existing.get("connected") and not existing.get("requires_reauth") and not force:
+                return {
+                    "provider": provider,
+                    "account_key": provider,
+                    "short_code": _connection_short_code(provider, existing),
+                    "connected": True,
+                    "mode": "oauth",
+                    "message": f"{PROVIDER_LABELS[provider]} is already connected.",
+                }
+            pending_key = provider
+            pending_short_code = _connection_short_code(provider, existing) or "MAIN"
+            pending_label = str(label if label is not None else existing.get("label") or "")
+    else:
+        if existing.get("connected") and not existing.get("requires_reauth") and not force:
+            return {
+                "provider": provider, "connected": True, "mode": "oauth",
+                "message": f"{PROVIDER_LABELS[provider]} is already connected.",
+            }
+        pending_key = provider
+
     client = _register_oauth_client(provider, store)
     if conf.get("local_callback"):
         _ensure_groww_local_callback()
@@ -1074,7 +1454,11 @@ def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
     if conf.get("scope"):
         params["scope"] = conf["scope"]
     auth_url = f"{conf['authorize_url']}?{urlencode(params)}"
-    store.setdefault("pending", {})[provider] = {
+    store.setdefault("pending", {})[pending_key] = {
+        "provider": provider,
+        "account_key": pending_key,
+        "short_code": pending_short_code,
+        "label": pending_label,
         "state": state,
         "code_verifier": code_verifier,
         "redirect_uri": client["redirect_uri"],
@@ -1084,18 +1468,32 @@ def _begin_oauth_connect(provider: str, *, force: bool = False) -> dict:
         "created_at": time.time(),
     }
     _save_store(store)
-    return {
+    result = {
         "provider": provider,
+        "account_key": pending_key,
+        "short_code": pending_short_code or None,
         "connected": False,
         "mode": "oauth",
         "auth_url": auth_url,
         "expires_in": PENDING_TTL_S,
         "message": conf["connect_message"],
     }
+    if provider in MULTI_ACCOUNT_PROVIDERS and account_id:
+        result["account_id"] = pending_key
+        result["reconnect"] = True
+    return result
 
 
-def begin_dhan_connect(*, force: bool = False) -> dict:
-    return _begin_oauth_connect("dhan", force=force)
+def begin_dhan_connect(
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
+    return _begin_oauth_connect(
+        "dhan", force=force, account_id=account_id, short_code=short_code, label=label
+    )
 
 
 def begin_kite_connect(*, force: bool = False) -> dict:
@@ -1159,21 +1557,34 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
     conf = _oauth_conf(provider)
     label = conf["label"]
     store = _load_store()
-    pending = (store.get("pending") or {}).get(provider) or {}
-    if not pending:
+    pending_map = store.get("pending") or {}
+    candidate_keys = [
+        key for key, item in pending_map.items()
+        if isinstance(item, dict)
+        and (key == provider or str(item.get("provider") or key) == provider)
+    ]
+    if not candidate_keys:
         raise MCPAuthError(
             f"No pending {label} MCP login; start again from Settings.", code="MCP_STATE_MISSING", status_code=400
         )
+    matched_key = None
+    if state:
+        for key in candidate_keys:
+            pending_item = pending_map.get(key) or {}
+            if hmac.compare_digest(str(pending_item.get("state") or ""), str(state)):
+                matched_key = key
+                break
+    if matched_key is None:
+        raise MCPAuthError(f"Invalid {label} login state.", code="MCP_STATE_INVALID", status_code=400)
+    pending = pending_map.get(matched_key) or {}
     try:
         created = float(pending.get("created_at") or 0)
     except (TypeError, ValueError):
         created = 0
     if time.time() - created > PENDING_TTL_S:
-        store.get("pending", {}).pop(provider, None)
+        store.get("pending", {}).pop(matched_key, None)
         _save_store(store)
         raise MCPAuthError(f"{label} login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
-    if not state or not hmac.compare_digest(str(pending.get("state") or ""), str(state)):
-        raise MCPAuthError(f"Invalid {label} login state.", code="MCP_STATE_INVALID", status_code=400)
     if not code:
         raise MCPAuthError(f"{label} login did not return an authorization code.", code="MCP_CODE_MISSING", status_code=400)
 
@@ -1214,8 +1625,15 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
             status_code=502,
         ) from exc
 
+    account_key = str(pending.get("account_key") or matched_key)
+    short_code = str(pending.get("short_code") or "").strip().upper()
+    if not short_code and account_key == provider:
+        short_code = "MAIN"
     connection = {
         "provider": provider,
+        "account_key": account_key,
+        "short_code": short_code,
+        "label": str(pending.get("label") or ""),
         "mode": "mcp",
         "connected": True,
         "connected_at": _now_iso(),
@@ -1233,11 +1651,12 @@ def complete_oauth_callback(provider: str, code: str, state: str) -> dict:
             "obtained_at": _now_iso(),
         },
     }
-    store.setdefault("connections", {})[provider] = connection
-    store.get("pending", {}).pop(provider, None)
+    store.setdefault("connections", {})[account_key] = connection
+    store.get("pending", {}).pop(matched_key, None)
     store["active_provider"] = provider
+    store["active_account"] = account_key
     _save_store(store)
-    return _public_connection_summary(provider, connection)
+    return _public_connection_summary(provider, connection, account_key=account_key)
 
 
 def complete_dhan_callback(code: str, state: str) -> dict:
@@ -1251,6 +1670,7 @@ def complete_kite_callback(code: str, state: str) -> dict:
 def _oauth_access_token(provider: str, connection: dict) -> str:
     conf = _oauth_conf(provider)
     label = conf["label"]
+    account_key = str(connection.get("account_key") or provider)
     oauth = connection.get("oauth") or {}
     access = str(oauth.get("access_token") or "")
     try:
@@ -1261,7 +1681,7 @@ def _oauth_access_token(provider: str, connection: dict) -> str:
         return access
     refresh = str(oauth.get("refresh_token") or "")
     if not conf["supports_refresh"] or not refresh:
-        _mark_reauth(provider, f"{label} MCP session expired; sign in again")
+        _mark_reauth(account_key, f"{label} MCP session expired; sign in again")
         raise MCPAuthError(
             f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
         )
@@ -1273,13 +1693,15 @@ def _oauth_access_token(provider: str, connection: dict) -> str:
             "resource": str(oauth.get("resource") or conf["mcp_url"]),
         }, client_secret=str(oauth.get("client_secret") or "") or None)
     except MCPBrokerError as exc:
-        _mark_reauth(provider, f"{label} MCP token refresh failed")
+        _mark_reauth(account_key, f"{label} MCP token refresh failed")
         raise MCPAuthError(
             f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
         ) from exc
 
     store = _load_store()
-    stored = (store.get("connections") or {}).get(provider) or {}
+    connections = store.get("connections") or {}
+    target_key = account_key if account_key in connections else provider
+    stored = connections.get(target_key) or {}
     stored_oauth = dict(stored.get("oauth") or {})
     try:
         expires_in = int(token.get("expires_in") or conf["expires_in_default"])
@@ -1292,7 +1714,10 @@ def _oauth_access_token(provider: str, connection: dict) -> str:
         "obtained_at": _now_iso(),
     })
     stored["oauth"] = stored_oauth
-    store.setdefault("connections", {})[provider] = stored
+    stored.setdefault("provider", provider)
+    stored.setdefault("account_key", target_key)
+    connections[target_key] = stored
+    store["connections"] = connections
     _save_store(store)
     return stored_oauth["access_token"]
 
@@ -1309,12 +1734,13 @@ def _oauth_call(
 ) -> tuple[dict, str]:
     conf = _oauth_conf(provider)
     label = conf["label"]
+    account_key = str(connection.get("account_key") or provider)
     token = _oauth_access_token(provider, connection)
     client = MCPHttpClient(conf["mcp_url"], headers={"Authorization": f"Bearer {token}"})
     try:
         result = client.call_tool(tool, arguments or {})
     except MCPAuthError:
-        _mark_reauth(provider, f"{label} MCP authorization failed")
+        _mark_reauth(account_key, f"{label} MCP authorization failed")
         raise MCPAuthError(
             f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
         )
@@ -1326,7 +1752,7 @@ def _oauth_call(
         if any(marker in low for marker in (
             "unauthor", "expired", "token", "authentication", "401", "session", "terminated", "login",
         )):
-            _mark_reauth(provider, f"{label} MCP authorization failed")
+            _mark_reauth(account_key, f"{label} MCP authorization failed")
             raise MCPAuthError(
                 f"{label} MCP session expired; reconnect {PROVIDER_LABELS[provider]}.", code="MCP_REAUTH_REQUIRED"
             )
@@ -1401,14 +1827,115 @@ def _hdfc_client(session_id: Optional[str] = None, *, initialized: bool = False)
     )
 
 
-def begin_hdfc_connect(*, force: bool = False) -> dict:
-    store = _load_store()
-    existing = (store.get("connections") or {}).get("hdfc-sky") or {}
-    if existing.get("connected") and not existing.get("requires_reauth") and not force:
-        return {
-            "provider": "hdfc-sky", "connected": True, "mode": "login_link",
-            "message": "HDFC Sky MCP is already connected.",
+def _prepare_login_link_target(
+    provider: str,
+    store: dict,
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> tuple[str, str, str, dict, Optional[dict]]:
+    connections = store.get("connections") or {}
+    existing_primary = connections.get(provider) or {}
+    if account_id:
+        account_key = str(account_id).strip()
+        target = connections.get(account_key)
+        if not isinstance(target, dict):
+            raise MCPBrokerError(
+                f"Broker account '{account_key}' was not found.",
+                code="MCP_ACCOUNT_NOT_FOUND",
+                status_code=404,
+            )
+        if _connection_provider(account_key, target) != provider:
+            raise MCPBrokerError(
+                f"Account '{account_key}' does not belong to {PROVIDER_LABELS.get(provider, provider)}.",
+                code="MCP_ACCOUNT_PROVIDER_MISMATCH",
+                status_code=400,
+            )
+        code = _connection_short_code(account_key, target)
+        if target.get("connected") and not target.get("requires_reauth") and not force:
+            return account_key, code, str(target.get("label") or ""), target, {
+                "provider": provider,
+                "account_key": account_key,
+                "short_code": code or None,
+                "connected": True,
+                "mode": "login_link",
+                "message": f"{_account_display_name(account_key, target)} is already connected.",
+            }
+        if short_code is not None and str(short_code).strip():
+            new_code = _normalize_short_code(short_code)
+            if _short_code_taken(store, provider, new_code, exclude_key=account_key):
+                raise MCPBrokerError(
+                    f"Account initials '{new_code}' is already used by another {PROVIDER_LABELS.get(provider, provider)} account.",
+                    code="MCP_ACCOUNT_CODE_TAKEN",
+                    status_code=409,
+                )
+            code = new_code
+        lbl = str(label if label is not None else target.get("label") or "")
+        return account_key, code, lbl, target, None
+    if short_code is not None and str(short_code).strip():
+        code = _normalize_short_code(short_code)
+        if _short_code_taken(store, provider, code):
+            raise MCPBrokerError(
+                f"Account initials '{code}' is already used by another {PROVIDER_LABELS.get(provider, provider)} account.",
+                code="MCP_ACCOUNT_CODE_TAKEN",
+                status_code=409,
+            )
+        pending_key = _pending_key_for_new_account(store, provider, code)
+        return pending_key, code, str(label or "").strip(), {}, None
+    if existing_primary.get("connected") and not existing_primary.get("requires_reauth") and not force:
+        code = _connection_short_code(provider, existing_primary)
+        return provider, code, str(existing_primary.get("label") or ""), existing_primary, {
+            "provider": provider,
+            "account_key": provider,
+            "short_code": code or None,
+            "connected": True,
+            "mode": "login_link",
+            "message": f"{PROVIDER_LABELS[provider]} is already connected.",
         }
+    return (
+        provider,
+        _connection_short_code(provider, existing_primary) or "MAIN",
+        str(label if label is not None else existing_primary.get("label") or ""),
+        existing_primary,
+        None,
+    )
+
+
+def _login_pending_lookup(store: dict, provider: str, account_id: Optional[str] = None) -> tuple[str, dict]:
+    pending = store.get("pending") or {}
+    if account_id:
+        key = str(account_id).strip()
+        item = pending.get(key)
+        if isinstance(item, dict):
+            return key, item
+        for pk, candidate in pending.items():
+            if isinstance(candidate, dict) and str(candidate.get("account_key") or pk) == key:
+                return pk, candidate
+        return key, {}
+    item = pending.get(provider)
+    if isinstance(item, dict):
+        return provider, item
+    for pk, candidate in pending.items():
+        if isinstance(candidate, dict) and _connection_provider(pk, candidate) == provider:
+            return pk, candidate
+    return provider, {}
+
+
+def begin_hdfc_connect(
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
+    store = _load_store()
+    pending_key, acct_short_code, acct_label, _existing, early = _prepare_login_link_target(
+        "hdfc-sky", store, force=force, account_id=account_id, short_code=short_code, label=label,
+    )
+    if early:
+        return early
     client = _hdfc_client()
     client.initialize()
     if not client.session_id:
@@ -1432,7 +1959,11 @@ def begin_hdfc_connect(*, force: bool = False) -> dict:
             f"HDFC Sky login URL was not returned: {_sanitize_error(text)}", code="MCP_HDFC_LOGIN_FAILED"
         )
     login_url = match.group(0).rstrip(").,;")
-    store.setdefault("pending", {})["hdfc-sky"] = {
+    store.setdefault("pending", {})[pending_key] = {
+        "provider": "hdfc-sky",
+        "account_key": pending_key,
+        "short_code": acct_short_code,
+        "label": acct_label,
         "session_id": client.session_id,
         "login_url": login_url,
         "tool_names": tool_names,
@@ -1441,6 +1972,8 @@ def begin_hdfc_connect(*, force: bool = False) -> dict:
     _save_store(store)
     return {
         "provider": "hdfc-sky",
+        "account_key": pending_key,
+        "short_code": acct_short_code or None,
         "connected": False,
         "mode": "login_link",
         "auth_url": login_url,
@@ -1449,12 +1982,14 @@ def begin_hdfc_connect(*, force: bool = False) -> dict:
     }
 
 
-def verify_hdfc_connection() -> dict:
+def verify_hdfc_connection(account_id: Optional[str] = None) -> dict:
     store = _load_store()
-    existing = (store.get("connections") or {}).get("hdfc-sky") or {}
-    pending = (store.get("pending") or {}).get("hdfc-sky") or {}
+    connections = store.get("connections") or {}
+    existing_key = str(account_id).strip() if account_id else "hdfc-sky"
+    existing = connections.get(existing_key) or {}
+    pending_key, pending = _login_pending_lookup(store, "hdfc-sky", account_id)
     if existing.get("connected") and not existing.get("requires_reauth") and not pending:
-        return _public_connection_summary("hdfc-sky", existing)
+        return _public_connection_summary("hdfc-sky", existing, account_key=existing_key)
     if not pending:
         raise MCPBrokerError(
             "No pending HDFC Sky login; start the connection from Settings.",
@@ -1465,7 +2000,7 @@ def verify_hdfc_connection() -> dict:
     except (TypeError, ValueError):
         created = 0
     if time.time() - created > PENDING_TTL_S:
-        store.get("pending", {}).pop("hdfc-sky", None)
+        store.get("pending", {}).pop(pending_key, None)
         _save_store(store)
         raise MCPAuthError("HDFC Sky login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
 
@@ -1475,7 +2010,7 @@ def verify_hdfc_connection() -> dict:
         result = client.call_tool("fetchHoldings", {})
     except MCPAuthError:
         return {
-            "provider": "hdfc-sky", "connected": False, "pending": True, "mode": "login_link",
+            "provider": "hdfc-sky", "account_key": pending_key, "connected": False, "pending": True, "mode": "login_link",
             "message": "Waiting for HDFC Sky login to complete.",
         }
     text = result_text(result)
@@ -1483,15 +2018,22 @@ def verify_hdfc_connection() -> dict:
         low = text.lower()
         if any(marker in low for marker in ("login", "session", "expire", "unauthor")):
             return {
-                "provider": "hdfc-sky", "connected": False, "pending": True, "mode": "login_link",
+                "provider": "hdfc-sky", "account_key": pending_key, "connected": False, "pending": True, "mode": "login_link",
                 "message": "Waiting for HDFC Sky login to complete.",
             }
         raise MCPBrokerError(
             f"HDFC Sky holdings check failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502
         )
     holdings = normalize_holdings(parse_json_payload(text))
+    account_key = str(pending.get("account_key") or pending_key)
+    short_code = str(pending.get("short_code") or "").strip().upper()
+    if not short_code and account_key == "hdfc-sky":
+        short_code = "MAIN"
     connection = {
         "provider": "hdfc-sky",
+        "account_key": account_key,
+        "short_code": short_code,
+        "label": str(pending.get("label") or ""),
         "mode": "mcp",
         "connected": True,
         "connected_at": _now_iso(),
@@ -1500,11 +2042,12 @@ def verify_hdfc_connection() -> dict:
         "tool_names": list(pending.get("tool_names") or []),
         "last_holdings_count": len(holdings),
     }
-    store.setdefault("connections", {})["hdfc-sky"] = connection
-    store.get("pending", {}).pop("hdfc-sky", None)
+    store.setdefault("connections", {})[account_key] = connection
+    store.get("pending", {}).pop(pending_key, None)
     store["active_provider"] = "hdfc-sky"
+    store["active_account"] = account_key
     _save_store(store)
-    summary = _public_connection_summary("hdfc-sky", connection)
+    summary = _public_connection_summary("hdfc-sky", connection, account_key=account_key)
     summary["holdings_count"] = len(holdings)
     return summary
 
@@ -1514,26 +2057,27 @@ def _hdfc_call(connection: dict, tool: str, arguments: Optional[dict] = None) ->
         raise MCPBrokerError(
             f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403
         )
+    account_key = str(connection.get("account_key") or "hdfc-sky")
     session_id = str(connection.get("session_id") or "")
     if not session_id:
-        _mark_reauth("hdfc-sky", "HDFC Sky MCP session missing")
+        _mark_reauth(account_key, "HDFC Sky MCP session missing")
         raise MCPAuthError("HDFC Sky MCP session missing; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
     client = _hdfc_client(session_id=session_id, initialized=True)
     try:
         result = client.call_tool(tool, arguments or {})
     except MCPAuthError:
-        _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+        _mark_reauth(account_key, "HDFC Sky MCP session expired")
         raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
     except MCPBrokerError as exc:
         if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
-            _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+            _mark_reauth(account_key, "HDFC Sky MCP session expired")
             raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED") from exc
         raise
     text = result_text(result)
     if result_is_error(result):
         low = text.lower()
         if any(marker in low for marker in ("login", "session", "expire", "unauthor")):
-            _mark_reauth("hdfc-sky", "HDFC Sky MCP session expired")
+            _mark_reauth(account_key, "HDFC Sky MCP session expired")
             raise MCPAuthError("HDFC Sky MCP session expired; reconnect HDFC Sky MCP.", code="MCP_REAUTH_REQUIRED")
         raise MCPBrokerError(
             f"HDFC Sky MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502
@@ -1831,14 +2375,20 @@ def _mosl_client() -> MCPHttpClient:
     return MCPHttpClient(MOSL_MCP_URL)
 
 
-def begin_kotak_connect(ucc: str, *, force: bool = False) -> dict:
+def begin_kotak_connect(
+    ucc: str,
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
     store = _load_store()
-    existing = (store.get("connections") or {}).get("kotak-neo") or {}
-    if existing.get("connected") and not existing.get("requires_reauth") and not force:
-        return {
-            "provider": "kotak-neo", "connected": True, "mode": "login_link",
-            "message": "Kotak Neo MCP is already connected.",
-        }
+    pending_key, acct_short_code, acct_label, _existing, early = _prepare_login_link_target(
+        "kotak-neo", store, force=force, account_id=account_id, short_code=short_code, label=label,
+    )
+    if early:
+        return early
     code = str(ucc or "").strip().upper()
     if len(code) != 5:
         raise MCPAuthError(
@@ -1870,7 +2420,11 @@ def begin_kotak_connect(ucc: str, *, force: bool = False) -> dict:
         raise MCPBrokerError(
             f"Kotak Neo login response was incomplete: {_sanitize_error(text)}", code="MCP_KOTAK_LOGIN_FAILED",
         )
-    store.setdefault("pending", {})["kotak-neo"] = {
+    store.setdefault("pending", {})[pending_key] = {
+        "provider": "kotak-neo",
+        "account_key": pending_key,
+        "short_code": acct_short_code,
+        "label": acct_label,
         "broker_session_id": broker_session,
         "login_url": login_url,
         "ucc": code,
@@ -1880,6 +2434,8 @@ def begin_kotak_connect(ucc: str, *, force: bool = False) -> dict:
     _save_store(store)
     return {
         "provider": "kotak-neo",
+        "account_key": pending_key,
+        "short_code": acct_short_code or None,
         "connected": False,
         "mode": "login_link",
         "auth_url": login_url,
@@ -1895,10 +2451,25 @@ def _waiting(provider: str, message: str) -> dict:
     }
 
 
-def _store_login_connection(provider: str, *, session_field: str, session_id: str, pending: dict, holdings: list[Holding]) -> dict:
+def _store_login_connection(
+    provider: str,
+    *,
+    session_field: str,
+    session_id: str,
+    pending: dict,
+    holdings: list[Holding],
+    pending_key: Optional[str] = None,
+) -> dict:
     store = _load_store()
+    account_key = str(pending.get("account_key") or pending_key or provider)
+    short_code = str(pending.get("short_code") or "").strip().upper()
+    if not short_code and account_key == provider:
+        short_code = "MAIN"
     connection = {
         "provider": provider,
+        "account_key": account_key,
+        "short_code": short_code,
+        "label": str(pending.get("label") or ""),
         "mode": "mcp",
         "connected": True,
         "connected_at": _now_iso(),
@@ -1907,11 +2478,12 @@ def _store_login_connection(provider: str, *, session_field: str, session_id: st
         "tool_names": list(pending.get("tool_names") or []),
         "last_holdings_count": len(holdings),
     }
-    store.setdefault("connections", {})[provider] = connection
-    store.get("pending", {}).pop(provider, None)
+    store.setdefault("connections", {})[account_key] = connection
+    store.get("pending", {}).pop(str(pending_key or account_key), None)
     store["active_provider"] = provider
+    store["active_account"] = account_key
     _save_store(store)
-    summary = _public_connection_summary(provider, connection)
+    summary = _public_connection_summary(provider, connection, account_key=account_key)
     summary["holdings_count"] = len(holdings)
     return summary
 
@@ -1934,19 +2506,21 @@ def _kotak_login_pending(result: dict, text: str) -> bool:
     ))
 
 
-def verify_kotak_connection() -> dict:
+def verify_kotak_connection(account_id: Optional[str] = None) -> dict:
     store = _load_store()
-    existing = (store.get("connections") or {}).get("kotak-neo") or {}
-    pending = (store.get("pending") or {}).get("kotak-neo") or {}
+    connections = store.get("connections") or {}
+    existing_key = str(account_id).strip() if account_id else "kotak-neo"
+    existing = connections.get(existing_key) or {}
+    pending_key, pending = _login_pending_lookup(store, "kotak-neo", account_id)
     if existing.get("connected") and not existing.get("requires_reauth") and not pending:
-        return _public_connection_summary("kotak-neo", existing)
+        return _public_connection_summary("kotak-neo", existing, account_key=existing_key)
     if not pending:
         raise MCPBrokerError(
             "No pending Kotak Neo login; start the connection from Settings.",
             code="MCP_NO_PENDING_LOGIN", status_code=400,
         )
     if _pending_expired(pending):
-        store.get("pending", {}).pop("kotak-neo", None)
+        store.get("pending", {}).pop(pending_key, None)
         _save_store(store)
         raise MCPAuthError("Kotak Neo login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
     broker_session = str(pending.get("broker_session_id") or "")
@@ -1981,7 +2555,12 @@ def verify_kotak_connection() -> dict:
         hpayload = parse_json_payload(htext)
     holdings = normalize_holdings(hpayload)
     return _store_login_connection(
-        "kotak-neo", session_field="session_id", session_id=broker_session, pending=pending, holdings=holdings,
+        "kotak-neo",
+        session_field="session_id",
+        session_id=broker_session,
+        pending=pending,
+        holdings=holdings,
+        pending_key=pending_key,
     )
 
 
@@ -1990,20 +2569,21 @@ def _kotak_call(connection: dict, tool: str, arguments: Optional[dict] = None) -
         raise MCPBrokerError(
             f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403,
         )
+    account_key = str(connection.get("account_key") or "kotak-neo")
     session_id = str(connection.get("session_id") or "")
     if not session_id:
-        _mark_reauth("kotak-neo", "Kotak Neo MCP session missing")
+        _mark_reauth(account_key, "Kotak Neo MCP session missing")
         raise MCPAuthError("Kotak Neo MCP session missing; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
     args = dict(arguments or {})
     args["sessionid"] = session_id
     try:
         result = _kotak_client().call_tool(tool, args)
     except MCPAuthError:
-        _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+        _mark_reauth(account_key, "Kotak Neo MCP session expired")
         raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
     except MCPBrokerError as exc:
         if any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
-            _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+            _mark_reauth(account_key, "Kotak Neo MCP session expired")
             raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED") from exc
         raise
     text = result_text(result)
@@ -2011,7 +2591,7 @@ def _kotak_call(connection: dict, tool: str, arguments: Optional[dict] = None) -
     if result_is_error(result) or text.lstrip().startswith("❌"):
         low = text.lower()
         if any(marker in low for marker in ("login", "session", "expire", "unauthor", "invalid")):
-            _mark_reauth("kotak-neo", "Kotak Neo MCP session expired")
+            _mark_reauth(account_key, "Kotak Neo MCP session expired")
             raise MCPAuthError("Kotak Neo MCP session expired; reconnect Kotak Neo MCP.", code="MCP_REAUTH_REQUIRED")
         raise MCPBrokerError(
             f"Kotak Neo MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502,
@@ -2049,14 +2629,19 @@ def _kotak_positions(connection: dict) -> list[Position]:
     return _normalize_positions_from_rows(rows) if rows else []
 
 
-def begin_mosl_connect(*, force: bool = False) -> dict:
+def begin_mosl_connect(
+    *,
+    force: bool = False,
+    account_id: Optional[str] = None,
+    short_code: Optional[str] = None,
+    label: Optional[str] = None,
+) -> dict:
     store = _load_store()
-    existing = (store.get("connections") or {}).get("motilal-oswal") or {}
-    if existing.get("connected") and not existing.get("requires_reauth") and not force:
-        return {
-            "provider": "motilal-oswal", "connected": True, "mode": "login_link",
-            "message": "Motilal Oswal MCP is already connected.",
-        }
+    pending_key, acct_short_code, acct_label, _existing, early = _prepare_login_link_target(
+        "motilal-oswal", store, force=force, account_id=account_id, short_code=short_code, label=label,
+    )
+    if early:
+        return early
     client = _mosl_client()
     client.initialize()
     try:
@@ -2084,7 +2669,11 @@ def begin_mosl_connect(*, force: bool = False) -> dict:
             f"Motilal Oswal login response was incomplete: {_sanitize_error(text)}",
             code="MCP_MOSL_LOGIN_FAILED",
         )
-    store.setdefault("pending", {})["motilal-oswal"] = {
+    store.setdefault("pending", {})[pending_key] = {
+        "provider": "motilal-oswal",
+        "account_key": pending_key,
+        "short_code": acct_short_code,
+        "label": acct_label,
         "broker_session_id": broker_session,
         "login_url": login_url,
         "tool_names": tool_names,
@@ -2093,6 +2682,8 @@ def begin_mosl_connect(*, force: bool = False) -> dict:
     _save_store(store)
     return {
         "provider": "motilal-oswal",
+        "account_key": pending_key,
+        "short_code": acct_short_code or None,
         "connected": False,
         "mode": "login_link",
         "auth_url": login_url,
@@ -2130,19 +2721,21 @@ def _mosl_authenticated(result: dict, payload: Any, text: str) -> bool:
     return False
 
 
-def verify_mosl_connection() -> dict:
+def verify_mosl_connection(account_id: Optional[str] = None) -> dict:
     store = _load_store()
-    existing = (store.get("connections") or {}).get("motilal-oswal") or {}
-    pending = (store.get("pending") or {}).get("motilal-oswal") or {}
+    connections = store.get("connections") or {}
+    existing_key = str(account_id).strip() if account_id else "motilal-oswal"
+    existing = connections.get(existing_key) or {}
+    pending_key, pending = _login_pending_lookup(store, "motilal-oswal", account_id)
     if existing.get("connected") and not existing.get("requires_reauth") and not pending:
-        return _public_connection_summary("motilal-oswal", existing)
+        return _public_connection_summary("motilal-oswal", existing, account_key=existing_key)
     if not pending:
         raise MCPBrokerError(
             "No pending Motilal Oswal login; start the connection from Settings.",
             code="MCP_NO_PENDING_LOGIN", status_code=400,
         )
     if _pending_expired(pending):
-        store.get("pending", {}).pop("motilal-oswal", None)
+        store.get("pending", {}).pop(pending_key, None)
         _save_store(store)
         raise MCPAuthError("Motilal Oswal login expired; start again from Settings.", code="MCP_STATE_EXPIRED", status_code=400)
     broker_session = str(pending.get("broker_session_id") or "")
@@ -2178,7 +2771,12 @@ def verify_mosl_connection() -> dict:
         hpayload = parse_json_payload(htext)
     holdings = normalize_holdings(hpayload)
     return _store_login_connection(
-        "motilal-oswal", session_field="session_id", session_id=broker_session, pending=pending, holdings=holdings,
+        "motilal-oswal",
+        session_field="session_id",
+        session_id=broker_session,
+        pending=pending,
+        holdings=holdings,
+        pending_key=pending_key,
     )
 
 
@@ -2187,20 +2785,21 @@ def _mosl_call(connection: dict, tool: str, arguments: Optional[dict] = None) ->
         raise MCPBrokerError(
             f"Tool '{tool}' is not allowed for read-only broker access.", code="MCP_TOOL_BLOCKED", status_code=403,
         )
+    account_key = str(connection.get("account_key") or "motilal-oswal")
     session_id = str(connection.get("session_id") or "")
     if not session_id:
-        _mark_reauth("motilal-oswal", "Motilal Oswal MCP session missing")
+        _mark_reauth(account_key, "Motilal Oswal MCP session missing")
         raise MCPAuthError("Motilal Oswal MCP session missing; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
     args = dict(arguments or {})
     args.setdefault("session_id", session_id)
     try:
         result = _mosl_client().call_tool(tool, args)
     except MCPAuthError:
-        _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+        _mark_reauth(account_key, "Motilal Oswal MCP session expired")
         raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
     except MCPBrokerError as exc:
         if any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
-            _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+            _mark_reauth(account_key, "Motilal Oswal MCP session expired")
             raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED") from exc
         raise
     text = result_text(result)
@@ -2208,7 +2807,7 @@ def _mosl_call(connection: dict, tool: str, arguments: Optional[dict] = None) ->
     if result_is_error(result) or _payload_indicates_error(payload):
         low = text.lower()
         if any(marker in low for marker in ("login", "session", "expire", "unauthor", "invalid session")):
-            _mark_reauth("motilal-oswal", "Motilal Oswal MCP session expired")
+            _mark_reauth(account_key, "Motilal Oswal MCP session expired")
             raise MCPAuthError("Motilal Oswal MCP session expired; reconnect Motilal Oswal MCP.", code="MCP_REAUTH_REQUIRED")
         raise MCPBrokerError(
             f"Motilal Oswal MCP tool '{tool}' failed: {_sanitize_error(text)}", code="MCP_TOOL_ERROR", status_code=502,
@@ -2400,7 +2999,17 @@ def normalize_holdings(payload: Any) -> list[Holding]:
         symbol = str(_pick(row, _SYMBOL_KEYS) or "").strip().upper()
         if not symbol or symbol in {"NAN", "NONE"}:
             continue
-        qty = int(round(_to_float(_pick(row, _QTY_KEYS), 0.0) or 0.0))
+        qty_raw = _to_float(_pick(row, _QTY_KEYS), 0.0) or 0.0
+        # HDFC Sky returns MTF positions in fetchHoldings with all normal
+        # quantity fields at 0 and the financed quantity in ``pms_quantity``.
+        # Without this fallback those rows are dropped (e.g. 27 MTF holdings
+        # missing from an 83-row holdings response).
+        if qty_raw <= 0:
+            qty_raw = _to_float(
+                _pick(row, ("pms_quantity", "pms_qty", "mtf_quantity", "mtf_qty")),
+                0.0,
+            ) or 0.0
+        qty = int(round(qty_raw))
         if qty <= 0 or symbol in seen:
             continue
         seen.add(symbol)
@@ -2810,7 +3419,13 @@ def _hdfc_holdings_rows(connection: dict) -> list[Holding]:
 
 
 def _hdfc_positions(connection: dict) -> list[Position]:
-    """HDFC netwise (historical) + live positions, deduped by symbol/product/segment."""
+    """HDFC netwise (historical) + live positions, deduped by symbol/product/segment.
+
+    HDFC Sky also exposes MTF-financed holdings in ``fetchHoldings`` with
+    normal quantity fields at 0 and ``pms_quantity`` > 0.  Include those as
+    product=MTF positions so the portfolio page shows both cash holdings and
+    the MTF book.
+    """
     merged: list[Position] = []
     seen: set[tuple] = set()
     for ptype in ("historical", "live"):
@@ -2831,6 +3446,55 @@ def _hdfc_positions(connection: dict) -> list[Position]:
                 continue
             seen.add(key)
             merged.append(pos)
+
+    # MTF rows carried in the holdings response.
+    try:
+        _, htext = _hdfc_call(connection, "fetchHoldings", {})
+        hpayload = parse_json_payload(htext)
+        hdata = hpayload.get("data") if isinstance(hpayload, dict) else None
+        hrows = hdata.get("holdings") if isinstance(hdata, dict) else hdata
+        if isinstance(hrows, list):
+            for row in hrows:
+                if not isinstance(row, dict):
+                    continue
+                net_qty = _to_float(
+                    _pick(row, ("net_holding_quantity", "net_holding_qty", "quantity", "qty")),
+                    0.0,
+                ) or 0.0
+                mtf_qty = _to_float(
+                    _pick(row, ("pms_quantity", "pms_qty", "mtf_quantity", "mtf_qty")),
+                    0.0,
+                ) or 0.0
+                if net_qty > 0 or mtf_qty <= 0:
+                    continue
+                symbol = str(_pick(row, _SYMBOL_KEYS) or "").strip().upper()
+                if not symbol:
+                    continue
+                avg = _to_float(
+                    _pick(row, ("actual_buy_avg", "buy_avg", "avg_cost", "avg_price", "average_price")),
+                    0.0,
+                ) or 0.0
+                ltp = _to_float(_pick(row, _LTP_KEYS), 0.0) or 0.0
+                qty = int(round(mtf_qty))
+                pnl = (ltp - avg) * qty if ltp > 0 and avg > 0 else 0.0
+                key = (symbol, "NSE", "MTF", "MTF")
+                if key in seen:
+                    continue
+                seen.add(key)
+                merged.append(Position(
+                    symbol=symbol,
+                    exchange="NSE",
+                    qty=qty,
+                    avg_cost=round(float(avg), 4),
+                    ltp=round(float(ltp), 2),
+                    pnl=round(float(pnl), 2),
+                    product="MTF",
+                    segment="MTF",
+                ))
+    except MCPAuthError:
+        raise
+    except MCPBrokerError:
+        pass
     return merged
 
 
@@ -2957,15 +3621,17 @@ def _kite_paginated_rows(connection: dict, tool: str, base_args: dict) -> list[d
 # ── BrokerAdapter over an MCP connection ─────────────────────────────────────
 
 class McpBrokerAdapter(BrokerAdapter):
-    """Read-only BrokerAdapter backed by an active MCP connection."""
+    """Read-only BrokerAdapter backed by an active MCP connection/account."""
 
     def __init__(self, connection: dict):
         self.provider = validate_provider(str(connection.get("provider") or ""))
+        self.account_key = str(connection.get("account_key") or self.provider)
         self._connection = dict(connection)
 
     def _conn(self) -> dict:
-        conn = _require_connection(self.provider)
+        conn = _require_connection(self.account_key)
         self._connection = conn
+        self.provider = validate_provider(str(conn.get("provider") or self.provider))
         return conn
 
     def ping(self) -> bool:

@@ -462,32 +462,40 @@ def _rebuild_portfolio_after_sync() -> None:
 
 
 def _sync_adapter_provider(provider: str, display_name: str, adapter,
-                           import_trades: bool, from_date: str, to_date: str) -> dict:
+                           import_trades: bool, from_date: str, to_date: str,
+                           *, report_provider: Optional[str] = None,
+                           account_key: Optional[str] = None,
+                           short_code: Optional[str] = None) -> dict:
+    storage_key = provider
+    broker_provider = report_provider or provider
+    acct_key = account_key or storage_key
     try:
         holdings = adapter.get_holdings()
-        _save_holdings(holdings, broker=provider)
+        _save_holdings(holdings, broker=storage_key)
 
         positions_count = 0
         positions_error = ""
         try:
             positions = adapter.get_positions()
-            _save_positions(positions, broker=provider)
+            _save_positions(positions, broker=storage_key)
             positions_count = len(positions)
         except Exception as exc:  # noqa: BLE001 - positions are additive; holdings sync still succeeds
             positions_error = str(exc)
-            logger.warning("[Broker] Positions sync failed for %s: %s", provider, exc)
-            _save_positions([], broker=provider)
+            logger.warning("[Broker] Positions sync failed for %s: %s", storage_key, exc)
+            _save_positions([], broker=storage_key)
 
         trades_imported = 0
         if import_trades:
             start, end = _default_trade_window(from_date, to_date)
             trades = adapter.get_trade_history(start, end)
-            trades_imported = _merge_trades(trades, broker=provider)
+            trades_imported = _merge_trades(trades, broker=storage_key)
 
-        _log_sync(provider, len(holdings), trades_imported, "DONE")
+        _log_sync(storage_key, len(holdings), trades_imported, "DONE")
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return {
-            "provider": provider,
+            "provider": broker_provider,
+            "account_key": acct_key,
+            "short_code": short_code or None,
             "display_name": display_name,
             "status": "DONE",
             "holdings_count": len(holdings),
@@ -498,10 +506,12 @@ def _sync_adapter_provider(provider: str, display_name: str, adapter,
             "last_synced": now,
         }
     except Exception as exc:  # noqa: BLE001
-        logger.error("[Broker] Sync failed for %s: %s", provider, exc)
-        _log_sync(provider, 0, 0, "FAILED", str(exc))
+        logger.error("[Broker] Sync failed for %s: %s", storage_key, exc)
+        _log_sync(storage_key, 0, 0, "FAILED", str(exc))
         return {
-            "provider": provider,
+            "provider": broker_provider,
+            "account_key": acct_key,
+            "short_code": short_code or None,
             "display_name": display_name,
             "status": "FAILED",
             "holdings_count": 0,
@@ -515,19 +525,33 @@ def _sync_adapter_provider(provider: str, display_name: str, adapter,
 
 def _sync_mcp_provider(mcp_broker, provider: str, connection: dict,
                        import_trades: bool, from_date: str, to_date: str) -> dict:
-    display_name = mcp_broker.PROVIDER_LABELS.get(provider, provider)
+    provider_id = str(connection.get("provider") or provider)
+    if hasattr(mcp_broker, "account_display_name"):
+        display_name = mcp_broker.account_display_name(provider, connection)
+    else:
+        display_name = mcp_broker.PROVIDER_LABELS.get(provider_id, provider_id)
+    account_key = str(connection.get("account_key") or provider)
+    short_code = str(connection.get("short_code") or "") or None
     return _sync_adapter_provider(
         provider, display_name, mcp_broker.McpBrokerAdapter(connection),
         import_trades, from_date, to_date,
+        report_provider=provider_id, account_key=account_key, short_code=short_code,
     )
 
 
 def _sync_api_provider(rest_brokers, provider: str, connection: dict,
                        import_trades: bool, from_date: str, to_date: str) -> dict:
-    display_name = rest_brokers.PROVIDER_LABELS.get(provider, provider)
+    provider_id = str(connection.get("provider") or provider)
+    if hasattr(rest_brokers, "account_display_name"):
+        display_name = rest_brokers.account_display_name(provider, connection)
+    else:
+        display_name = rest_brokers.PROVIDER_LABELS.get(provider_id, provider_id)
+    account_key = str(connection.get("account_key") or provider)
+    short_code = str(connection.get("short_code") or "") or None
     return _sync_adapter_provider(
         provider, display_name, rest_brokers.RestBrokerAdapter(connection),
         import_trades, from_date, to_date,
+        report_provider=provider_id, account_key=account_key, short_code=short_code,
     )
 
 
@@ -589,9 +613,10 @@ def run(import_trades: bool = False,
         has_mcp = any(p in connected for p in targets)
         has_api = any(p in api_connected for p in targets)
         connection_mode = "mcp+api" if (has_mcp and has_api) else ("mcp" if has_mcp else "official_api")
+        single_broker = result_rows[0].get("provider") if len(result_rows) == 1 else "multi"
         return {
             "status": status,
-            "broker": targets[0] if len(targets) == 1 else "multi",
+            "broker": single_broker,
             "brokers": targets,
             "connection_mode": connection_mode,
             "holdings_count": sum(row["holdings_count"] for row in result_rows),
@@ -710,12 +735,16 @@ def _snapshot_stats(path: Path) -> tuple[int, Optional[str]]:
 def _mcp_status_summary() -> dict:
     providers: dict = {}
     active = None
+    accounts: list[dict] = []
+    active_account = None
     try:
         from engines.broker import mcp_broker
 
         summary = mcp_broker.get_status_summary()
         providers.update(summary.get("providers") or {})
         active = summary.get("active_provider")
+        accounts = list(summary.get("accounts") or [])
+        active_account = summary.get("active_account")
     except Exception as exc:  # noqa: BLE001 - MCP status must never break /status
         logger.warning("[Broker] MCP status unavailable: %s", type(exc).__name__)
     try:
@@ -723,15 +752,23 @@ def _mcp_status_summary() -> dict:
 
         summary = rest_brokers.get_status_summary()
         providers.update(summary.get("providers") or {})
+        accounts.extend(summary.get("accounts") or [])
         if not active:
             active = summary.get("active_provider")
+        if not active_account:
+            active_account = summary.get("active_account")
     except Exception as exc:  # noqa: BLE001 - API status must never break /status
         logger.warning("[Broker] Official API status unavailable: %s", type(exc).__name__)
     # Only one active provider across both stores: prefer the MCP active_provider
     # when it is connected, otherwise the API active_provider.
     for pid, info in providers.items():
         info["active"] = bool(info.get("connected")) and pid == active
-    return {"providers": providers, "active_provider": active}
+    return {
+        "providers": providers,
+        "active_provider": active,
+        "accounts": accounts,
+        "active_account": active_account,
+    }
 
 
 def get_status() -> dict:
@@ -744,10 +781,43 @@ def get_status() -> dict:
     mcp_connected = bool(connected_mcp_ids)
     active_mcp = mcp_providers.get(active_provider) if active_provider else None
 
+    mcp_accounts = mcp_summary.get("accounts") or []
+    account_rows: list[dict] = []
+    accounts_by_provider: dict[str, list[dict]] = {}
+    for acc in mcp_accounts:
+        akey = str(acc.get("account_key") or acc.get("provider") or "")
+        if not akey:
+            continue
+        hcount_acc, acc_last = _snapshot_stats(broker_holdings_path(akey))
+        pcount_acc, _ = _snapshot_stats(broker_positions_path(akey))
+        row = {
+            "provider": acc.get("provider") or akey,
+            "account_key": akey,
+            "short_code": acc.get("short_code"),
+            "label": acc.get("label"),
+            "display_name": acc.get("account_display_name") or acc.get("display_name") or akey,
+            "connected": bool(acc.get("connected")),
+            "requires_reauth": bool(acc.get("requires_reauth")),
+            "active": bool(acc.get("active")),
+            "holdings_count": hcount_acc,
+            "positions_count": pcount_acc,
+            "last_synced": acc_last,
+            "last_error": acc.get("last_error"),
+        }
+        account_rows.append(row)
+        accounts_by_provider.setdefault(row["provider"], []).append(row)
+
     brokers: list[dict] = []
     for pid, info in mcp_providers.items():
-        hcount, broker_last_synced = _snapshot_stats(broker_holdings_path(pid))
-        pcount, _ = _snapshot_stats(broker_positions_path(pid))
+        provider_accounts = accounts_by_provider.get(pid) or []
+        if provider_accounts:
+            hcount = sum(int(a.get("holdings_count") or 0) for a in provider_accounts)
+            pcount = sum(int(a.get("positions_count") or 0) for a in provider_accounts)
+            synced_vals = [a.get("last_synced") for a in provider_accounts if a.get("last_synced")]
+            broker_last_synced = max(synced_vals) if synced_vals else None
+        else:
+            hcount, broker_last_synced = _snapshot_stats(broker_holdings_path(pid))
+            pcount, _ = _snapshot_stats(broker_positions_path(pid))
         brokers.append({
             "provider": pid,
             "display_name": info.get("display_name") or pid,
@@ -758,6 +828,7 @@ def get_status() -> dict:
             "positions_count": pcount,
             "last_synced": broker_last_synced,
             "last_error": info.get("last_error"),
+            "account_count": len(provider_accounts),
         })
 
     holdings_count, combined_last_synced = _snapshot_stats(BROKER_HOLDINGS)
@@ -801,6 +872,8 @@ def get_status() -> dict:
         "mcp_active_provider": active_provider if mcp_connected else None,
         "mcp_connections": mcp_providers,
         "brokers": brokers,
+        "accounts": account_rows,
+        "active_account": mcp_summary.get("active_account") if mcp_connected else None,
         "provider_fabric": {
             "mode": fabric_mode,
             "providers": [manifest.provider_id for manifest in get_provider_fabric().manifests()],
@@ -839,6 +912,7 @@ def overlay_intelligence(holdings_df: pd.DataFrame) -> pd.DataFrame:
     ml_csv    = cfg.INTELLIGENCE_DIR / "ml_bull_run_scores.csv"
     conf_csv  = cfg.INTELLIGENCE_DIR / "corporate_confidence_scores.csv"
     rot_csv   = cfg.INTELLIGENCE_DIR / "sector_rotation_intelligence.csv"
+    keyl_csv  = cfg.INTELLIGENCE_DIR / "key_levels.csv"
 
     bull = _read_optional_csv(bull_csv)
     bull_cols = ["symbol", "label", "bull_run_score"] + (["sector"] if "sector" not in df.columns else [])
@@ -847,11 +921,31 @@ def overlay_intelligence(holdings_df: pd.DataFrame) -> pd.DataFrame:
         bull["symbol"] = bull["symbol"].astype(str).str.strip().str.upper()
         df = df.merge(bull.drop_duplicates("symbol"), on="symbol", how="left")
 
-    ml = _read_optional_csv(ml_csv)
-    if ml is not None and {"symbol", "ml_bull_run_score"}.issubset(ml.columns):
-        ml = ml[["symbol", "ml_bull_run_score"]].copy()
-        ml["symbol"] = ml["symbol"].astype(str).str.strip().str.upper()
-        df = df.merge(ml.drop_duplicates("symbol"), on="symbol", how="left")
+    if "sector" not in df.columns:
+        df["sector"] = None
+    data_dir = getattr(cfg, "DATA_DIR", None)
+    cls_path = (data_dir / "reference" / "company_classification_v5.csv") if data_dir else None
+    cls = _read_optional_csv(cls_path) if cls_path is not None else None
+    if cls is not None and {"SYMBOL", "SECTOR"}.issubset(cls.columns):
+        cls = cls[["SYMBOL", "SECTOR"]].copy()
+        cls["SYMBOL"] = cls["SYMBOL"].astype(str).str.strip().str.upper()
+        cls_map = dict(zip(cls["SYMBOL"], cls["SECTOR"].astype(str)))
+        missing = (
+            df["sector"].isna()
+            | df["sector"].astype(str).str.strip().isin(["", "nan", "None"])
+        )
+        df.loc[missing, "sector"] = df.loc[missing, "symbol"].map(cls_map)
+
+    ml_parts: list[pd.DataFrame] = []
+    for ml_path in (ml_csv, cfg.INTELLIGENCE_DIR / "ml_scores_combined.csv"):
+        src = _read_optional_csv(ml_path)
+        if src is not None and {"symbol", "ml_bull_run_score"}.issubset(src.columns):
+            part = src[["symbol", "ml_bull_run_score"]].copy()
+            part["symbol"] = part["symbol"].astype(str).str.strip().str.upper()
+            ml_parts.append(part.drop_duplicates("symbol"))
+    if ml_parts:
+        ml = pd.concat(ml_parts, ignore_index=True).drop_duplicates("symbol", keep="last")
+        df = df.merge(ml, on="symbol", how="left")
 
     conf = _read_optional_csv(conf_csv)
     if conf is not None and "symbol" in conf.columns:
@@ -870,7 +964,14 @@ def overlay_intelligence(holdings_df: pd.DataFrame) -> pd.DataFrame:
         rot["sector"] = rot["sector"].astype(str)
         df = df.merge(rot.drop_duplicates("sector"), on="sector", how="left")
 
-    for col in ("label", "bull_run_score", "ml_bull_run_score", "confidence_score", "rotation_signal"):
+    keyl = _read_optional_csv(keyl_csv)
+    if keyl is not None and {"symbol", "stop_loss", "target_1atr", "target_2atr"}.issubset(keyl.columns):
+        keyl = keyl[["symbol", "stop_loss", "target_1atr", "target_2atr"]].copy()
+        keyl["symbol"] = keyl["symbol"].astype(str).str.strip().str.upper()
+        df = df.merge(keyl.drop_duplicates("symbol"), on="symbol", how="left")
+
+    for col in ("label", "bull_run_score", "ml_bull_run_score", "confidence_score",
+                "rotation_signal", "stop_loss", "target_1atr", "target_2atr"):
         if col not in df.columns:
             df[col] = None
 

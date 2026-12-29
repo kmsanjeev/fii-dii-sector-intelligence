@@ -561,3 +561,43 @@ Monitor Performance
 within a single unified platform.
 
 The broker layer should remain the final step of the intelligence pipeline and never the primary focus of the platform.
+
+
+---
+
+# Current Read-Only Implementation (2026-12-28)
+
+The execution blueprint above remains the long-term architecture; the live broker layer is
+currently **read-only** (order/modify/cancel/alert tools are blocked at provider level).
+
+## Provider coverage
+
+- **8 official hosted MCPs:** Dhan, Zerodha Kite, HDFC Sky, Groww, Upstox, INDmoney,
+  Kotak Neo, Motilal Oswal.
+- **3 official Open APIs:** Angel One SmartAPI, ICICI Securities Breeze, Paytm Money.
+- **CSV-only fallback:** SBIcap Securities (no public API/MCP); manual ledger/CSV import
+  reachable from Portfolio Dashboard via `Open manual ledger`.
+
+## Multi-account identity
+
+- Immutable `account_key`: primary/legacy account uses the provider key (`dhan`,
+  `hdfc-sky`, `angel-one`, ...); additional accounts use `provider-<SHORTCODE>`.
+- Mutable `short_code` (2-6 uppercase letters/numbers, unique per broker) + optional
+  `label`; rename does not change account key or snapshots.
+- Auth stores are account-keyed in `engines/broker/mcp_broker.py` (encrypted
+  `broker_mcp_auth.json`) and `engines/broker/rest_brokers.py` (encrypted
+  `broker_api_auth.json`). `RestBrokerAdapter` binds to an `account_key`.
+- Pending OAuth/login-link attempts are reused on retry with a fresh link; duplicate
+  initials are blocked only against committed accounts.
+
+## Sync & portfolio seam
+
+- `sync_engine` syncs every connected account independently and reports
+  `provider` / `account_key` / `short_code`; snapshots are account-keyed
+  (`broker_holdings_<account_key>.csv`, `broker_positions_<account_key>.csv`).
+- `GET /api/broker/status` returns account-keyed `accounts[]` plus aggregated provider
+  summaries; `PATCH/DELETE /api/broker/accounts/{account_key}` rename/disconnect one
+  account for both MCP and official API stores.
+- `/api/portfolio` merges MCP and REST accounts into independent books; Portfolio UI opens
+  on a Dashboard with one gizmo per account in connection order, then one book tab per
+  account with a unified Cash/MTF holdings table and independent `F&O POSITIONS` card.
