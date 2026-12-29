@@ -1,89 +1,89 @@
 {
-  "market_astro_score": 100,
-  "market_astro_signal": "BULLISH",
+  "market_astro_score": -100,
+  "market_astro_signal": "BEARISH",
   "mercury_retrograde": false,
   "venus_retrograde": false,
   "mars_retrograde": false,
-  "jupiter_sign": "Cancer",
-  "jupiter_state": "EXALTED",
+  "jupiter_sign": "Leo",
+  "jupiter_state": "RETROGRADE",
   "saturn_sign": "Pisces",
-  "saturn_state": "RETROGRADE",
-  "jupiter_saturn_aspect": "Trine",
-  "moon_phase": "WAXING_CRESCENT",
-  "moon_illumination": 21.0,
+  "saturn_state": "NEUTRAL",
+  "jupiter_saturn_aspect": "None",
+  "moon_phase": "WANING_GIBBOUS",
+  "moon_illumination": 78.9,
   "eclipse_active": false,
   "eclipse_type": null,
   "eclipse_signal": "NONE",
   "reversal_note": null,
   "planet_positions": {
     "Sun": {
-      "sign": "Cancer",
-      "deg": "29.9",
+      "sign": "Sagittarius",
+      "deg": "12.0",
       "retrograde": false,
       "state": "NEUTRAL"
     },
     "Moon": {
-      "sign": "Virgo",
-      "deg": "24.2",
+      "sign": "Leo",
+      "deg": "6.8",
       "retrograde": false,
       "state": "NEUTRAL"
     },
     "Mercury": {
-      "sign": "Cancer",
-      "deg": "18.9",
+      "sign": "Sagittarius",
+      "deg": "9.3",
       "retrograde": false,
       "state": "NEUTRAL"
     },
     "Venus": {
-      "sign": "Virgo",
-      "deg": "15.8",
+      "sign": "Libra",
+      "deg": "25.3",
       "retrograde": false,
-      "state": "DEBILITATED"
+      "state": "OWN_SIGN"
     },
     "Mars": {
-      "sign": "Gemini",
-      "deg": "9.5",
+      "sign": "Leo",
+      "deg": "15.1",
       "retrograde": false,
       "state": "NEUTRAL"
     },
     "Jupiter": {
-      "sign": "Cancer",
-      "deg": "16.2",
-      "retrograde": false,
-      "state": "EXALTED"
+      "sign": "Leo",
+      "deg": "2.4",
+      "retrograde": true,
+      "state": "RETROGRADE"
     },
     "Saturn": {
       "sign": "Pisces",
-      "deg": "20.1",
-      "retrograde": true,
-      "state": "RETROGRADE"
-    },
-    "Uranus": {
-      "sign": "Taurus",
-      "deg": "11.2",
+      "deg": "14.0",
       "retrograde": false,
       "state": "NEUTRAL"
     },
-    "Neptune": {
-      "sign": "Pisces",
-      "deg": "9.8",
+    "Uranus": {
+      "sign": "Taurus",
+      "deg": "8.2",
       "retrograde": true,
       "state": "RETROGRADE"
     },
+    "Neptune": {
+      "sign": "Pisces",
+      "deg": "7.4",
+      "retrograde": false,
+      "state": "NEUTRAL"
+    },
     "Rahu": {
-      "sign": "Aquarius",
-      "deg": "5.6",
+      "sign": "Capricorn",
+      "deg": "27.2",
       "retrograde": true,
       "state": "NEUTRAL"
     },
     "Ketu": {
-      "sign": "Leo",
-      "deg": "5.6",
+      "sign": "Cancer",
+      "deg": "27.2",
       "retrograde": true,
       "state": "NEUTRAL"
     }
   },
-  "computed_date": "2026-08-17",
+  "computed_date": "2026-12-28",
   "ayanamsha": "Lahiri",
-  "ayanamsha_deg": 24.229
+  "ayanamsha_deg": 24.2341
 }
