@@ -13,6 +13,7 @@ POST /api/kundli/bulk/run                 Trigger bulk kundli computation
 from __future__ import annotations
 import json
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -99,18 +100,23 @@ async def stock_kundli(
     """
     symbol = symbol.upper()
 
-    # Load cached per-symbol kundli if available
+    # Load cached per-symbol kundli if available.  Natal placements are fixed
+    # for the IPO date, but the current dasha / transits are time-dependent, so
+    # a cached chart is only usable on the day it was computed.
     kundli_cache_path = cfg.INTELLIGENCE_DIR / 'kundli' / f'{symbol}_kundli.json'
+    today_str = datetime.now().strftime('%Y-%m-%d')
     chart = None
 
     if kundli_cache_path.exists():
         try:
             with open(kundli_cache_path, encoding='utf-8') as f:
-                chart = json.load(f)
+                cached = json.load(f)
+            if isinstance(cached, dict) and str(cached.get('computed_date', '')) == today_str:
+                chart = cached
         except Exception:
             chart = None
 
-    # Fall back to live computation if cache miss
+    # Fall back to live computation if cache miss or stale cache
     if chart is None:
         try:
             em = _load_equity_master()
@@ -124,6 +130,15 @@ async def stock_kundli(
             chart = get_jyotisha_runtime_service().compute_stock_chart(symbol, listing_date, exchange).legacy_payload
             if chart is None:
                 raise HTTPException(status_code=500, detail='Kundli computation failed')
+
+            # Refresh the on-disk cache so repeated requests today reuse it.
+            try:
+                kundli_cache_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = kundli_cache_path.with_suffix('.json.tmp')
+                tmp_path.write_text(json.dumps(chart, ensure_ascii=False), encoding='utf-8')
+                tmp_path.replace(kundli_cache_path)
+            except Exception:
+                pass
 
         except HTTPException:
             raise

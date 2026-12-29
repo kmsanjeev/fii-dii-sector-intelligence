@@ -1269,14 +1269,20 @@ class KundliEngine:
 
 
 if __name__ == '__main__':
-    engine = KundliEngine()
-    # Quick test: compute for a single stock
-    test_date = '2000-11-18'   # Reliance approximate NSE listing
-    chart = engine.compute_stock('RELIANCE', test_date, 'NSE')
-    if chart:
-        print(f"Lagna: {chart['lagna']['sign']} | Moon: {chart['planets']['Moon']['sign']}")
-        print(f"Mahadasha: {chart['current_dasha']['mahadasha']['planet']} until {chart['current_dasha']['mahadasha']['end_date']}")
-        print(f"Yogas: {[y['name'] for y in chart['yogas']]}")
-        print(f"Financial Score: {chart['astro_score']} | Signal: {chart['astro_action']}")
-    else:
-        print('Kundli computation failed.')
+    # Pipeline entry point: rebuild the bulk natal charts + kundli_signals.csv.
+    # Use `--test` for the old single-symbol smoke check.
+    if '--test' in sys.argv:
+        engine = KundliEngine()
+        test_date = '2000-11-18'   # Reliance approximate NSE listing
+        chart = engine.compute_stock('RELIANCE', test_date, 'NSE')
+        if chart:
+            print(f"Lagna: {chart['lagna']['sign']} | Moon: {chart['planets']['Moon']['sign']}")
+            print(f"Mahadasha: {chart['current_dasha']['mahadasha']['planet']} until {chart['current_dasha']['mahadasha']['end_date']}")
+            print(f"Yogas: {[y['name'] for y in chart['yogas']]}")
+            print(f"Financial Score: {chart['astro_score']} | Signal: {chart['astro_action']}")
+        else:
+            print('Kundli computation failed.')
+            raise SystemExit(1)
+        raise SystemExit(0)
+    ok = KundliEngine().run()
+    raise SystemExit(0 if ok else 1)
