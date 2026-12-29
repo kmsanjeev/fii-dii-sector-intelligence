@@ -22,10 +22,25 @@ from fastapi import APIRouter, HTTPException, Query
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger
+from engines.risk.risk_engine_mode import risk_engine_mode_from_environment
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/risk", tags=["risk"])
+
+
+def _require_legacy_mode() -> None:
+    """Keep production routes fail-closed until shadow migration is wired."""
+    mode = risk_engine_mode_from_environment()
+    if mode != "legacy":
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "RISK_ENGINE_MIGRATION_NOT_ENABLED",
+                "mode": mode,
+                "message": "Shadow/stateless risk execution is not enabled for production routes yet.",
+            },
+        )
 
 RISK_CSV       = cfg.INTELLIGENCE_DIR / "portfolio_risk.csv"
 COMPONENTS_CSV = cfg.INTELLIGENCE_DIR / "portfolio_risk_components.csv"
@@ -75,6 +90,7 @@ def get_portfolio_risk():
 @router.post("/refresh")
 def refresh_portfolio_risk():
     """Recompute risk from current positions. Fast (seconds) — runs in-process."""
+    _require_legacy_mode()
     from engines.risk.portfolio_risk_engine import PortfolioRiskEngine
 
     try:
@@ -123,6 +139,7 @@ def get_stress():
 @router.post("/stress/refresh")
 def refresh_stress():
     """Rerun all stress scenarios against current positions."""
+    _require_legacy_mode()
     from engines.risk.stress_test_engine import StressTestEngine
 
     try:
@@ -164,6 +181,7 @@ def get_factors():
 @router.post("/factors/refresh")
 def refresh_factors():
     """Re-estimate the factor model. Loads ~500 parquet files; takes up to a minute."""
+    _require_legacy_mode()
     from engines.risk.factor_model_engine import FactorModelEngine
 
     try:
@@ -206,6 +224,7 @@ def run_simulation(
                          description="Simulation paths (10k-1M)"),
 ):
     """Run correlated Monte Carlo VaR on current positions. ~5s at 100k paths."""
+    _require_legacy_mode()
     from engines.risk.monte_carlo_engine import MonteCarloEngine
 
     try:

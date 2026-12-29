@@ -293,23 +293,23 @@ class FactorModelEngine:
         pos = pos.dropna(subset=["symbol", "qty"])
         pos = pos[pos["qty"] > 0]
 
-        sym_index = {s: i for i, s in enumerate(symbols)}
-        mvs, idx = [], []
-        for _, row in pos.iterrows():
-            s = row["symbol"]
-            if s not in sym_index:
-                logger.warning("[FactorModelEngine] %s not in factor universe -- excluded from decomposition", s)
-                continue
-            i = sym_index[s]
-            # market value from last close via returns matrix is unavailable here;
-            # approximate weight base with invested value if close missing
-            pq = cfg.STOCK_HISTORY_CACHE / f"{s}.parquet"
-            try:
-                last_close = float(pd.read_parquet(pq, columns=["close"])["close"].iloc[-1])
-            except Exception:
-                continue
-            mvs.append(float(row["qty"]) * last_close)
-            idx.append(i)
+        sym_index = pd.Series(np.arange(len(symbols)), index=symbols, dtype="int64")
+        pos = pos.assign(universe_index=pos["symbol"].map(sym_index))
+        excluded = pos[pos["universe_index"].isna()]["symbol"].tolist()
+        for symbol in excluded:
+            logger.warning("[FactorModelEngine] %s not in factor universe -- excluded from decomposition", symbol)
+        pos = pos.dropna(subset=["universe_index"]).copy()
+        if pos.empty:
+            return None
+
+        # File-per-symbol parquet loading remains an I/O boundary; all position
+        # arithmetic and filtering below is vectorized over the resulting frame.
+        pos["last_close"] = pos["symbol"].map(self._latest_close)
+        pos = pos.replace([np.inf, -np.inf], np.nan).dropna(subset=["last_close"])
+        if pos.empty:
+            return None
+        idx = pos["universe_index"].to_numpy(dtype="int64")
+        mvs = (pos["qty"] * pos["last_close"]).to_numpy(dtype=float)
 
         if len(idx) < 1:
             return None
@@ -349,6 +349,18 @@ class FactorModelEngine:
             "sys_share": round(sys_var / total * 100, 1) if total > 0 else 0.0,
             "exposures": pd.DataFrame(rows, columns=EXPOSURE_COLS),
         }
+
+    @staticmethod
+    def _latest_close(symbol: str) -> float:
+        """Return the latest valid close or NaN so callers can exclude it."""
+        try:
+            close = pd.read_parquet(
+                cfg.STOCK_HISTORY_CACHE / f"{symbol}.parquet", columns=["close"]
+            )["close"]
+            close = pd.to_numeric(close, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+            return float(close.iloc[-1]) if not close.empty else np.nan
+        except Exception:
+            return np.nan
 
     # ── Output ────────────────────────────────────────────────────────────────
 

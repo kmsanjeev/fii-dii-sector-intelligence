@@ -175,12 +175,17 @@ class StressTestEngine:
         if df.empty:
             return None
 
-        # Market value from latest cached close
-        mvs = []
-        for _, row in df.iterrows():
-            s = self._closes(row["symbol"])
-            mvs.append(float(row["qty"]) * float(s.iloc[-1]) if s is not None and len(s) else np.nan)
-        df = df.assign(market_value=mvs).dropna(subset=["market_value"])
+        # File-per-symbol history lookup is an I/O boundary; market-value
+        # arithmetic and missing-value filtering are vectorized over the frame.
+        latest_close = pd.Series(
+            [
+                float(series.iloc[-1]) if (series := self._closes(symbol)) is not None and len(series) else np.nan
+                for symbol in df["symbol"]
+            ],
+            index=df.index,
+            dtype="float64",
+        )
+        df = df.assign(market_value=df["qty"] * latest_close).dropna(subset=["market_value"])
         return df if len(df) >= MIN_POSITIONS else None
 
     def _closes(self, symbol: str) -> pd.Series | None:
@@ -260,24 +265,30 @@ class StressTestEngine:
         sector_avg = {k: float(np.mean(v)) for k, v in sector_rets.items() if len(v) >= 3}
         market_avg = float(np.mean(market_rets))
 
-        details: list[dict] = []
-        n_sym = n_sec = n_mkt = 0
-        for _, row in positions.iterrows():
-            sym, mv = row["symbol"], float(row["market_value"])
-            sec = sector_map.get(sym, "UNCATEGORIZED")
-            r = self._window_return(sym, start, end)
-            if r is not None:
-                basis = "SYMBOL"; n_sym += 1
-            elif sec in sector_avg:
-                r = sector_avg[sec]; basis = "SECTOR"; n_sec += 1
-            else:
-                r = market_avg; basis = "MARKET"; n_mkt += 1
-            details.append({
-                "run_date": self.run_date, "scenario": name, "symbol": sym,
-                "sector": sec, "market_value": round(mv, 2),
-                "scenario_return_pct": round(r * 100, 2),
-                "pnl": round(mv * r, 2), "basis": basis,
-            })
+        symbol_returns = {
+            symbol: self._window_return(symbol, start, end)
+            for symbol in positions["symbol"]
+        }
+        details_frame = positions[["symbol", "market_value"]].copy()
+        details_frame["sector"] = details_frame["symbol"].map(sector_map).fillna("UNCATEGORIZED")
+        details_frame["symbol_return"] = details_frame["symbol"].map(symbol_returns)
+        details_frame["sector_return"] = details_frame["sector"].map(sector_avg)
+        details_frame["scenario_return"] = details_frame["symbol_return"].fillna(
+            details_frame["sector_return"]
+        ).fillna(market_avg)
+        details_frame["basis"] = np.select(
+            [details_frame["symbol_return"].notna(), details_frame["sector_return"].notna()],
+            ["SYMBOL", "SECTOR"],
+            default="MARKET",
+        )
+        details_frame["pnl"] = details_frame["market_value"] * details_frame["scenario_return"]
+        details_frame["run_date"] = self.run_date
+        details_frame["scenario"] = name
+        details = details_frame.assign(
+            market_value=details_frame["market_value"].round(2),
+            scenario_return_pct=(details_frame["scenario_return"] * 100).round(2),
+            pnl=details_frame["pnl"].round(2),
+        )[["run_date", "scenario", "symbol", "sector", "market_value", "scenario_return_pct", "pnl", "basis"]].to_dict("records")
 
         return self._summarize(name, "HISTORICAL", spec["label"], start, end,
                                positions, details), details
@@ -286,18 +297,20 @@ class StressTestEngine:
 
     def _run_hypothetical(self, name: str, spec: dict, positions: pd.DataFrame,
                           sector_map: dict) -> tuple[dict, list[dict]]:
-        details: list[dict] = []
-        for _, row in positions.iterrows():
-            sym, mv = row["symbol"], float(row["market_value"])
-            sec = sector_map.get(sym, "UNCATEGORIZED")
-            r = spec["sectors"].get(sec, spec["market"])
-            details.append({
-                "run_date": self.run_date, "scenario": name, "symbol": sym,
-                "sector": sec, "market_value": round(mv, 2),
-                "scenario_return_pct": round(r * 100, 2),
-                "pnl": round(mv * r, 2),
-                "basis": "SECTOR_SHOCK" if sec in spec["sectors"] else "MARKET_SHOCK",
-            })
+        details_frame = positions[["symbol", "market_value"]].copy()
+        details_frame["sector"] = details_frame["symbol"].map(sector_map).fillna("UNCATEGORIZED")
+        details_frame["scenario_return"] = details_frame["sector"].map(spec["sectors"]).fillna(spec["market"])
+        details_frame["basis"] = np.where(
+            details_frame["sector"].isin(spec["sectors"]), "SECTOR_SHOCK", "MARKET_SHOCK"
+        )
+        details_frame["pnl"] = details_frame["market_value"] * details_frame["scenario_return"]
+        details_frame["run_date"] = self.run_date
+        details_frame["scenario"] = name
+        details = details_frame.assign(
+            market_value=details_frame["market_value"].round(2),
+            scenario_return_pct=(details_frame["scenario_return"] * 100).round(2),
+            pnl=details_frame["pnl"].round(2),
+        )[["run_date", "scenario", "symbol", "sector", "market_value", "scenario_return_pct", "pnl", "basis"]].to_dict("records")
         return self._summarize(name, "HYPOTHETICAL", spec["label"], "", "",
                                positions, details), details
 

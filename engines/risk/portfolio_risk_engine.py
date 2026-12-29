@@ -166,8 +166,23 @@ class PortfolioRiskEngine:
             return pd.DataFrame()
 
         closes = pd.DataFrame(series)
-        # Inner-join alignment: keep only dates where every symbol traded.
-        # NaN gaps are dropped, never filled (G-I-04).
+        # Drop stale symbols (e.g. suspended/delisted series, ETFs on another
+        # calendar) whose last observation is far behind the active market
+        # cutoff; otherwise the all-symbol inner join collapses to zero rows.
+        last_dates = closes.apply(lambda column: column.last_valid_index())
+        latest_market_date = last_dates.max()
+        if latest_market_date is not None:
+            stale_symbols = [
+                sym for sym in closes.columns
+                if last_dates.get(sym) is not None
+                and (latest_market_date - last_dates[sym]).days > 7
+            ]
+            for sym in stale_symbols:
+                self.excluded.append({"symbol": sym, "reason": "STALE_HISTORY"})
+            if stale_symbols:
+                closes = closes.drop(columns=stale_symbols)
+        # Inner-join alignment: keep only dates where every remaining symbol
+        # traded. NaN gaps are dropped, never filled (G-I-04).
         closes = closes.dropna(how="any")
         return closes.pct_change().dropna(how="any")
 
