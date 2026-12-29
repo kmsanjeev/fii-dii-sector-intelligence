@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-12-27T10:47:22.401177+00:00",
+  "status": "PASS_WITH_EMPTY_FILES",
+  "database": {
+    "container": "veda-postgres",
+    "host": "127.0.0.1",
+    "port": 5433,
+    "database": "veda",
+    "alembic_head": "20261227_0004"
+  },
+  "phase1_relational_migration": {
+    "status": "PASS",
+    "mismatches": 0
+  },
+  "phase2_processed_datasets": {
+    "catalog_datasets": 361,
+    "verified_rows": 1891115,
+    "verification_status": "PASS",
+    "mismatches": 0,
+    "empty_reference_files_skipped": [
+      "reference/sector_leaders_seed.csv",
+      "reference/sector_mapping.csv",
+      "reference/theme_classification.csv",
+      "reference/theme_mapping.csv"
+    ],
+    "backend": "PostgreSQL core.dataset_catalog + typed core.ds_* tables",
+    "reads": "pandas bridge serves managed CSV/Parquet reads from PostgreSQL; write-through mirrors to_csv/to_parquet"
+  },
+  "phase2_stock_history": {
+    "symbols": 5548,
+    "rows": 10257047,
+    "catalog_rows": 5548,
+    "verification_status": "PASS",
+    "mismatches": 0,
+    "backend": "core.stock_history + core.stock_history_catalog"
+  },
+  "rsi_cross_postgres_rebuild": {
+    "status": "PASS",
+    "mode": "incremental",
+    "built_at": "2026-12-27T10:20:29.738798+00:00",
+    "tables": {
+      "universe": 218,
+      "cash_bars": 107687,
+      "futures_bars": 249615,
+      "futures_contracts": 721505,
+      "futures_snapshots": 436,
+      "nifty_daily": 1256
+    }
+  },
+  "runtime_modules_cutover": {
+    "auth": "PostgreSQL auth schema; tests pass; UI smoke pass with temp cleanup",
+    "saved_screens": "PostgreSQL rsi_cross.saved_screens; tests and smoke pass",
+    "research_platform": "PostgreSQL research schema (store, orchestration cases/intake/persistence); tests and smoke pass",
+    "rsi_cross_store_builder_service": "PostgreSQL by default; DuckDB for explicit temp overrides; output builder fixed and verified"
+  },
+  "deferred_raw_archives": [
+    "data/NSE/bhavcopy/** (large raw bhavcopy archives; kept as files)",
+    "data/NSE/adjusted_equity/** (daily adjusted parquet partitions; kept as files)"
+  ],
+  "operational_note": "Backend process (uvicorn port 8001) was not restarted while pipeline run 20261227_153541 was active; restart after pipeline becomes idle to load the cutover code. Existing SQLite/DuckDB/CSV/Parquet files remain as rollback backups."
+}

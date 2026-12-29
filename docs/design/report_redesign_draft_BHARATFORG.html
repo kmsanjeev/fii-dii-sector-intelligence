@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>BHARATFORG — Equity Intelligence Report (Design Draft)</title>
+<style>
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+:root {
+  --ink:#0B1B2B; --navy:#0B2D52; --blue:#1558B0; --blue-bg:#EAF2FD;
+  --green:#0B7A4B; --green-bg:#E9F7F0; --red:#B42318; --red-bg:#FDECEA;
+  --amber:#A15C07; --amber-bg:#FFF4E2; --purple:#5B21B6; --purple-bg:#F3EDFF;
+  --teal:#0E7490; --teal-bg:#E6F6FA; --muted:#5B6B7C; --line:#D7E0EA; --soft:#F5F8FC; --card:#FFFFFF;
+}
+html,body { margin:0; padding:0; background:#E8EEF5; color:var(--ink); font-family:"Segoe UI","Inter",Arial,sans-serif; font-size:12px; line-height:1.38; }
+.page { width:210mm; height:297mm; padding:9mm 10mm 7mm; margin:0 auto; background:#fff; position:relative; overflow:hidden; page-break-after:always; display:flex; flex-direction:column; }
+.page:last-child { page-break-after:auto; }
+@media screen { .page { margin:14px auto; box-shadow:0 10px 30px rgba(11,27,43,.16); } }
+.topbar { display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--line); margin-bottom:11px; }
+.brand { display:flex; align-items:center; gap:9px; }
+.brand-mark { width:26px; height:26px; border-radius:6px; background:linear-gradient(135deg,#0B2D52,#1D5FD0); color:#fff; display:flex; align-items:center; justify-content:center; font-size:9.5px; font-weight:900; letter-spacing:.04em; }
+.brand-name { font-size:10px; font-weight:800; letter-spacing:.14em; color:var(--navy); }
+.brand-sub { font-size:8.5px; color:var(--muted); letter-spacing:.08em; text-transform:uppercase; }
+.topmeta { text-align:right; font-size:9px; color:var(--muted); line-height:1.45; }
+.topmeta b { color:var(--ink); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; }
+.section-head { display:flex; align-items:center; gap:8px; margin:0 0 7px; }
+.section-bar { width:4px; height:14px; border-radius:2px; background:var(--blue); }
+.section-title { font-size:10px; font-weight:900; letter-spacing:.14em; text-transform:uppercase; color:var(--navy); }
+.section-sub { margin-left:auto; font-size:9px; color:var(--muted); }
+.mono { font-family:"Cascadia Mono",Consolas,"Courier New",monospace; font-variant-numeric:tabular-nums; }
+.num { text-align:right; font-family:"Cascadia Mono",Consolas,"Courier New",monospace; font-variant-numeric:tabular-nums; }
+.up { color:var(--green); } .dn { color:var(--red); } .muted { color:var(--muted); } .strong { font-weight:700; }
+.chip { display:inline-flex; align-items:center; padding:2px 7px; border-radius:20px; font-size:8.8px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; white-space:nowrap; }
+.chip-blue { background:var(--blue-bg); color:var(--blue); border:1px solid #C7DAF5; }
+.chip-green { background:var(--green-bg); color:var(--green); border:1px solid #BFE5D2; }
+.chip-red { background:var(--red-bg); color:var(--red); border:1px solid #F3C6C2; }
+.chip-amber { background:var(--amber-bg); color:var(--amber); border:1px solid #F1D6AE; }
+.chip-purple { background:var(--purple-bg); color:var(--purple); border:1px solid #DCCBF9; }
+.chip-slate { background:#EEF2F7; color:#475569; border:1px solid #D5DEE9; }
+.chip-teal { background:var(--teal-bg); color:var(--teal); border:1px solid #BFE4EC; }
+.hero { display:grid; grid-template-columns:1.32fr 1fr; gap:12px; margin-bottom:10px; }
+.hero-left { padding:12px 14px 11px; border-radius:12px; border:1px solid var(--line); background:linear-gradient(135deg,#FFFFFF 52%,#F0F5FD); position:relative; overflow:hidden; }
+.hero-left:after { content:""; position:absolute; right:-45px; top:-55px; width:170px; height:170px; border-radius:50%; background:radial-gradient(circle,#D6E6FC 0%,rgba(214,230,252,0) 68%); }
+.eyebrow { font-size:8.5px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); }
+.ticker { font-family:Georgia,"Times New Roman",serif; font-size:34px; line-height:1.02; font-weight:800; letter-spacing:.02em; color:var(--navy); margin:2px 0 1px; }
+.company { font-size:11px; color:var(--muted); }
+.price-row { display:flex; align-items:baseline; gap:10px; margin-top:7px; }
+.price { font-family:"Cascadia Mono",Consolas,monospace; font-size:33px; font-weight:800; letter-spacing:-.03em; color:var(--ink); }
+.price-chg { font-size:12px; font-weight:800; padding:3px 8px; border-radius:6px; }
+.price-chg.neg { background:var(--red-bg); color:var(--red); }
+.tag-row { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; position:relative; z-index:1; }
+.hero-right { border-radius:12px; padding:12px 14px; background:linear-gradient(150deg,#0B2D52 0%,#123C66 55%,#1A4D7A 100%); color:#fff; display:flex; flex-direction:column; justify-content:space-between; }
+.hero-right .eyebrow { color:#A9C2DC; }
+.verdict-row { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-top:2px; }
+.verdict { font-size:21px; font-weight:900; letter-spacing:.06em; color:#F6C76A; line-height:1.05; }
+.verdict-sub { font-size:9px; color:#C7D8E9; margin-top:2px; }
+.score-big { text-align:right; }
+.score-big .n { font-family:"Cascadia Mono",Consolas,monospace; font-size:27px; font-weight:800; color:#fff; line-height:1; }
+.score-big .d { font-size:8.5px; color:#A9C2DC; letter-spacing:.08em; text-transform:uppercase; }
+.hero-factor { font-size:9.5px; color:#D7E4F1; background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.16); border-radius:6px; padding:5px 8px; margin:7px 0 8px; }
+.range52-labels { display:flex; justify-content:space-between; font-size:8.2px; color:var(--muted); margin-bottom:4px; }
+.range52-labels b { color:var(--ink); font-family:"Cascadia Mono",Consolas,monospace; font-weight:700; }
+.range52-cmp b { color:var(--amber); }
+.range52-track { position:relative; height:6px; border-radius:6px; background:#E3EAF3; }
+.range52-fill { position:absolute; left:0; top:0; bottom:0; border-radius:6px; background:linear-gradient(90deg,#2CA97A,#F6C76A 62%,#EE7A6E); opacity:.85; }
+.range52-pin { position:absolute; top:-4px; width:2px; height:14px; background:#fff; border-radius:2px; box-shadow:0 0 0 2px rgba(11,45,82,.5); }
+.range52-foot { display:flex; justify-content:space-between; font-size:8.4px; color:var(--muted); margin-top:5px; }
+.stats-strip { display:grid; grid-template-columns:repeat(8,1fr); gap:6px; margin-bottom:11px; }
+.stat { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:6px 7px 5px; border-top:2px solid #C9D6E6; }
+.stat-label { font-size:7.4px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); white-space:nowrap; }
+.stat-val { font-family:"Cascadia Mono",Consolas,monospace; font-size:12.2px; font-weight:800; color:var(--ink); margin-top:2px; white-space:nowrap; }
+.stat-note { font-size:7.6px; color:var(--muted); margin-top:1px; white-space:nowrap; }
+.chart-card { padding:10px 12px 9px; margin-bottom:11px; }
+.chart-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:4px; }
+.chart-title { font-size:12.5px; font-weight:800; color:var(--navy); }
+.chart-sub { font-size:9px; color:var(--muted); margin-top:1px; }
+.chart-legend { display:flex; flex-wrap:wrap; gap:3px 8px; justify-content:flex-end; align-items:center; font-size:8px; color:var(--muted); max-width:440px; }
+.leg { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.sw { width:12px; height:2.5px; border-radius:2px; display:inline-block; }
+.price-chart { width:100%; height:auto; display:block; }
+.chart-stats { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin-top:5px; }
+.cstat { background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:4px 7px; }
+.cstat .l { font-size:7.4px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); font-weight:800; }
+.cstat .v { font-family:"Cascadia Mono",Consolas,monospace; font-size:10.5px; font-weight:800; margin-top:1px; }
+.cstat .s { font-size:7.6px; color:var(--muted); }
+.bottom-grid { display:grid; grid-template-columns:1.22fr 1fr; gap:11px; flex:1; min-height:0; }
+.panel { padding:10px 11px; }
+.scores-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.score-tile { border:1px solid var(--line); border-left:3px solid #94A3B8; border-radius:7px; padding:5px 7px; background:#fff; }
+.score-tile.tone-green { border-left-color:var(--green); } .score-tile.tone-amber { border-left-color:var(--amber); }
+.score-tile.tone-red { border-left-color:var(--red); } .score-tile.tone-purple { border-left-color:var(--purple); }
+.score-top { display:flex; justify-content:space-between; align-items:baseline; gap:5px; }
+.score-label { font-size:9px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.score-val { font-family:"Cascadia Mono",Consolas,monospace; font-size:17px; font-weight:800; color:var(--ink); line-height:1; }
+.bar { height:4px; background:#E9EEF5; border-radius:4px; margin:4px 0 3px; overflow:hidden; }
+.bar-fill { height:100%; border-radius:4px; background:#94A3B8; }
+.tone-green .bar-fill { background:var(--green); } .tone-amber .bar-fill { background:#C88A12; } .tone-red .bar-fill { background:var(--red); } .tone-purple .bar-fill { background:var(--purple); }
+.score-bottom { display:flex; justify-content:space-between; gap:5px; font-size:7.8px; color:var(--muted); line-height:1.25; }
+.score-bottom span:first-child { color:var(--ink); font-weight:700; }
+.thesis { background:linear-gradient(145deg,#FFFDF8,#FFF8EA); border-color:#EAD9B8; display:flex; flex-direction:column; }
+.thesis-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.thesis-verdict { font-size:18px; font-weight:900; color:var(--amber); letter-spacing:.05em; }
+.thesis-score { font-size:9px; color:var(--muted); } .thesis-score b { font-size:14px; color:var(--ink); font-family:"Cascadia Mono",Consolas,monospace; }
+.thesis-cols { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:7px; }
+.thesis-col h4 { margin:0 0 4px; font-size:8px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+.thesis-col ul { margin:0; padding:0; list-style:none; }
+.thesis-col li { font-size:9.3px; line-height:1.45; margin-bottom:3px; padding-left:12px; position:relative; color:var(--ink); }
+.thesis-col.bull li:before { content:"+"; position:absolute; left:0; color:var(--green); font-weight:900; }
+.thesis-col.bear li:before { content:"−"; position:absolute; left:0; color:var(--red); font-weight:900; }
+.thesis-note { font-size:8.6px; color:var(--muted); border-top:1px dashed #E3D2B2; margin-top:6px; padding-top:6px; line-height:1.4; }
+.thesis-note b { color:var(--ink); }
+.conflict { font-size:8.8px; color:#5A4520; background:#FFF3D9; border-radius:5px; padding:5px 7px; margin-top:6px; line-height:1.35; }
+.section-block { margin-bottom:10px; }
+.two-col { display:grid; grid-template-columns:1.15fr .85fr; gap:11px; }
+.risk-grid { display:grid; grid-template-columns:1.12fr .88fr; gap:11px; margin-bottom:10px; }
+.risk-left, .risk-right { padding:9px 11px 8px; }
+.range-map { width:100%; height:auto; display:block; }
+.tags-row { display:flex; flex-wrap:wrap; gap:5px; margin-top:3px; }
+.level-tag { font-size:8.2px; color:var(--muted); background:var(--soft); border:1px solid var(--line); border-radius:4px; padding:2px 5px; }
+.level-tag b { color:var(--ink); }
+.trade-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.trade-card { border:1px solid var(--line); border-left:3px solid #94A3B8; border-radius:6px; padding:5px 7px; background:#fff; }
+.trade-card .l { font-size:7.4px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.trade-card .v { font-family:"Cascadia Mono",Consolas,monospace; font-size:12px; font-weight:800; margin-top:2px; }
+.trade-card .s { font-size:7.8px; color:var(--muted); margin-top:1px; }
+.trade-blue { border-left-color:var(--blue); } .trade-red { border-left-color:var(--red); } .trade-green { border-left-color:var(--green); } .trade-teal { border-left-color:var(--teal); }
+.fund-tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.fund-tile { border:1px solid var(--line); border-top:2.5px solid #94A3B8; border-radius:6px; padding:5px 7px; background:#fff; }
+.fund-tile.tone-blue { border-top-color:var(--blue); } .fund-tile.tone-green { border-top-color:var(--green); } .fund-tile.tone-red { border-top-color:var(--red); }
+.fund-label { font-size:7.6px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+.fund-val { font-family:"Cascadia Mono",Consolas,monospace; font-size:14px; font-weight:800; margin-top:1px; color:var(--ink); white-space:nowrap; }
+.fund-sub { font-size:7.8px; color:var(--muted); margin-top:1px; }
+.fund-footer { display:flex; gap:10px; align-items:center; margin-top:7px; padding-top:7px; border-top:1px solid var(--line); }
+.growth-strip { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; flex:1.15; }
+.growth-item { background:var(--soft); border:1px solid var(--line); border-radius:5px; padding:4px 6px; }
+.growth-item .l { font-size:7.3px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-weight:800; }
+.growth-item .v { font-family:"Cascadia Mono",Consolas,monospace; font-size:11px; font-weight:800; margin-top:1px; }
+.val-box { flex:1; padding-left:10px; border-left:1px solid var(--line); }
+.val-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+.val-head span:first-child { font-size:8px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:800; }
+.val-track { height:8px; border-radius:5px; display:flex; overflow:hidden; position:relative; background:#E9EEF5; }
+.val-zone { height:100%; } .z1 { width:35%; background:#F1B4AE; } .z2 { width:30%; background:#F1D9A8; } .z3 { width:35%; background:#B5DFC9; }
+.val-pin { position:absolute; top:-3px; width:3px; height:14px; background:var(--navy); border-radius:2px; }
+.val-scale { display:flex; justify-content:space-between; font-size:7.2px; color:var(--muted); margin-top:3px; }
+.basis-note { font-size:8px; color:var(--muted); margin-top:4px; line-height:1.35; }
+.own-card, .mgmt-card { padding:9px 11px 8px; }
+.stack { display:flex; height:14px; border-radius:7px; overflow:hidden; background:#E9EEF5; margin:4px 0 7px; }
+.sh-cards { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:6px; }
+.sh-card { display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:5px; padding:4px 6px; background:#fff; }
+.sh-dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+.sh-label { font-size:7.6px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:800; }
+.sh-value { font-family:"Cascadia Mono",Consolas,monospace; font-size:12px; font-weight:800; }
+.sh-delta { margin-left:auto; font-size:8.4px; font-weight:800; }
+.chg.up { color:var(--green); } .chg.dn { color:var(--red); } .chg.flat { color:var(--muted); }
+table.mini { width:100%; border-collapse:collapse; }
+table.mini th { font-size:7.2px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:800; text-align:right; padding:2px 4px; border-bottom:1px solid var(--line); }
+table.mini th:first-child, table.mini td:first-child { text-align:left; }
+table.mini td { font-size:8.8px; padding:2.5px 4px; border-bottom:1px solid #EEF2F7; text-align:right; white-space:nowrap; }
+table.mini tr:last-child td { border-bottom:none; background:#F3F8FE; font-weight:700; }
+.mgmt-row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px; }
+.mgmt-label { font-size:8.8px; color:var(--muted); }
+.mgmt-val { font-family:"Cascadia Mono",Consolas,monospace; font-size:11px; font-weight:800; }
+.mgmt-bar { height:5px; background:#E9EEF5; border-radius:4px; margin-bottom:6px; overflow:hidden; }
+.mgmt-bar > div { height:100%; border-radius:4px; background:var(--blue); }
+.agm-box { margin-top:6px; padding-top:6px; border-top:1px solid var(--line); }
+.agm-title { font-size:7.6px; text-transform:uppercase; letter-spacing:.08em; font-weight:800; color:var(--muted); margin-bottom:3px; }
+.agm-text { font-size:8.8px; color:var(--ink); line-height:1.35; }
+.agm-meta { margin-top:4px; display:flex; flex-wrap:wrap; gap:5px; }
+.ca-card { padding:8px 11px 7px; margin-bottom:9px; }
+table.data { width:100%; border-collapse:collapse; }
+table.data th { text-align:left; font-size:7.4px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); font-weight:800; padding:4px 6px; border-bottom:1px solid var(--line); background:var(--soft); }
+table.data td { padding:4px 6px; border-bottom:1px solid #EEF2F7; font-size:9px; }
+.k-card table.data td { font-size:9.4px; padding:3.4px 5px; }
+.k-card table.data th { font-size:7.8px; padding:3.5px 5px; }
+table.data td.num, table.data th.num { text-align:right; }
+.ann-card { padding:8px 11px 6px; margin-bottom:9px; }
+.ann-row { display:grid; grid-template-columns:68px 122px 1fr; gap:7px; align-items:center; padding:3.6px 0; border-bottom:1px solid #EEF2F7; }
+.ann-row:last-child { border-bottom:none; }
+.ann-date { font-family:"Cascadia Mono",Consolas,monospace; font-size:8.2px; color:var(--muted); }
+.ann-title { font-size:9.2px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.price-card { padding:8px 11px 6px; flex:1; min-height:0; }
+.price-table td, .price-table th { padding:2.6px 6px; }
+.price-table td { font-size:9.1px; }
+.price-table tbody tr:nth-child(even) td { background:#FAFBFD; }
+.chg-cell { font-weight:800; }
+.heur-banner { display:block; background:linear-gradient(90deg,#F7F3FF,#FFF8F0); border:1px solid #E3D5F5; border-radius:8px; padding:7px 10px; margin-bottom:9px; font-size:9.4px; color:#4A3A63; line-height:1.4; }
+.heur-banner b { margin-right:4px; }
+.timeline { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
+.tl-item { flex:1; min-width:70px; background:var(--soft); border:1px solid var(--line); border-radius:5px; padding:3px 6px; font-size:8px; color:var(--muted); }
+.tl-item b { display:block; font-size:8.8px; color:var(--ink); }
+.tl-item.active { background:var(--green-bg); border-color:#BFE5D2; }
+.tl-item.active b { color:var(--green); }
+.heur-banner b { color:var(--purple); }
+.k-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:9px; }
+.k-card { padding:8px 11px 8px; }
+.kv-row { display:grid; grid-template-columns:1.08fr 1fr; gap:9px; }
+.k-meta { display:grid; grid-template-columns:1fr 1fr 1fr; gap:7px; }
+.k-meta-item { background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:5px 7px; }
+.k-meta-item .l { font-size:7.3px; color:var(--muted); text-transform:uppercase; letter-spacing:.07em; font-weight:800; }
+.k-meta-item .v { font-size:11.5px; font-weight:800; margin-top:1px; }
+.dasha-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:7px; }
+.dasha-card { border:1px solid var(--line); border-radius:6px; padding:5px 7px; background:#fff; border-left:3px solid #94A3B8; }
+.dasha-card.tone-blue { border-left-color:var(--blue); } .dasha-card.tone-green { border-left-color:var(--green); } .dasha-card.tone-amber { border-left-color:var(--amber); }
+.dasha-label { font-size:7.7px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); font-weight:800; }
+.dasha-planet { font-size:13.5px; font-weight:800; margin-top:1px; }
+.dasha-until { font-size:8.2px; color:var(--muted); font-family:"Cascadia Mono",Consolas,monospace; }
+.astro-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+.astro-tile { background:var(--soft); border:1px solid var(--line); border-radius:5px; padding:4px 6px; }
+.astro-label { font-size:7.6px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:800; }
+.astro-val { font-size:10.6px; font-weight:800; margin-top:1px; }
+.astro-reason { font-size:8.9px; color:var(--muted); line-height:1.4; margin-top:6px; }
+.house { border:1px solid var(--line); border-left:3px solid #94A3B8; border-radius:5px; padding:4px 6px; margin-bottom:4px; background:#fff; }
+.house.tone-green { border-left-color:var(--green); } .house.tone-red { border-left-color:var(--red); } .house.tone-blue { border-left-color:var(--blue); }
+.house-head { display:flex; justify-content:space-between; align-items:center; gap:5px; font-size:8.9px; font-weight:800; }
+.house-meta { font-size:8.2px; color:var(--muted); margin-top:1px; }
+.house-desc { font-size:8.2px; color:var(--muted); margin-top:1px; }
+.pl-grid { display:grid; grid-template-columns:1fr 1fr; gap:2px 12px; }
+.pl-row { display:grid; grid-template-columns:1fr 55px 60px; gap:4px; font-size:9px; padding:2.2px 0; border-bottom:1px solid #EEF2F7; }
+.pl-row span:last-child, .pl-row span:nth-child(2) { text-align:right; }
+.gann-levels { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:5px; }
+.gann-col h5 { margin:0 0 3px; font-size:7.3px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+.gann-list { display:flex; flex-wrap:wrap; gap:3px; }
+.gann-pill { font-family:"Cascadia Mono",Consolas,monospace; font-size:8.8px; font-weight:700; border-radius:4px; padding:2px 5px; border:1px solid; }
+.gann-pill.r { color:var(--red); background:var(--red-bg); border-color:#F3C6C2; }
+.gann-pill.s { color:var(--green); background:var(--green-bg); border-color:#BFE5D2; }
+.iv-list { margin:3px 0 0; padding:0; list-style:none; }
+.iv-list li { font-size:9px; line-height:1.4; margin-bottom:2.8px; padding-left:10px; position:relative; }
+.iv-list.bull li:before { content:"+"; position:absolute; left:0; color:var(--green); font-weight:900; }
+.iv-list.bear li:before { content:"−"; position:absolute; left:0; color:var(--red); font-weight:900; }
+.footer { margin-top:auto; padding-top:6px; border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:flex-end; gap:12px; font-size:7.6px; color:var(--muted); }
+.footer b { color:var(--navy); letter-spacing:.1em; font-size:7.8px; }
+.page-num { font-family:"Cascadia Mono",Consolas,monospace; font-size:8px; color:var(--muted); white-space:nowrap; }
+</style></head><body>
+<!-- ================= PAGE 1 ================= -->
+<section class="page">
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark">CF</div><div><div class="brand-name">CAPITAL FLOW INTELLIGENCE</div><div class="brand-sub">Equity Intelligence Report</div></div></div>
+    <div class="topmeta">Generated <b>27 Dec 2026</b> · Data EOD <b>24 Dec 2026</b> · NSE<br>Consolidated view · INR · Design concept v1</div>
+  </div>
+  <div class="hero">
+    <div class="hero-left">
+      <div class="eyebrow">Equity Research · India · Auto Components</div>
+      <div class="ticker">BHARATFORG</div>
+      <div class="company">Bharat Forge Ltd. · NSE: BHARATFORG · Large Cap</div>
+      <div class="price-row"><span class="price">₹1,840.90</span><span class="price-chg neg">−52.60 · −2.78%</span></div>
+      <div class="tag-row"><span class="chip chip-blue">AUTO</span> <span class="chip chip-amber">WATCHLIST</span> <span class="chip chip-red">DOWNTREND</span> <span class="chip chip-purple">Mixed AstroFinance Heuristic</span> <span class="chip chip-slate">Consensus NEUTRAL 48</span></div>
+      <div class="range52"><div class="range52-labels"><span>52W Low <b>₹1,323.80</b></span><span class="range52-cmp">CMP <b>₹1,840.90</b></span><span>52W High <b>₹2,295.00</b></span></div><div class="range52-track"><div class="range52-fill" style="width:53.2%"></div><div class="range52-pin" style="left:53.2%"></div></div><div class="range52-foot"><span>+39.1% above low</span><span>-19.8% from high</span></div></div>
+    </div>
+    <div class="hero-right">
+      <div>
+        <div class="eyebrow">Investment Verdict</div>
+        <div class="verdict-row">
+          <div><div class="verdict">WATCHLIST</div><div class="verdict-sub">Medium confidence · Mixed evidence</div></div>
+          <div class="score-big"><div class="n">50.5<span style="font-size:11px;color:#A9C2DC">/100</span></div><div class="d">Bull Run Score</div></div>
+        </div>
+        <div class="hero-factor">Price Momentum (74/100) is the primary driver</div>
+      </div>
+      <div class="range52-foot" style="border-top:1px solid rgba(255,255,255,.14); padding-top:6px; margin-top:0">
+        <span>RSI 47.8 · Neutral</span><span>MACD Bearish</span><span>ADX 30.3 · Strong trend</span>
+      </div>
+    </div>
+  </div>
+  <div class="stats-strip">
+    <div class="stat"><div class="stat-label">Market Cap</div><div class="stat-val">₹89,968 Cr</div><div class="stat-note">90.0K Cr</div></div>
+    <div class="stat"><div class="stat-label">P/E (TTM)</div><div class="stat-val">128.91x</div><div class="stat-note">TTM EPS ₹14.28</div></div>
+    <div class="stat"><div class="stat-label">ROE</div><div class="stat-val">5.94%</div><div class="stat-note">TTM PAT / equity</div></div>
+    <div class="stat"><div class="stat-label">ROCE</div><div class="stat-val">10.42%</div><div class="stat-note">TTM EBIT / CE</div></div>
+    <div class="stat"><div class="stat-label">OPM</div><div class="stat-val">16.35%</div><div class="stat-note">Operating margin</div></div>
+    <div class="stat"><div class="stat-label">Book Value</div><div class="stat-val">₹235.43</div><div class="stat-note">Per share</div></div>
+    <div class="stat"><div class="stat-label">Revenue TTM</div><div class="stat-val">₹18,381 Cr</div><div class="stat-note">+20.4% YoY</div></div>
+    <div class="stat"><div class="stat-label">Profit TTM</div><div class="stat-val">₹683 Cr</div><div class="stat-note">−36.6% YoY</div></div>
+  </div>
+  <div class="card chart-card">
+    <div class="chart-head">
+      <div><div class="chart-title">Price Action &amp; Technical Structure</div><div class="chart-sub">Daily candlesticks · last 130 sessions · moving averages, volume &amp; key pivot bands</div></div>
+      <div class="chart-legend">
+        <span class="leg"><span class="sw" style="background:#0F7A4F"></span>Up</span>
+        <span class="leg"><span class="sw" style="background:#B42318"></span>Down</span>
+        <span class="leg"><span class="sw" style="background:#1D5FD0"></span>20 DMA</span>
+        <span class="leg"><span class="sw" style="background:#C47608"></span>50 DMA</span>
+        <span class="leg"><span class="sw" style="background:#6D28D9"></span>200 DMA</span>
+        <span class="leg"><span class="sw" style="background:#B42318;border-top:1px dashed #fff"></span>R1</span>
+        <span class="leg"><span class="sw" style="background:#0B7A4B;border-top:1px dashed #fff"></span>S1</span>
+      </div>
+    </div>
+    <svg viewBox="0 0 700 276" xmlns="http://www.w3.org/2000/svg" class="price-chart">
+<defs><linearGradient id="volUp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F7A4F" stop-opacity=".55"/><stop offset="1" stop-color="#0F7A4F" stop-opacity=".18"/></linearGradient><linearGradient id="volDn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B42318" stop-opacity=".50"/><stop offset="1" stop-color="#B42318" stop-opacity=".15"/></linearGradient></defs>
+<line x1="6" y1="190.0" x2="642" y2="190.0" stroke="#E3E9F1" stroke-width="1"/>
+<text x="648" y="193.0" font-size="8.4" fill="#6B7B8C" font-family="Consolas,monospace">1,544</text>
+<line x1="6" y1="145.5" x2="642" y2="145.5" stroke="#E3E9F1" stroke-width="1"/>
+<text x="648" y="148.5" font-size="8.4" fill="#6B7B8C" font-family="Consolas,monospace">1,744</text>
+<line x1="6" y1="101.0" x2="642" y2="101.0" stroke="#E3E9F1" stroke-width="1"/>
+<text x="648" y="104.0" font-size="8.4" fill="#6B7B8C" font-family="Consolas,monospace">1,944</text>
+<line x1="6" y1="56.5" x2="642" y2="56.5" stroke="#E3E9F1" stroke-width="1"/>
+<text x="648" y="59.5" font-size="8.4" fill="#6B7B8C" font-family="Consolas,monospace">2,144</text>
+<line x1="6" y1="12.0" x2="642" y2="12.0" stroke="#E3E9F1" stroke-width="1"/>
+<text x="648" y="15.0" font-size="8.4" fill="#6B7B8C" font-family="Consolas,monospace">2,344</text>
+<line x1="6" y1="105.8" x2="642" y2="105.8" stroke="#B42318" stroke-width="1.1" stroke-dasharray="5 4" opacity=".8"/>
+<rect x="10" y="91.8" width="74" height="13" rx="3" fill="#fff" stroke="#B42318" stroke-opacity=".35"/>
+<text x="14" y="101.3" font-size="8.2" font-weight="700" fill="#B42318" font-family="Segoe UI,Arial">R1 1,922.61</text>
+<line x1="6" y1="131.5" x2="642" y2="131.5" stroke="#0B7A4B" stroke-width="1.1" stroke-dasharray="5 4" opacity=".8"/>
+<rect x="10" y="117.5" width="74" height="13" rx="3" fill="#fff" stroke="#0B7A4B" stroke-opacity=".35"/>
+<text x="14" y="127.0" font-size="8.2" font-weight="700" fill="#0B7A4B" font-family="Segoe UI,Arial">S1 1,807.19</text>
+<rect x="7.0" y="243.5" width="2.9" height="6.5" fill="url(#volUp)" stroke="none"/>
+<rect x="11.9" y="243.1" width="2.9" height="6.9" fill="url(#volUp)" stroke="none"/>
+<rect x="16.8" y="242.9" width="2.9" height="7.1" fill="url(#volUp)" stroke="none"/>
+<rect x="21.7" y="245.1" width="2.9" height="4.9" fill="url(#volDn)" stroke="none"/>
+<rect x="26.5" y="245.2" width="2.9" height="4.8" fill="url(#volUp)" stroke="none"/>
+<rect x="31.4" y="221.9" width="2.9" height="28.1" fill="url(#volUp)" stroke="none"/>
+<rect x="36.3" y="242.0" width="2.9" height="8.0" fill="url(#volUp)" stroke="none"/>
+<rect x="41.2" y="245.8" width="2.9" height="4.2" fill="url(#volDn)" stroke="none"/>
+<rect x="46.1" y="247.1" width="2.9" height="2.9" fill="url(#volUp)" stroke="none"/>
+<rect x="51.0" y="248.0" width="2.9" height="2.0" fill="url(#volDn)" stroke="none"/>
+<rect x="55.9" y="247.6" width="2.9" height="2.4" fill="url(#volDn)" stroke="none"/>
+<rect x="60.8" y="247.1" width="2.9" height="2.9" fill="url(#volDn)" stroke="none"/>
+<rect x="65.7" y="246.8" width="2.9" height="3.2" fill="url(#volDn)" stroke="none"/>
+<rect x="70.6" y="247.8" width="2.9" height="2.2" fill="url(#volUp)" stroke="none"/>
+<rect x="75.5" y="248.1" width="2.9" height="1.9" fill="url(#volDn)" stroke="none"/>
+<rect x="80.4" y="247.6" width="2.9" height="2.4" fill="url(#volUp)" stroke="none"/>
+<rect x="85.3" y="247.9" width="2.9" height="2.1" fill="url(#volDn)" stroke="none"/>
+<rect x="90.1" y="247.3" width="2.9" height="2.7" fill="url(#volDn)" stroke="none"/>
+<rect x="95.0" y="246.9" width="2.9" height="3.1" fill="url(#volUp)" stroke="none"/>
+<rect x="99.9" y="242.7" width="2.9" height="7.3" fill="url(#volUp)" stroke="none"/>
+<rect x="104.8" y="246.8" width="2.9" height="3.2" fill="url(#volUp)" stroke="none"/>
+<rect x="109.7" y="247.3" width="2.9" height="2.7" fill="url(#volDn)" stroke="none"/>
+<rect x="114.6" y="247.0" width="2.9" height="3.0" fill="url(#volDn)" stroke="none"/>
+<rect x="119.5" y="247.1" width="2.9" height="2.9" fill="url(#volDn)" stroke="none"/>
+<rect x="124.4" y="247.6" width="2.9" height="2.4" fill="url(#volDn)" stroke="none"/>
+<rect x="129.3" y="247.4" width="2.9" height="2.6" fill="url(#volUp)" stroke="none"/>
+<rect x="134.2" y="247.2" width="2.9" height="2.8" fill="url(#volDn)" stroke="none"/>
+<rect x="139.1" y="247.4" width="2.9" height="2.6" fill="url(#volDn)" stroke="none"/>
+<rect x="144.0" y="248.8" width="2.9" height="1.2" fill="url(#volDn)" stroke="none"/>
+<rect x="148.9" y="246.4" width="2.9" height="3.6" fill="url(#volUp)" stroke="none"/>
+<rect x="153.7" y="247.8" width="2.9" height="2.2" fill="url(#volDn)" stroke="none"/>
+<rect x="158.6" y="247.4" width="2.9" height="2.6" fill="url(#volDn)" stroke="none"/>
+<rect x="163.5" y="247.2" width="2.9" height="2.8" fill="url(#volDn)" stroke="none"/>
+<rect x="168.4" y="246.6" width="2.9" height="3.4" fill="url(#volUp)" stroke="none"/>
+<rect x="173.3" y="245.7" width="2.9" height="4.3" fill="url(#volUp)" stroke="none"/>
+<rect x="178.2" y="231.0" width="2.9" height="19.0" fill="url(#volDn)" stroke="none"/>
+<rect x="183.1" y="235.0" width="2.9" height="15.0" fill="url(#volDn)" stroke="none"/>
+<rect x="188.0" y="242.6" width="2.9" height="7.4" fill="url(#volUp)" stroke="none"/>
+<rect x="192.9" y="246.0" width="2.9" height="4.0" fill="url(#volUp)" stroke="none"/>
+<rect x="197.8" y="247.0" width="2.9" height="3.0" fill="url(#volDn)" stroke="none"/>
+<rect x="202.7" y="245.7" width="2.9" height="4.3" fill="url(#volUp)" stroke="none"/>
+<rect x="207.6" y="247.1" width="2.9" height="2.9" fill="url(#volUp)" stroke="none"/>
+<rect x="212.5" y="245.3" width="2.9" height="4.7" fill="url(#volDn)" stroke="none"/>
+<rect x="217.3" y="248.4" width="2.9" height="1.6" fill="url(#volDn)" stroke="none"/>
+<rect x="222.2" y="246.7" width="2.9" height="3.3" fill="url(#volUp)" stroke="none"/>
+<rect x="227.1" y="246.3" width="2.9" height="3.7" fill="url(#volDn)" stroke="none"/>
+<rect x="232.0" y="247.9" width="2.9" height="2.1" fill="url(#volUp)" stroke="none"/>
+<rect x="236.9" y="248.3" width="2.9" height="1.7" fill="url(#volDn)" stroke="none"/>
+<rect x="241.8" y="244.5" width="2.9" height="5.5" fill="url(#volUp)" stroke="none"/>
+<rect x="246.7" y="248.6" width="2.9" height="1.4" fill="url(#volDn)" stroke="none"/>
+<rect x="251.6" y="247.1" width="2.9" height="2.9" fill="url(#volUp)" stroke="none"/>
+<rect x="256.5" y="246.3" width="2.9" height="3.7" fill="url(#volDn)" stroke="none"/>
+<rect x="261.4" y="245.0" width="2.9" height="5.0" fill="url(#volDn)" stroke="none"/>
+<rect x="266.3" y="242.8" width="2.9" height="7.2" fill="url(#volDn)" stroke="none"/>
+<rect x="271.2" y="244.3" width="2.9" height="5.7" fill="url(#volDn)" stroke="none"/>
+<rect x="276.1" y="244.7" width="2.9" height="5.3" fill="url(#volUp)" stroke="none"/>
+<rect x="280.9" y="242.7" width="2.9" height="7.3" fill="url(#volUp)" stroke="none"/>
+<rect x="285.8" y="248.0" width="2.9" height="2.0" fill="url(#volDn)" stroke="none"/>
+<rect x="290.7" y="248.5" width="2.9" height="1.5" fill="url(#volDn)" stroke="none"/>
+<rect x="295.6" y="248.9" width="2.9" height="1.1" fill="url(#volDn)" stroke="none"/>
+<rect x="300.5" y="248.9" width="2.9" height="1.1" fill="url(#volDn)" stroke="none"/>
+<rect x="305.4" y="247.6" width="2.9" height="2.4" fill="url(#volUp)" stroke="none"/>
+<rect x="310.3" y="248.0" width="2.9" height="2.0" fill="url(#volUp)" stroke="none"/>
+<rect x="315.2" y="244.0" width="2.9" height="6.0" fill="url(#volUp)" stroke="none"/>
+<rect x="320.1" y="247.4" width="2.9" height="2.6" fill="url(#volUp)" stroke="none"/>
+<rect x="325.0" y="246.3" width="2.9" height="3.7" fill="url(#volUp)" stroke="none"/>
+<rect x="329.9" y="247.2" width="2.9" height="2.8" fill="url(#volDn)" stroke="none"/>
+<rect x="334.8" y="245.3" width="2.9" height="4.7" fill="url(#volUp)" stroke="none"/>
+<rect x="339.7" y="247.9" width="2.9" height="2.1" fill="url(#volUp)" stroke="none"/>
+<rect x="344.5" y="247.8" width="2.9" height="2.2" fill="url(#volDn)" stroke="none"/>
+<rect x="349.4" y="245.9" width="2.9" height="4.1" fill="url(#volDn)" stroke="none"/>
+<rect x="354.3" y="246.0" width="2.9" height="4.0" fill="url(#volDn)" stroke="none"/>
+<rect x="359.2" y="245.7" width="2.9" height="4.3" fill="url(#volDn)" stroke="none"/>
+<rect x="364.1" y="246.1" width="2.9" height="3.9" fill="url(#volDn)" stroke="none"/>
+<rect x="369.0" y="245.9" width="2.9" height="4.1" fill="url(#volUp)" stroke="none"/>
+<rect x="373.9" y="248.5" width="2.9" height="1.5" fill="url(#volDn)" stroke="none"/>
+<rect x="378.8" y="248.2" width="2.9" height="1.8" fill="url(#volDn)" stroke="none"/>
+<rect x="383.7" y="248.5" width="2.9" height="1.5" fill="url(#volUp)" stroke="none"/>
+<rect x="388.6" y="245.5" width="2.9" height="4.5" fill="url(#volUp)" stroke="none"/>
+<rect x="393.5" y="248.3" width="2.9" height="1.7" fill="url(#volUp)" stroke="none"/>
+<rect x="398.4" y="248.2" width="2.9" height="1.8" fill="url(#volDn)" stroke="none"/>
+<rect x="403.3" y="248.5" width="2.9" height="1.5" fill="url(#volUp)" stroke="none"/>
+<rect x="408.1" y="244.4" width="2.9" height="5.6" fill="url(#volDn)" stroke="none"/>
+<rect x="413.0" y="248.4" width="2.9" height="1.6" fill="url(#volDn)" stroke="none"/>
+<rect x="417.9" y="247.4" width="2.9" height="2.6" fill="url(#volDn)" stroke="none"/>
+<rect x="422.8" y="244.9" width="2.9" height="5.1" fill="url(#volDn)" stroke="none"/>
+<rect x="427.7" y="246.6" width="2.9" height="3.4" fill="url(#volDn)" stroke="none"/>
+<rect x="432.6" y="245.3" width="2.9" height="4.7" fill="url(#volUp)" stroke="none"/>
+<rect x="437.5" y="244.6" width="2.9" height="5.4" fill="url(#volUp)" stroke="none"/>
+<rect x="442.4" y="245.9" width="2.9" height="4.1" fill="url(#volUp)" stroke="none"/>
+<rect x="447.3" y="245.0" width="2.9" height="5.0" fill="url(#volDn)" stroke="none"/>
+<rect x="452.2" y="246.0" width="2.9" height="4.0" fill="url(#volDn)" stroke="none"/>
+<rect x="457.1" y="246.2" width="2.9" height="3.8" fill="url(#volUp)" stroke="none"/>
+<rect x="462.0" y="245.7" width="2.9" height="4.3" fill="url(#volUp)" stroke="none"/>
+<rect x="466.9" y="244.6" width="2.9" height="5.4" fill="url(#volUp)" stroke="none"/>
+<rect x="471.7" y="233.5" width="2.9" height="16.5" fill="url(#volDn)" stroke="none"/>
+<rect x="476.6" y="241.2" width="2.9" height="8.8" fill="url(#volUp)" stroke="none"/>
+<rect x="481.5" y="249.7" width="2.9" height="0.3" fill="url(#volDn)" stroke="none"/>
+<rect x="486.4" y="246.9" width="2.9" height="3.1" fill="url(#volDn)" stroke="none"/>
+<rect x="491.3" y="242.3" width="2.9" height="7.7" fill="url(#volDn)" stroke="none"/>
+<rect x="496.2" y="245.7" width="2.9" height="4.3" fill="url(#volUp)" stroke="none"/>
+<rect x="501.1" y="245.4" width="2.9" height="4.6" fill="url(#volDn)" stroke="none"/>
+<rect x="506.0" y="246.0" width="2.9" height="4.0" fill="url(#volDn)" stroke="none"/>
+<rect x="510.9" y="244.9" width="2.9" height="5.1" fill="url(#volDn)" stroke="none"/>
+<rect x="515.8" y="247.3" width="2.9" height="2.7" fill="url(#volDn)" stroke="none"/>
+<rect x="520.7" y="241.3" width="2.9" height="8.7" fill="url(#volUp)" stroke="none"/>
+<rect x="525.6" y="244.7" width="2.9" height="5.3" fill="url(#volUp)" stroke="none"/>
+<rect x="530.5" y="247.0" width="2.9" height="3.0" fill="url(#volDn)" stroke="none"/>
+<rect x="535.3" y="246.4" width="2.9" height="3.6" fill="url(#volUp)" stroke="none"/>
+<rect x="540.2" y="246.0" width="2.9" height="4.0" fill="url(#volUp)" stroke="none"/>
+<rect x="545.1" y="245.0" width="2.9" height="5.0" fill="url(#volUp)" stroke="none"/>
+<rect x="550.0" y="236.2" width="2.9" height="13.8" fill="url(#volUp)" stroke="none"/>
+<rect x="554.9" y="246.9" width="2.9" height="3.1" fill="url(#volDn)" stroke="none"/>
+<rect x="559.8" y="247.8" width="2.9" height="2.2" fill="url(#volDn)" stroke="none"/>
+<rect x="564.7" y="244.6" width="2.9" height="5.4" fill="url(#volUp)" stroke="none"/>
+<rect x="569.6" y="246.3" width="2.9" height="3.7" fill="url(#volDn)" stroke="none"/>
+<rect x="574.5" y="245.6" width="2.9" height="4.4" fill="url(#volUp)" stroke="none"/>
+<rect x="579.4" y="206.0" width="2.9" height="44.0" fill="url(#volUp)" stroke="none"/>
+<rect x="584.3" y="240.1" width="2.9" height="9.9" fill="url(#volDn)" stroke="none"/>
+<rect x="589.2" y="246.3" width="2.9" height="3.7" fill="url(#volDn)" stroke="none"/>
+<rect x="594.1" y="247.6" width="2.9" height="2.4" fill="url(#volUp)" stroke="none"/>
+<rect x="598.9" y="248.5" width="2.9" height="1.5" fill="url(#volUp)" stroke="none"/>
+<rect x="603.8" y="241.6" width="2.9" height="8.4" fill="url(#volUp)" stroke="none"/>
+<rect x="608.7" y="247.0" width="2.9" height="3.0" fill="url(#volDn)" stroke="none"/>
+<rect x="613.6" y="248.1" width="2.9" height="1.9" fill="url(#volDn)" stroke="none"/>
+<rect x="618.5" y="245.8" width="2.9" height="4.2" fill="url(#volDn)" stroke="none"/>
+<rect x="623.4" y="246.7" width="2.9" height="3.3" fill="url(#volDn)" stroke="none"/>
+<rect x="628.3" y="247.6" width="2.9" height="2.4" fill="url(#volDn)" stroke="none"/>
+<rect x="633.2" y="247.7" width="2.9" height="2.3" fill="url(#volUp)" stroke="none"/>
+<rect x="638.1" y="248.1" width="2.9" height="1.9" fill="url(#volDn)" stroke="none"/>
+<line x1="6" y1="250" x2="642" y2="250" stroke="#D7E0EA" stroke-width="1"/>
+<text x="648" y="214" font-size="8.2" fill="#6B7B8C" font-family="Segoe UI,Arial">VOL</text>
+<line x1="8.4" y1="75.3" x2="8.4" y2="84.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="7.0" y="79.4" width="2.9" height="2.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="13.3" y1="63.3" x2="13.3" y2="79.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="11.9" y="65.5" width="2.9" height="9.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="18.2" y1="53.3" x2="18.2" y2="65.5" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="16.8" y="54.7" width="2.9" height="8.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="23.1" y1="51.3" x2="23.1" y2="66.5" stroke="#B42318" stroke-width="1"/>
+<rect x="21.7" y="56.3" width="2.9" height="4.9" fill="#B42318" rx="0.4"/>
+<line x1="28.0" y1="51.6" x2="28.0" y2="61.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="26.5" y="56.2" width="2.9" height="1.2" fill="#0F7A4F" rx="0.4"/>
+<line x1="32.9" y1="35.6" x2="32.9" y2="67.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="31.4" y="50.5" width="2.9" height="5.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="37.8" y1="51.6" x2="37.8" y2="76.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="36.3" y="56.5" width="2.9" height="6.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="42.7" y1="51.2" x2="42.7" y2="68.9" stroke="#B42318" stroke-width="1"/>
+<rect x="41.2" y="55.0" width="2.9" height="9.4" fill="#B42318" rx="0.4"/>
+<line x1="47.6" y1="54.4" x2="47.6" y2="66.7" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="46.1" y="55.4" width="2.9" height="3.1" fill="#0F7A4F" rx="0.4"/>
+<line x1="52.5" y1="49.6" x2="52.5" y2="59.7" stroke="#B42318" stroke-width="1"/>
+<rect x="51.0" y="53.0" width="2.9" height="5.2" fill="#B42318" rx="0.4"/>
+<line x1="57.4" y1="49.4" x2="57.4" y2="58.8" stroke="#B42318" stroke-width="1"/>
+<rect x="55.9" y="57.4" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="62.3" y1="56.6" x2="62.3" y2="67.1" stroke="#B42318" stroke-width="1"/>
+<rect x="60.8" y="58.3" width="2.9" height="5.4" fill="#B42318" rx="0.4"/>
+<line x1="67.2" y1="55.2" x2="67.2" y2="70.1" stroke="#B42318" stroke-width="1"/>
+<rect x="65.7" y="64.5" width="2.9" height="1.7" fill="#B42318" rx="0.4"/>
+<line x1="72.0" y1="57.4" x2="72.0" y2="69.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="70.6" y="59.5" width="2.9" height="6.4" fill="#0F7A4F" rx="0.4"/>
+<line x1="76.9" y1="53.0" x2="76.9" y2="64.5" stroke="#B42318" stroke-width="1"/>
+<rect x="75.5" y="56.7" width="2.9" height="5.9" fill="#B42318" rx="0.4"/>
+<line x1="81.8" y1="54.5" x2="81.8" y2="67.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="80.4" y="56.2" width="2.9" height="8.4" fill="#0F7A4F" rx="0.4"/>
+<line x1="86.7" y1="55.4" x2="86.7" y2="66.8" stroke="#B42318" stroke-width="1"/>
+<rect x="85.3" y="58.0" width="2.9" height="3.9" fill="#B42318" rx="0.4"/>
+<line x1="91.6" y1="54.7" x2="91.6" y2="67.3" stroke="#B42318" stroke-width="1"/>
+<rect x="90.1" y="61.0" width="2.9" height="5.3" fill="#B42318" rx="0.4"/>
+<line x1="96.5" y1="60.4" x2="96.5" y2="70.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="95.0" y="65.3" width="2.9" height="1.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="101.4" y1="44.8" x2="101.4" y2="66.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="99.9" y="46.2" width="2.9" height="19.9" fill="#0F7A4F" rx="0.4"/>
+<line x1="106.3" y1="40.6" x2="106.3" y2="50.9" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="104.8" y="42.1" width="2.9" height="3.2" fill="#0F7A4F" rx="0.4"/>
+<line x1="111.2" y1="38.9" x2="111.2" y2="47.0" stroke="#B42318" stroke-width="1"/>
+<rect x="109.7" y="42.3" width="2.9" height="1.4" fill="#B42318" rx="0.4"/>
+<line x1="116.1" y1="40.7" x2="116.1" y2="48.6" stroke="#B42318" stroke-width="1"/>
+<rect x="114.6" y="46.7" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="121.0" y1="42.5" x2="121.0" y2="53.2" stroke="#B42318" stroke-width="1"/>
+<rect x="119.5" y="48.1" width="2.9" height="1.5" fill="#B42318" rx="0.4"/>
+<line x1="125.9" y1="51.0" x2="125.9" y2="60.1" stroke="#B42318" stroke-width="1"/>
+<rect x="124.4" y="52.5" width="2.9" height="2.3" fill="#B42318" rx="0.4"/>
+<line x1="130.8" y1="46.5" x2="130.8" y2="54.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="129.3" y="48.2" width="2.9" height="3.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="135.6" y1="47.1" x2="135.6" y2="57.0" stroke="#B42318" stroke-width="1"/>
+<rect x="134.2" y="48.1" width="2.9" height="4.3" fill="#B42318" rx="0.4"/>
+<line x1="140.5" y1="47.4" x2="140.5" y2="54.9" stroke="#B42318" stroke-width="1"/>
+<rect x="139.1" y="50.0" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="145.4" y1="49.5" x2="145.4" y2="57.1" stroke="#B42318" stroke-width="1"/>
+<rect x="144.0" y="51.9" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="150.3" y1="41.3" x2="150.3" y2="52.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="148.9" y="44.1" width="2.9" height="7.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="155.2" y1="36.8" x2="155.2" y2="45.9" stroke="#B42318" stroke-width="1"/>
+<rect x="153.7" y="40.1" width="2.9" height="1.6" fill="#B42318" rx="0.4"/>
+<line x1="160.1" y1="40.8" x2="160.1" y2="49.2" stroke="#B42318" stroke-width="1"/>
+<rect x="158.6" y="41.1" width="2.9" height="4.1" fill="#B42318" rx="0.4"/>
+<line x1="165.0" y1="37.4" x2="165.0" y2="47.6" stroke="#B42318" stroke-width="1"/>
+<rect x="163.5" y="44.6" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="169.9" y1="39.1" x2="169.9" y2="49.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="168.4" y="41.8" width="2.9" height="2.9" fill="#0F7A4F" rx="0.4"/>
+<line x1="174.8" y1="28.5" x2="174.8" y2="46.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="173.3" y="29.6" width="2.9" height="12.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="179.7" y1="22.9" x2="179.7" y2="76.1" stroke="#B42318" stroke-width="1"/>
+<rect x="178.2" y="26.5" width="2.9" height="41.3" fill="#B42318" rx="0.4"/>
+<line x1="184.6" y1="56.4" x2="184.6" y2="82.4" stroke="#B42318" stroke-width="1"/>
+<rect x="183.1" y="63.0" width="2.9" height="14.2" fill="#B42318" rx="0.4"/>
+<line x1="189.5" y1="70.4" x2="189.5" y2="79.0" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="188.0" y="70.4" width="2.9" height="6.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="194.4" y1="65.7" x2="194.4" y2="71.9" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="192.9" y="69.0" width="2.9" height="1.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="199.2" y1="68.4" x2="199.2" y2="76.9" stroke="#B42318" stroke-width="1"/>
+<rect x="197.8" y="69.0" width="2.9" height="5.1" fill="#B42318" rx="0.4"/>
+<line x1="204.1" y1="66.4" x2="204.1" y2="76.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="202.7" y="67.9" width="2.9" height="7.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="209.0" y1="66.6" x2="209.0" y2="74.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="207.6" y="66.6" width="2.9" height="2.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="213.9" y1="67.4" x2="213.9" y2="77.8" stroke="#B42318" stroke-width="1"/>
+<rect x="212.5" y="68.6" width="2.9" height="4.7" fill="#B42318" rx="0.4"/>
+<line x1="218.8" y1="69.9" x2="218.8" y2="78.5" stroke="#B42318" stroke-width="1"/>
+<rect x="217.3" y="72.8" width="2.9" height="2.0" fill="#B42318" rx="0.4"/>
+<line x1="223.7" y1="72.6" x2="223.7" y2="83.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="222.2" y="74.6" width="2.9" height="2.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="228.6" y1="73.6" x2="228.6" y2="80.4" stroke="#B42318" stroke-width="1"/>
+<rect x="227.1" y="75.7" width="2.9" height="3.8" fill="#B42318" rx="0.4"/>
+<line x1="233.5" y1="76.9" x2="233.5" y2="82.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="232.0" y="76.9" width="2.9" height="2.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="238.4" y1="76.9" x2="238.4" y2="87.5" stroke="#B42318" stroke-width="1"/>
+<rect x="236.9" y="76.9" width="2.9" height="10.6" fill="#B42318" rx="0.4"/>
+<line x1="243.3" y1="77.5" x2="243.3" y2="87.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="241.8" y="77.5" width="2.9" height="9.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="248.2" y1="77.9" x2="248.2" y2="87.4" stroke="#B42318" stroke-width="1"/>
+<rect x="246.7" y="77.9" width="2.9" height="2.3" fill="#B42318" rx="0.4"/>
+<line x1="253.1" y1="65.2" x2="253.1" y2="85.9" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="251.6" y="65.2" width="2.9" height="15.6" fill="#0F7A4F" rx="0.4"/>
+<line x1="258.0" y1="71.6" x2="258.0" y2="79.7" stroke="#B42318" stroke-width="1"/>
+<rect x="256.5" y="71.7" width="2.9" height="5.3" fill="#B42318" rx="0.4"/>
+<line x1="262.8" y1="78.3" x2="262.8" y2="87.2" stroke="#B42318" stroke-width="1"/>
+<rect x="261.4" y="78.3" width="2.9" height="3.2" fill="#B42318" rx="0.4"/>
+<line x1="267.7" y1="81.2" x2="267.7" y2="93.4" stroke="#B42318" stroke-width="1"/>
+<rect x="266.3" y="83.0" width="2.9" height="9.8" fill="#B42318" rx="0.4"/>
+<line x1="272.6" y1="89.1" x2="272.6" y2="99.5" stroke="#B42318" stroke-width="1"/>
+<rect x="271.2" y="89.1" width="2.9" height="9.3" fill="#B42318" rx="0.4"/>
+<line x1="277.5" y1="98.4" x2="277.5" y2="104.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="276.1" y="98.6" width="2.9" height="1.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="282.4" y1="82.5" x2="282.4" y2="104.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="280.9" y="87.8" width="2.9" height="10.9" fill="#0F7A4F" rx="0.4"/>
+<line x1="287.3" y1="87.5" x2="287.3" y2="95.1" stroke="#B42318" stroke-width="1"/>
+<rect x="285.8" y="89.6" width="2.9" height="3.5" fill="#B42318" rx="0.4"/>
+<line x1="292.2" y1="92.8" x2="292.2" y2="101.6" stroke="#B42318" stroke-width="1"/>
+<rect x="290.7" y="94.2" width="2.9" height="4.4" fill="#B42318" rx="0.4"/>
+<line x1="297.1" y1="100.2" x2="297.1" y2="108.9" stroke="#B42318" stroke-width="1"/>
+<rect x="295.6" y="100.2" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="302.0" y1="99.7" x2="302.0" y2="117.7" stroke="#B42318" stroke-width="1"/>
+<rect x="300.5" y="100.8" width="2.9" height="15.1" fill="#B42318" rx="0.4"/>
+<line x1="306.9" y1="111.4" x2="306.9" y2="121.9" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="305.4" y="114.2" width="2.9" height="1.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="311.8" y1="101.7" x2="311.8" y2="115.7" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="310.3" y="106.7" width="2.9" height="7.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="316.7" y1="89.7" x2="316.7" y2="101.9" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="315.2" y="97.0" width="2.9" height="4.9" fill="#0F7A4F" rx="0.4"/>
+<line x1="321.6" y1="92.6" x2="321.6" y2="101.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="320.1" y="95.5" width="2.9" height="1.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="326.4" y1="86.4" x2="326.4" y2="96.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="325.0" y="86.6" width="2.9" height="9.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="331.3" y1="85.0" x2="331.3" y2="92.5" stroke="#B42318" stroke-width="1"/>
+<rect x="329.9" y="86.4" width="2.9" height="1.3" fill="#B42318" rx="0.4"/>
+<line x1="336.2" y1="83.4" x2="336.2" y2="96.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="334.8" y="88.8" width="2.9" height="7.5" fill="#0F7A4F" rx="0.4"/>
+<line x1="341.1" y1="86.6" x2="341.1" y2="92.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="339.7" y="86.8" width="2.9" height="3.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="346.0" y1="89.8" x2="346.0" y2="99.4" stroke="#B42318" stroke-width="1"/>
+<rect x="344.5" y="93.0" width="2.9" height="5.1" fill="#B42318" rx="0.4"/>
+<line x1="350.9" y1="97.9" x2="350.9" y2="107.1" stroke="#B42318" stroke-width="1"/>
+<rect x="349.4" y="99.7" width="2.9" height="1.8" fill="#B42318" rx="0.4"/>
+<line x1="355.8" y1="100.8" x2="355.8" y2="112.7" stroke="#B42318" stroke-width="1"/>
+<rect x="354.3" y="103.9" width="2.9" height="1.1" fill="#B42318" rx="0.4"/>
+<line x1="360.7" y1="107.3" x2="360.7" y2="123.0" stroke="#B42318" stroke-width="1"/>
+<rect x="359.2" y="108.6" width="2.9" height="7.8" fill="#B42318" rx="0.4"/>
+<line x1="365.6" y1="116.7" x2="365.6" y2="129.4" stroke="#B42318" stroke-width="1"/>
+<rect x="364.1" y="118.0" width="2.9" height="7.8" fill="#B42318" rx="0.4"/>
+<line x1="370.5" y1="115.1" x2="370.5" y2="127.5" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="369.0" y="115.3" width="2.9" height="11.1" fill="#0F7A4F" rx="0.4"/>
+<line x1="375.4" y1="117.3" x2="375.4" y2="127.1" stroke="#B42318" stroke-width="1"/>
+<rect x="373.9" y="117.3" width="2.9" height="6.5" fill="#B42318" rx="0.4"/>
+<line x1="380.3" y1="123.7" x2="380.3" y2="138.0" stroke="#B42318" stroke-width="1"/>
+<rect x="378.8" y="124.9" width="2.9" height="10.3" fill="#B42318" rx="0.4"/>
+<line x1="385.2" y1="128.9" x2="385.2" y2="139.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="383.7" y="129.3" width="2.9" height="5.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="390.0" y1="124.3" x2="390.0" y2="131.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="388.6" y="129.7" width="2.9" height="1.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="394.9" y1="122.5" x2="394.9" y2="133.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="393.5" y="123.7" width="2.9" height="6.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="399.8" y1="118.7" x2="399.8" y2="126.8" stroke="#B42318" stroke-width="1"/>
+<rect x="398.4" y="124.4" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="404.7" y1="119.1" x2="404.7" y2="125.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="403.3" y="121.4" width="2.9" height="3.2" fill="#0F7A4F" rx="0.4"/>
+<line x1="409.6" y1="118.6" x2="409.6" y2="127.5" stroke="#B42318" stroke-width="1"/>
+<rect x="408.1" y="119.7" width="2.9" height="5.6" fill="#B42318" rx="0.4"/>
+<line x1="414.5" y1="124.2" x2="414.5" y2="134.9" stroke="#B42318" stroke-width="1"/>
+<rect x="413.0" y="125.3" width="2.9" height="8.1" fill="#B42318" rx="0.4"/>
+<line x1="419.4" y1="130.7" x2="419.4" y2="145.1" stroke="#B42318" stroke-width="1"/>
+<rect x="417.9" y="132.9" width="2.9" height="6.0" fill="#B42318" rx="0.4"/>
+<line x1="424.3" y1="140.3" x2="424.3" y2="150.1" stroke="#B42318" stroke-width="1"/>
+<rect x="422.8" y="140.3" width="2.9" height="6.0" fill="#B42318" rx="0.4"/>
+<line x1="429.2" y1="146.2" x2="429.2" y2="159.7" stroke="#B42318" stroke-width="1"/>
+<rect x="427.7" y="146.9" width="2.9" height="6.0" fill="#B42318" rx="0.4"/>
+<line x1="434.1" y1="148.6" x2="434.1" y2="157.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="432.6" y="148.6" width="2.9" height="9.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="439.0" y1="135.8" x2="439.0" y2="151.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="437.5" y="141.3" width="2.9" height="8.9" fill="#0F7A4F" rx="0.4"/>
+<line x1="443.9" y1="139.1" x2="443.9" y2="146.6" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="442.4" y="142.0" width="2.9" height="1.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="448.8" y1="140.2" x2="448.8" y2="149.8" stroke="#B42318" stroke-width="1"/>
+<rect x="447.3" y="140.2" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="453.6" y1="140.2" x2="453.6" y2="154.1" stroke="#B42318" stroke-width="1"/>
+<rect x="452.2" y="140.2" width="2.9" height="10.7" fill="#B42318" rx="0.4"/>
+<line x1="458.5" y1="140.0" x2="458.5" y2="152.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="457.1" y="143.5" width="2.9" height="7.4" fill="#0F7A4F" rx="0.4"/>
+<line x1="463.4" y1="136.9" x2="463.4" y2="147.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="462.0" y="138.1" width="2.9" height="4.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="468.3" y1="128.2" x2="468.3" y2="148.0" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="466.9" y="130.2" width="2.9" height="11.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="473.2" y1="114.2" x2="473.2" y2="146.4" stroke="#B42318" stroke-width="1"/>
+<rect x="471.7" y="123.4" width="2.9" height="20.2" fill="#B42318" rx="0.4"/>
+<line x1="478.1" y1="146.4" x2="478.1" y2="159.8" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="476.6" y="146.4" width="2.9" height="3.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="483.0" y1="142.9" x2="483.0" y2="147.9" stroke="#B42318" stroke-width="1"/>
+<rect x="481.5" y="146.0" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="487.9" y1="146.7" x2="487.9" y2="152.8" stroke="#B42318" stroke-width="1"/>
+<rect x="486.4" y="146.8" width="2.9" height="3.0" fill="#B42318" rx="0.4"/>
+<line x1="492.8" y1="142.4" x2="492.8" y2="149.5" stroke="#B42318" stroke-width="1"/>
+<rect x="491.3" y="143.8" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="497.7" y1="134.3" x2="497.7" y2="146.7" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="496.2" y="142.0" width="2.9" height="1.3" fill="#0F7A4F" rx="0.4"/>
+<line x1="502.6" y1="140.4" x2="502.6" y2="147.3" stroke="#B42318" stroke-width="1"/>
+<rect x="501.1" y="142.6" width="2.9" height="1.5" fill="#B42318" rx="0.4"/>
+<line x1="507.5" y1="139.8" x2="507.5" y2="153.1" stroke="#B42318" stroke-width="1"/>
+<rect x="506.0" y="139.8" width="2.9" height="12.2" fill="#B42318" rx="0.4"/>
+<line x1="512.4" y1="148.1" x2="512.4" y2="154.2" stroke="#B42318" stroke-width="1"/>
+<rect x="510.9" y="150.9" width="2.9" height="1.2" fill="#B42318" rx="0.4"/>
+<line x1="517.2" y1="152.7" x2="517.2" y2="159.3" stroke="#B42318" stroke-width="1"/>
+<rect x="515.8" y="152.7" width="2.9" height="6.1" fill="#B42318" rx="0.4"/>
+<line x1="522.1" y1="147.7" x2="522.1" y2="158.0" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="520.7" y="148.9" width="2.9" height="8.7" fill="#0F7A4F" rx="0.4"/>
+<line x1="527.0" y1="142.7" x2="527.0" y2="157.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="525.6" y="144.2" width="2.9" height="5.5" fill="#0F7A4F" rx="0.4"/>
+<line x1="531.9" y1="140.2" x2="531.9" y2="151.3" stroke="#B42318" stroke-width="1"/>
+<rect x="530.5" y="143.8" width="2.9" height="6.7" fill="#B42318" rx="0.4"/>
+<line x1="536.8" y1="146.8" x2="536.8" y2="154.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="535.3" y="147.4" width="2.9" height="1.8" fill="#0F7A4F" rx="0.4"/>
+<line x1="541.7" y1="139.2" x2="541.7" y2="150.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="540.2" y="145.6" width="2.9" height="2.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="546.6" y1="136.3" x2="546.6" y2="147.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="545.1" y="139.5" width="2.9" height="6.0" fill="#0F7A4F" rx="0.4"/>
+<line x1="551.5" y1="122.2" x2="551.5" y2="138.1" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="550.0" y="125.9" width="2.9" height="8.5" fill="#0F7A4F" rx="0.4"/>
+<line x1="556.4" y1="122.5" x2="556.4" y2="132.9" stroke="#B42318" stroke-width="1"/>
+<rect x="554.9" y="124.7" width="2.9" height="3.9" fill="#B42318" rx="0.4"/>
+<line x1="561.3" y1="128.6" x2="561.3" y2="139.2" stroke="#B42318" stroke-width="1"/>
+<rect x="559.8" y="128.7" width="2.9" height="6.1" fill="#B42318" rx="0.4"/>
+<line x1="566.2" y1="120.6" x2="566.2" y2="133.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="564.7" y="126.4" width="2.9" height="6.5" fill="#0F7A4F" rx="0.4"/>
+<line x1="571.1" y1="124.2" x2="571.1" y2="133.5" stroke="#B42318" stroke-width="1"/>
+<rect x="569.6" y="124.2" width="2.9" height="8.0" fill="#B42318" rx="0.4"/>
+<line x1="576.0" y1="123.7" x2="576.0" y2="132.4" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="574.5" y="123.7" width="2.9" height="7.1" fill="#0F7A4F" rx="0.4"/>
+<line x1="580.8" y1="77.7" x2="580.8" y2="105.0" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="579.4" y="95.9" width="2.9" height="7.2" fill="#0F7A4F" rx="0.4"/>
+<line x1="585.7" y1="91.9" x2="585.7" y2="114.1" stroke="#B42318" stroke-width="1"/>
+<rect x="584.3" y="95.9" width="2.9" height="17.5" fill="#B42318" rx="0.4"/>
+<line x1="590.6" y1="106.4" x2="590.6" y2="113.4" stroke="#B42318" stroke-width="1"/>
+<rect x="589.2" y="111.3" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="595.5" y1="108.6" x2="595.5" y2="117.0" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="594.1" y="110.4" width="2.9" height="5.4" fill="#0F7A4F" rx="0.4"/>
+<line x1="600.4" y1="107.0" x2="600.4" y2="111.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="598.9" y="107.5" width="2.9" height="1.1" fill="#0F7A4F" rx="0.4"/>
+<line x1="605.3" y1="92.0" x2="605.3" y2="107.2" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="603.8" y="94.1" width="2.9" height="4.5" fill="#0F7A4F" rx="0.4"/>
+<line x1="610.2" y1="93.1" x2="610.2" y2="105.0" stroke="#B42318" stroke-width="1"/>
+<rect x="608.7" y="95.3" width="2.9" height="8.4" fill="#B42318" rx="0.4"/>
+<line x1="615.1" y1="101.7" x2="615.1" y2="108.6" stroke="#B42318" stroke-width="1"/>
+<rect x="613.6" y="103.5" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="620.0" y1="104.2" x2="620.0" y2="114.8" stroke="#B42318" stroke-width="1"/>
+<rect x="618.5" y="104.2" width="2.9" height="3.5" fill="#B42318" rx="0.4"/>
+<line x1="624.9" y1="106.0" x2="624.9" y2="115.3" stroke="#B42318" stroke-width="1"/>
+<rect x="623.4" y="107.6" width="2.9" height="7.7" fill="#B42318" rx="0.4"/>
+<line x1="629.8" y1="113.9" x2="629.8" y2="122.1" stroke="#B42318" stroke-width="1"/>
+<rect x="628.3" y="114.6" width="2.9" height="1.0" fill="#B42318" rx="0.4"/>
+<line x1="634.7" y1="112.3" x2="634.7" y2="120.3" stroke="#0F7A4F" stroke-width="1"/>
+<rect x="633.2" y="112.3" width="2.9" height="4.1" fill="#0F7A4F" rx="0.4"/>
+<line x1="639.6" y1="112.4" x2="639.6" y2="125.3" stroke="#B42318" stroke-width="1"/>
+<rect x="638.1" y="114.0" width="2.9" height="10.0" fill="#B42318" rx="0.4"/>
+<polyline fill="none" stroke="#1D5FD0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" points="8.4,98.6 13.3,96.6 18.2,94.1 23.1,92.1 28.0,89.8 32.9,87.4 37.8,84.9 42.7,82.6 47.6,80.3 52.5,78.0 57.4,75.7 62.3,73.3 67.2,71.3 72.0,69.3 76.9,67.4 81.8,65.1 86.7,64.0 91.6,63.1 96.5,62.3 101.4,60.4 106.3,58.5 111.2,57.4 116.1,57.1 121.0,56.5 125.9,56.4 130.8,56.3 135.6,56.1 140.5,55.4 145.4,55.2 150.3,54.5 155.2,53.7 160.1,52.8 165.0,51.7 169.9,50.8 174.8,49.2 179.7,49.7 184.6,50.5 189.5,50.7 194.4,50.9 199.2,52.3 204.1,53.6 209.0,54.7 213.9,56.0 218.8,57.3 223.7,58.3 228.6,59.8 233.5,61.1 238.4,62.9 243.3,64.2 248.2,66.0 253.1,67.2 258.0,68.8 262.8,70.6 267.7,73.2 272.6,76.6 277.5,78.1 282.4,78.7 287.3,79.8 292.2,81.3 297.1,82.6 302.0,85.0 306.9,87.4 311.8,89.1 316.7,90.2 321.6,91.2 326.4,91.6 331.3,92.1 336.2,92.2 341.1,92.7 346.0,93.6 350.9,95.4 355.8,96.8 360.7,98.5 365.6,100.2 370.5,101.0 375.4,102.3 380.3,104.6 385.2,106.5 390.0,108.0 394.9,109.2 399.8,109.6 404.7,109.9 409.6,110.9 414.5,112.7 419.4,114.9 424.3,117.8 429.2,121.1 434.1,124.1 439.0,126.8 443.9,129.0 448.8,131.0 453.6,133.3 458.5,134.6 463.4,135.2 468.3,136.0 473.2,137.0 478.1,137.5 483.0,138.4 487.9,139.4 492.8,140.4 497.7,141.3 502.6,142.5 507.5,143.8 512.4,144.7 517.2,145.7 522.1,145.9 527.0,145.4 531.9,145.5 536.8,145.8 541.7,146.0 546.6,145.9 551.5,144.7 556.4,144.0 561.3,143.8 566.2,143.6 571.1,143.0 576.0,141.9 580.8,139.3 585.7,137.5 590.6,135.9 595.5,134.3 600.4,132.5 605.3,129.6 610.2,127.2 615.1,124.4 620.0,122.4 624.9,120.9 629.8,119.2 634.7,117.4 639.6,116.3" opacity=".92"/>
+<polyline fill="none" stroke="#C47608" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" points="8.4,107.2 13.3,105.8 18.2,104.3 23.1,103.0 28.0,101.7 32.9,100.3 37.8,99.1 42.7,98.1 47.6,97.0 52.5,95.9 57.4,94.6 62.3,93.7 67.2,92.8 72.0,91.8 76.9,90.7 81.8,89.5 86.7,88.3 91.6,87.3 96.5,86.3 101.4,85.4 106.3,84.4 111.2,83.4 116.1,82.2 121.0,81.2 125.9,80.3 130.8,79.1 135.6,77.9 140.5,76.5 145.4,75.3 150.3,73.9 155.2,72.5 160.1,71.3 165.0,70.1 169.9,68.9 174.8,67.5 179.7,66.9 184.6,66.3 189.5,65.5 194.4,64.8 199.2,64.2 204.1,63.5 209.0,62.6 213.9,62.0 218.8,61.5 223.7,60.9 228.6,60.5 233.5,60.4 238.4,60.4 243.3,60.3 248.2,60.2 253.1,60.0 258.0,60.2 262.8,60.7 267.7,61.4 272.6,62.2 277.5,63.2 282.4,63.8 287.3,64.4 292.2,65.2 297.1,66.1 302.0,67.2 306.9,68.3 311.8,69.1 316.7,69.8 321.6,70.5 326.4,71.1 331.3,71.6 336.2,72.0 341.1,72.5 346.0,73.5 350.9,74.7 355.8,75.9 360.7,77.3 365.6,78.8 370.5,80.0 375.4,81.6 380.3,83.2 385.2,84.8 390.0,86.3 394.9,87.9 399.8,89.6 404.7,91.1 409.6,92.7 414.5,94.6 419.4,96.8 424.3,98.3 429.2,99.8 434.1,101.4 439.0,102.8 443.9,104.2 448.8,105.7 453.6,107.3 458.5,108.7 463.4,110.0 468.3,111.1 473.2,112.4 478.1,113.8 483.0,115.0 487.9,116.4 492.8,117.7 497.7,119.3 502.6,120.6 507.5,122.0 512.4,123.2 517.2,124.4 522.1,125.4 527.0,126.5 531.9,127.7 536.8,128.7 541.7,129.5 546.6,130.0 551.5,130.3 556.4,130.7 561.3,131.5 566.2,132.1 571.1,133.0 576.0,133.7 580.8,133.8 585.7,134.4 590.6,134.7 595.5,134.8 600.4,134.9 605.3,134.4 610.2,134.0 615.1,133.8 620.0,133.4 624.9,133.0 629.8,132.8 634.7,132.4 639.6,132.4" opacity=".92"/>
+<polyline fill="none" stroke="#6D28D9" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" points="8.4,179.1 13.3,178.1 18.2,177.1 23.1,176.2 28.0,175.2 32.9,174.2 37.8,173.2 42.7,172.2 47.6,171.2 52.5,170.2 57.4,169.1 62.3,168.1 67.2,167.1 72.0,166.1 76.9,165.1 81.8,164.1 86.7,163.1 91.6,162.1 96.5,161.1 101.4,160.0 106.3,158.9 111.2,157.8 116.1,156.8 121.0,155.7 125.9,154.7 130.8,153.7 135.6,152.7 140.5,151.6 145.4,150.7 150.3,149.7 155.2,148.6 160.1,147.7 165.0,146.7 169.9,145.7 174.8,144.6 179.7,143.8 184.6,143.0 189.5,142.2 194.4,141.3 199.2,140.5 204.1,139.6 209.0,138.8 213.9,138.1 218.8,137.3 223.7,136.6 228.6,135.9 233.5,135.1 238.4,134.5 243.3,133.8 248.2,133.1 253.1,132.4 258.0,131.6 262.8,131.0 267.7,130.4 272.6,129.8 277.5,129.2 282.4,128.6 287.3,127.9 292.2,127.3 297.1,126.7 302.0,126.1 306.9,125.6 311.8,125.0 316.7,124.4 321.6,123.8 326.4,123.1 331.3,122.4 336.2,121.8 341.1,121.1 346.0,120.5 350.9,120.0 355.8,119.5 360.7,119.0 365.6,118.6 370.5,118.1 375.4,117.7 380.3,117.3 385.2,116.9 390.0,116.5 394.9,116.1 399.8,115.7 404.7,115.3 409.6,114.9 414.5,114.5 419.4,114.2 424.3,113.8 429.2,113.6 434.1,113.2 439.0,112.9 443.9,112.6 448.8,112.2 453.6,111.8 458.5,111.4 463.4,111.0 468.3,110.5 473.2,110.2 478.1,109.8 483.0,109.5 487.9,109.2 492.8,108.8 497.7,108.4 502.6,108.1 507.5,107.9 512.4,107.7 517.2,107.6 522.1,107.4 527.0,107.2 531.9,107.1 536.8,107.1 541.7,107.0 546.6,107.0 551.5,106.9 556.4,106.8 561.3,106.8 566.2,106.7 571.1,106.7 576.0,106.7 580.8,106.5 585.7,106.6 590.6,106.6 595.5,106.6 600.4,106.6 605.3,106.4 610.2,106.3 615.1,106.3 620.0,106.3 624.9,106.3 629.8,106.3 634.7,106.1 639.6,106.1" opacity=".92"/>
+<text x="640.0" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="end" font-family="Segoe UI,Arial">24 Dec</text>
+<text x="517.2" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="middle" font-family="Segoe UI,Arial">18 Nov</text>
+<text x="390.0" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="middle" font-family="Segoe UI,Arial">12 Oct</text>
+<text x="262.8" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="middle" font-family="Segoe UI,Arial">02 Sep</text>
+<text x="135.6" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="middle" font-family="Segoe UI,Arial">28 Jul</text>
+<text x="8.4" y="266" font-size="8.2" fill="#6B7B8C" text-anchor="middle" font-family="Segoe UI,Arial">19 Jun</text>
+</svg>
+    <div class="chart-stats">
+      <div class="cstat"><div class="l">RSI (14)</div><div class="v">47.8 <span class="muted" style="font-size:8px">NEUTRAL</span></div><div class="s">14-day relative strength</div></div>
+      <div class="cstat"><div class="l">MACD</div><div class="v dn">−6.64 <span class="muted" style="font-size:8px">BEARISH</span></div><div class="s">Line 25.21 · Signal 31.85</div></div>
+      <div class="cstat"><div class="l">ADX (14)</div><div class="v">30.3 <span class="muted" style="font-size:8px">STRONG</span></div><div class="s">+DI 28.3 · −DI 20.2</div></div>
+      <div class="cstat"><div class="l">ATR (14)</div><div class="v">₹52.54 <span class="muted" style="font-size:8px">2.85%</span></div><div class="s">Daily volatility</div></div>
+      <div class="cstat"><div class="l">Avg Volume (20D)</div><div class="v">1.69M</div><div class="s">Vol ratio 0.32×</div></div>
+      <div class="cstat"><div class="l">52W Range</div><div class="v">₹1,324–₹2,295</div><div class="s">−19.8% from high</div></div>
+    </div>
+  </div>
+  <div class="bottom-grid">
+    <div class="card panel">
+      <div class="section-head" style="margin-bottom:6px"><span class="section-bar"></span><span class="section-title">Intelligence Scorecard</span><span class="section-sub">0–100 scale</span></div>
+      <div class="scores-grid"><div class="score-tile tone-amber"><div class="score-top"><span class="score-label">Bull Run</span><span class="score-val">51</span></div><div class="bar"><div class="bar-fill" style="width:51%"></div></div><div class="score-bottom"><span>Watchlist</span><span>Composite</span></div></div>
+<div class="score-tile tone-green"><div class="score-top"><span class="score-label">Price Score</span><span class="score-val">74</span></div><div class="bar"><div class="bar-fill" style="width:74%"></div></div><div class="score-bottom"><span>Constructive</span><span>Momentum / trend</span></div></div>
+<div class="score-tile tone-amber"><div class="score-top"><span class="score-label">ML Bull Run</span><span class="score-val">61</span></div><div class="bar"><div class="bar-fill" style="width:61%"></div></div><div class="score-bottom"><span>Moderate</span><span>XGB + LGBM ensemble</span></div></div>
+<div class="score-tile tone-red"><div class="score-top"><span class="score-label">ML Accumulation</span><span class="score-val">24</span></div><div class="bar"><div class="bar-fill" style="width:24%"></div></div><div class="score-bottom"><span>Low</span><span>Flow / positioning</span></div></div>
+<div class="score-tile tone-amber"><div class="score-top"><span class="score-label">Sector Flow</span><span class="score-val">44</span></div><div class="bar"><div class="bar-fill" style="width:44%"></div></div><div class="score-bottom"><span>Neutral</span><span>AUTO sector rotation</span></div></div>
+<div class="score-tile tone-amber"><div class="score-top"><span class="score-label">Deal Score</span><span class="score-val">50</span></div><div class="bar"><div class="bar-fill" style="width:50%"></div></div><div class="score-bottom"><span>Neutral</span><span>Institutional deals</span></div></div>
+<div class="score-tile tone-red"><div class="score-top"><span class="score-label">Valuation</span><span class="score-val">12</span></div><div class="bar"><div class="bar-fill" style="width:12%"></div></div><div class="score-bottom"><span>Expensive Or Weak</span><span>TTM basis</span></div></div>
+<div class="score-tile tone-purple"><div class="score-top"><span class="score-label">Vedic Astro</span><span class="score-val">20</span></div><div class="bar"><div class="bar-fill" style="width:20%"></div></div><div class="score-bottom"><span>Mixed natal astrology signal</span><span>Natal + transit blend</span></div></div></div>
+    </div>
+    <div class="card panel thesis">
+      <div class="section-head" style="margin-bottom:4px"><span class="section-bar" style="background:var(--amber)"></span><span class="section-title">Investment Thesis</span><span class="section-sub">Model synthesis</span></div>
+      <div class="thesis-top">
+        <span class="thesis-verdict">WATCHLIST</span>
+        <span class="thesis-score">Bull Run Score <b>50.5</b> / 100</span>
+        <span class="chip chip-teal">Price Momentum Primary</span>
+      </div>
+      <div class="thesis-cols">
+        <div class="thesis-col bull"><h4>Bull case</h4><ul><li>DII buying (+0.85pp in Q2FY27)</li><li>+26.9% 1Y return · 52W low +39%</li><li>Price score 74 · +2.1% above 50 DMA</li></ul></div>
+        <div class="thesis-col bear"><h4>Bear case</h4><ul><li>Promoter selling (−0.95pp in Q2FY27)</li><li>TTM PAT −36.6% YoY on exceptional items</li><li>P/E elevated at 128.9x · DOWNTREND vs 200 DMA</li></ul></div>
+      </div>
+      <div class="conflict">Despite DII buying (+0.85%), the model stays cautious on promoter selling (−0.95%). Price trend and technicals carry more weight than ownership changes in the current regime.</div>
+      <div class="thesis-note"><b>ML ensemble:</b> XGBoost + LightGBM (24 features) — 61/100 · forward return score 56.7 · accumulation 23.7. &nbsp;<b>Confidence:</b> MEDIUM.</div>
+    </div>
+  </div>
+  <div class="footer"><div><b>CAPITAL FLOW INTELLIGENCE</b> · Equity Intelligence Report · For informational purposes only; not investment advice.</div><div class="page-num">BHARATFORG · 27 Dec 2026 · 01 / 04</div></div>
+</section>
+
+<!-- ================= PAGE 2 ================= -->
+<section class="page">
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark">CF</div><div><div class="brand-name">BHARATFORG · BHARAT FORGE LTD.</div><div class="brand-sub">Trading Levels · Fundamentals · Ownership</div></div></div>
+    <div class="topmeta">Price <b>₹1,840.90</b> · −2.78% · Data EOD <b>24 Dec 2026</b></div>
+  </div>
+  <div class="section-head"><span class="section-bar" style="background:var(--teal)"></span><span class="section-title">Trading Levels &amp; Risk Map</span><span class="section-sub">Pivot structure &amp; ATR-based trade plan</span></div>
+  <div class="risk-grid">
+    <div class="card risk-left">
+      <svg viewBox="0 0 404 148" xmlns="http://www.w3.org/2000/svg" class="range-map">
+<rect x="22" y="66" width="185.7" height="18" rx="9" fill="#E9F7F0"/>
+<rect x="207.7" y="66" width="174.3" height="18" rx="9" fill="#FDECEA"/>
+<line x1="22" y1="75" x2="382" y2="75" stroke="#C9D4E1" stroke-width="1"/>
+<line x1="35.5" y1="58" x2="35.5" y2="94" stroke="#0B7A4B" stroke-width="1.4"/>
+<circle cx="35.5" cy="75" r="4.5" fill="#fff" stroke="#0B7A4B" stroke-width="2"/>
+<rect x="5.5" y="101" width="60" height="29" rx="5" fill="#fff" stroke="#0B7A4B" stroke-opacity=".3"/>
+<text x="35.5" y="112" font-size="7.8" fill="#0B7A4B" text-anchor="middle" font-weight="800" font-family="Segoe UI,Arial">S2</text>
+<text x="35.5" y="124" font-size="9.2" fill="#0B1B2B" text-anchor="middle" font-weight="700" font-family="Consolas,monospace">1,687.45</text>
+<line x1="169.8" y1="58" x2="169.8" y2="94" stroke="#0B7A4B" stroke-width="1.4"/>
+<circle cx="169.8" cy="75" r="4.5" fill="#fff" stroke="#0B7A4B" stroke-width="2"/>
+<rect x="139.8" y="101" width="60" height="29" rx="5" fill="#fff" stroke="#0B7A4B" stroke-opacity=".3"/>
+<text x="169.8" y="112" font-size="7.8" fill="#0B7A4B" text-anchor="middle" font-weight="800" font-family="Segoe UI,Arial">S1</text>
+<text x="169.8" y="124" font-size="9.2" fill="#0B1B2B" text-anchor="middle" font-weight="700" font-family="Consolas,monospace">1,807.19</text>
+<line x1="207.7" y1="46" x2="207.7" y2="108" stroke="#0B2D52" stroke-width="1.4" stroke-dasharray="3 3"/>
+<rect x="173.7" y="28" width="68" height="28" rx="6" fill="#0B2D52"/>
+<text x="207.7" y="40" font-size="8" fill="#B9CBE0" text-anchor="middle" font-weight="700" font-family="Segoe UI,Arial">CMP</text>
+<text x="207.7" y="51" font-size="10.5" fill="#fff" text-anchor="middle" font-weight="800" font-family="Consolas,monospace">1,840.90</text>
+<line x1="299.4" y1="58" x2="299.4" y2="94" stroke="#B42318" stroke-width="1.4"/>
+<circle cx="299.4" cy="75" r="4.5" fill="#fff" stroke="#B42318" stroke-width="2"/>
+<rect x="269.4" y="26" width="60" height="29" rx="5" fill="#fff" stroke="#B42318" stroke-opacity=".3"/>
+<text x="299.4" y="36" font-size="7.8" fill="#B42318" text-anchor="middle" font-weight="800" font-family="Segoe UI,Arial">R1</text>
+<text x="299.4" y="48" font-size="9.2" fill="#0B1B2B" text-anchor="middle" font-weight="700" font-family="Consolas,monospace">1,922.61</text>
+<line x1="368.5" y1="58" x2="368.5" y2="94" stroke="#B42318" stroke-width="1.4"/>
+<circle cx="368.5" cy="75" r="4.5" fill="#fff" stroke="#B42318" stroke-width="2"/>
+<rect x="338.5" y="101" width="60" height="29" rx="5" fill="#fff" stroke="#B42318" stroke-opacity=".3"/>
+<text x="368.5" y="112" font-size="7.8" fill="#B42318" text-anchor="middle" font-weight="800" font-family="Segoe UI,Arial">R2</text>
+<text x="368.5" y="124" font-size="9.2" fill="#0B1B2B" text-anchor="middle" font-weight="700" font-family="Consolas,monospace">1,984.23</text>
+</svg>
+      <div class="tags-row">
+        <span class="level-tag"><b>R1 confluence:</b> M-R1 · 200 DMA · Fib 38.2% · W-Pivot</span>
+        <span class="level-tag"><b>S1 confluence:</b> M-Pivot · 50 DMA · Fib 50% · W-S2</span>
+      </div>
+    </div>
+    <div class="card risk-right">
+      <div class="trade-grid">
+        <div class="trade-card trade-blue"><div class="l">Entry Zone</div><div class="v">₹1,815 – ₹1,857</div><div class="s">CMP inside zone · 0.9% band</div></div>
+        <div class="trade-card trade-red"><div class="l">Stop Loss</div><div class="v">₹1,780.08</div><div class="s">−3.3% from CMP · below S1</div></div>
+        <div class="trade-card trade-teal"><div class="l">Target 1 (1 ATR)</div><div class="v">₹1,893.44</div><div class="s">+2.9% · below R1</div></div>
+        <div class="trade-card trade-teal"><div class="l">Target 2 (2 ATR)</div><div class="v">₹1,945.98</div><div class="s">+5.7% · above R1 / near 200 DMA</div></div>
+      </div>
+      <div class="tags-row" style="margin-top:7px">
+        <span class="level-tag"><b>ATR (14):</b> ₹52.54 (2.85%)</span>
+        <span class="level-tag"><b>R1:</b> ₹1,922.61 (+4.4%)</span>
+        <span class="level-tag"><b>R2:</b> ₹1,984.23 (+7.8%)</span>
+      </div>
+    </div>
+  </div>
+  <div class="section-head"><span class="section-bar" style="background:var(--blue)"></span><span class="section-title">Fundamentals &amp; Valuation</span><span class="section-sub">Consolidated TTM · as of 30 Sep 2026</span></div>
+  <div class="card section-block" style="padding:8px 11px">
+    <div class="fund-tiles"><div class="fund-tile tone-blue"><div class="fund-label">Market Cap</div><div class="fund-val">₹90.0K Cr</div><div class="fund-sub">Large cap · NSE</div></div>
+<div class="fund-tile tone-red"><div class="fund-label">P/E (TTM)</div><div class="fund-val">128.91x</div><div class="fund-sub">Price / TTM EPS adj.</div></div>
+<div class="fund-tile tone-red"><div class="fund-label">ROE</div><div class="fund-val">5.94%</div><div class="fund-sub">PAT / period equity</div></div>
+<div class="fund-tile tone-red"><div class="fund-label">ROCE</div><div class="fund-val">10.42%</div><div class="fund-sub">EBIT / capital employed</div></div>
+<div class="fund-tile tone-green"><div class="fund-label">OPM</div><div class="fund-val">16.35%</div><div class="fund-sub">Operating margin</div></div>
+<div class="fund-tile tone-blue"><div class="fund-label">Book Value</div><div class="fund-val">₹235.43</div><div class="fund-sub">Per share</div></div>
+<div class="fund-tile tone-green"><div class="fund-label">Revenue TTM</div><div class="fund-val">₹18,381 Cr</div><div class="fund-sub">+20.4% YoY</div></div>
+<div class="fund-tile tone-red"><div class="fund-label">Profit TTM</div><div class="fund-val">₹683 Cr</div><div class="fund-sub">-36.6% YoY</div></div></div>
+    <div class="fund-footer">
+      <div class="growth-strip">
+        <div class="growth-item"><div class="l">Qtr Rev Growth</div><div class="v up">+20.8%</div></div>
+        <div class="growth-item"><div class="l">Qtr PAT Growth</div><div class="v dn">−6.9%</div></div>
+        <div class="growth-item"><div class="l">Sales CAGR (6Y)</div><div class="v up">+23.4%</div></div>
+        <div class="growth-item"><div class="l">TTM EPS</div><div class="v">₹14.28</div></div>
+      </div>
+      <div class="val-box">
+        <div class="val-head"><span>Valuation Score</span><span><span class="chip chip-red">EXPENSIVE OR WEAK</span></span></div>
+        <div class="val-track"><div class="val-zone z1"></div><div class="val-zone z2"></div><div class="val-zone z3"></div><div class="val-pin" style="left:12.2%"></div></div><div class="val-scale"><span>0 Weak / Expensive</span><span>50 Fair</span><span>100 Strong / Cheap</span></div>
+        <div class="basis-note">Score <b>12.2/100</b> · TTM periods: Q3FY26–Q2FY27 contiguous · Consolidated. Trailing earnings depressed by exceptional items; Screener header uses normalized/annualized basis.</div>
+      </div>
+    </div>
+  </div>
+  <div class="two-col">
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--amber)"></span><span class="section-title">Ownership Structure</span><span class="section-sub">Q2FY27 · 30 Sep 2026</span></div>
+      <div class="card own-card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline"><span style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:800">Shareholding mix</span><span class="chip chip-amber">FII / DII Divergence</span></div>
+        <div class="stack"><div style="width:43.12%;background:#C58A16" title="Promoter 43.12%"></div><div style="width:15.20%;background:#1D5FD0" title="FII 15.20%"></div><div style="width:33.04%;background:#0E7490" title="DII 33.04%"></div><div style="width:8.64%;background:#7B8A9C" title="Public 8.64%"></div></div>
+        <div class="sh-cards"><div class="sh-card"><div class="sh-dot" style="background:#C58A16"></div><div><div class="sh-label">Promoter</div><div class="sh-value">43.12%</div></div><div class="sh-delta"><span class="chg dn">-0.95pp</span></div></div>
+<div class="sh-card"><div class="sh-dot" style="background:#1D5FD0"></div><div><div class="sh-label">FII</div><div class="sh-value">15.20%</div></div><div class="sh-delta"><span class="chg up">+0.16pp</span></div></div>
+<div class="sh-card"><div class="sh-dot" style="background:#0E7490"></div><div><div class="sh-label">DII</div><div class="sh-value">33.04%</div></div><div class="sh-delta"><span class="chg up">+0.85pp</span></div></div>
+<div class="sh-card"><div class="sh-dot" style="background:#7B8A9C"></div><div><div class="sh-label">Public</div><div class="sh-value">8.64%</div></div><div class="sh-delta"><span class="muted">—</span></div></div></div>
+        <table class="mini">
+          <thead><tr><th>Quarter</th><th>Promoter %</th><th>FII %</th><th>DII %</th><th>Public %</th><th>FII Δ</th></tr></thead>
+          <tbody><tr><td class="strong">Q3FY25</td><td class="num">44.07</td><td class="num">17.88</td><td class="num">28.35</td><td class="num">9.55</td><td class="num"><span class="muted">--</span></td></tr>
+<tr><td class="strong">Q4FY25</td><td class="num">44.07</td><td class="num">16.07</td><td class="num">30.20</td><td class="num">9.50</td><td class="num"><span class="chg dn">-1.81</span></td></tr>
+<tr><td class="strong">Q1FY26</td><td class="num">44.07</td><td class="num">14.37</td><td class="num">31.26</td><td class="num">10.15</td><td class="num"><span class="chg dn">-1.70</span></td></tr>
+<tr><td class="strong">Q2FY26</td><td class="num">44.07</td><td class="num">13.62</td><td class="num">32.11</td><td class="num">10.05</td><td class="num"><span class="chg dn">-0.75</span></td></tr>
+<tr><td class="strong">Q3FY26</td><td class="num">44.07</td><td class="num">12.40</td><td class="num">34.08</td><td class="num">9.30</td><td class="num"><span class="chg dn">-1.22</span></td></tr>
+<tr><td class="strong">Q4FY26</td><td class="num">44.07</td><td class="num">14.15</td><td class="num">32.61</td><td class="num">9.01</td><td class="num"><span class="chg up">+1.75</span></td></tr>
+<tr><td class="strong">Q1FY27</td><td class="num">44.07</td><td class="num">15.04</td><td class="num">32.19</td><td class="num">8.55</td><td class="num"><span class="chg up">+0.89</span></td></tr>
+<tr><td class="strong">Q2FY27</td><td class="num">43.12</td><td class="num">15.20</td><td class="num">33.04</td><td class="num">8.64</td><td class="num"><span class="chg up">+0.16</span></td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--purple)"></span><span class="section-title">Management &amp; Governance</span><span class="section-sub">Signals &amp; AGM</span></div>
+      <div class="card mgmt-card">
+        <div class="mgmt-row"><span class="mgmt-label">Holding Signal</span><span class="mgmt-val" style="color:var(--amber)">FII_DII_DIVERGENCE</span></div>
+        <div class="mgmt-row"><span class="mgmt-label">Holding Score</span><span class="mgmt-val">40.0 / 100</span></div>
+        <div class="mgmt-bar"><div style="width:40%;background:var(--amber)"></div></div>
+        <div class="mgmt-row"><span class="mgmt-label">Management Score</span><span class="mgmt-val">52.0 / 100</span></div>
+        <div class="mgmt-bar"><div style="width:52%;background:var(--blue)"></div></div>
+        <div class="mgmt-row"><span class="mgmt-label">Announcement Score</span><span class="mgmt-val">70.0 / 100</span></div>
+        <div class="mgmt-bar"><div style="width:70%;background:var(--green)"></div></div>
+        <div class="mgmt-row" style="margin-top:5px"><span class="mgmt-label">Management Label</span><span class="chip chip-amber">NEUTRAL</span></div>
+        <div class="agm-box">
+          <div class="agm-title">Last AGM / Board Decision · 11 Aug 2026</div>
+          <div class="agm-text">AGM filing: Bharat Forge Limited has submitted to the Exchange a copy of the Scrutinizer's report of the Annual General Meeting.</div>
+          <div class="agm-meta"><span class="chip chip-green">Governance LOW</span><span class="chip chip-green">Score 70/100</span><span class="chip chip-slate">Dividend Signal None</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card ca-card" style="margin-top:10px; margin-bottom:0">
+    <div class="section-head" style="margin-bottom:5px"><span class="section-bar" style="background:var(--amber)"></span><span class="section-title">Corporate Actions · Last 12 Months</span><span class="section-sub">2 dividends · total ₹8.50/share · corporate confidence MODERATE (1.0)</span></div>
+    <table class="data">
+      <thead><tr><th>Ex-Date</th><th>Type</th><th>Detail</th><th>Record Date</th></tr></thead>
+      <tbody><tr><td class="mono">2026-07-03</td><td><span class="chip chip-amber">Dividend</span></td><td class="strong">Dividend - Rs 6.50 Per Share</td><td class="mono muted">2026-07-03</td></tr>
+<tr><td class="mono">2026-02-18</td><td><span class="chip chip-amber">Dividend</span></td><td class="strong">Interim Dividend - Rs 2 Per Share</td><td class="mono muted">2026-02-18</td></tr></tbody>
+    </table>
+  </div>
+  <div class="footer"><div><b>CAPITAL FLOW INTELLIGENCE</b> · Levels are mechanical confluence zones; not a recommendation. Verify before trading.</div><div class="page-num">BHARATFORG · 27 Dec 2026 · 02 / 04</div></div>
+</section>
+
+<!-- ================= PAGE 3 ================= -->
+<section class="page">
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark">CF</div><div><div class="brand-name">BHARATFORG · CORPORATE &amp; MARKET ACTIVITY</div><div class="brand-sub">Corporate Actions · Announcements · Price History</div></div></div>
+    <div class="topmeta">Data EOD <b>24 Dec 2026</b> · Latest 30 sessions</div>
+  </div>
+  <div class="card ann-card">
+    <div class="section-head" style="margin-bottom:3px"><span class="section-bar" style="background:var(--teal)"></span><span class="section-title">Recent NSE Announcements</span><span class="section-sub">10 unique items · deduplicated by NSE seq_id</span></div>
+    <div class="ann-row"><span class="ann-date">2026-12-25</span><span><span class="chip chip-amber">Regulatory</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange regarding the Trading Window closure pursuant to SEBI (Prohibition of Insider Trading) Regulations, 2015</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-25</span><span><span class="chip chip-blue">Press Release</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange regarding a press release dated December 25, 2026, titled &quot;Bharat Forge-Led Consortium Selected for AMCA, India&#x27;s First Indigenous Fifth-Generation Fight</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-23</span><span><span class="chip chip-slate">Other</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Action(s) taken or orders passed</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-23</span><span><span class="chip chip-slate">Other</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Action(s) taken or orders passed</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-22</span><span><span class="chip chip-purple">Mgmt Change</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Resignation of Director/KMP/SMP</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-22</span><span><span class="chip chip-purple">Mgmt Change</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange regarding Resignation of Ms Tejaswini Chaudhari as Company Secretary &amp; Compliance Officer of the company w.e.f. December 22, 2026.</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-16</span><span><span class="chip chip-slate">Other</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Action(s) taken or orders passed</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-16</span><span><span class="chip chip-blue">Press Release</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Copy of Newspaper Publication</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-08</span><span><span class="chip chip-slate">Other</span></span><span class="ann-title">Bharat Forge Limited has informed the Exchange about Sale or disposal</span></div>
+<div class="ann-row"><span class="ann-date">2026-12-08</span><span><span class="chip chip-blue">Press Release</span></span><span class="ann-title">The Exchange has sought clarification from Bharat Forge Limited with respect to recent news item captioned Bharat Forge, BEML, Data Patterns shares gain up to 13% on &amp;#8377;15,000 crore AMCA project w</span></div>
+  </div>
+  <div class="card price-card">
+    <div class="section-head" style="margin-bottom:4px"><span class="section-bar" style="background:var(--blue)"></span><span class="section-title">Price History · Last 30 Sessions</span><span class="section-sub">NSE EOD bhavcopy · unadjusted · volume / change vs previous close</span></div>
+    <table class="data price-table">
+      <thead><tr><th>Date</th><th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Close</th><th class="num">Volume</th><th class="num">Chg %</th></tr></thead>
+      <tbody><tr><td class="mono muted">2026-12-24</td><td class="num">1,885.80</td><td class="num up">1,892.90</td><td class="num dn">1,835.00</td><td class="num strong dn">1,840.90</td><td class="num muted">513K</td><td class="num"><span class="chg dn">-2.8%</span></td></tr>
+<tr><td class="mono muted">2026-12-23</td><td class="num">1,875.00</td><td class="num up">1,893.50</td><td class="num dn">1,857.40</td><td class="num strong up">1,893.50</td><td class="num muted">623K</td><td class="num"><span class="chg up">+0.7%</span></td></tr>
+<tr><td class="mono muted">2026-12-22</td><td class="num">1,883.00</td><td class="num up">1,886.30</td><td class="num dn">1,849.60</td><td class="num strong dn">1,880.00</td><td class="num muted">631K</td><td class="num"><span class="chg up">0.0%</span></td></tr>
+<tr><td class="mono muted">2026-12-21</td><td class="num">1,914.40</td><td class="num up">1,921.70</td><td class="num dn">1,880.00</td><td class="num strong dn">1,880.00</td><td class="num muted">888K</td><td class="num"><span class="chg dn">-1.8%</span></td></tr>
+<tr><td class="mono muted">2026-12-18</td><td class="num">1,930.00</td><td class="num up">1,930.00</td><td class="num dn">1,882.10</td><td class="num strong dn">1,914.40</td><td class="num muted">1.11M</td><td class="num"><span class="chg dn">-1.0%</span></td></tr>
+<tr><td class="mono muted">2026-12-17</td><td class="num">1,933.00</td><td class="num up">1,941.00</td><td class="num dn">1,910.00</td><td class="num strong dn">1,932.80</td><td class="num muted">507K</td><td class="num"><span class="chg up">0.0%</span></td></tr>
+<tr><td class="mono muted">2026-12-16</td><td class="num">1,970.00</td><td class="num up">1,979.90</td><td class="num dn">1,926.10</td><td class="num strong dn">1,932.20</td><td class="num muted">803K</td><td class="num"><span class="chg dn">-2.2%</span></td></tr>
+<tr><td class="mono muted">2026-12-15</td><td class="num">1,955.00</td><td class="num up">1,984.70</td><td class="num dn">1,916.20</td><td class="num strong up">1,975.00</td><td class="num muted">2.24M</td><td class="num"><span class="chg up">+3.1%</span></td></tr>
+<tr><td class="mono muted">2026-12-14</td><td class="num">1,910.00</td><td class="num up">1,917.20</td><td class="num dn">1,897.80</td><td class="num strong up">1,914.90</td><td class="num muted">402K</td><td class="num"><span class="chg up">+0.7%</span></td></tr>
+<tr><td class="mono muted">2026-12-11</td><td class="num">1,877.80</td><td class="num up">1,910.20</td><td class="num dn">1,872.50</td><td class="num strong up">1,902.00</td><td class="num muted">649K</td><td class="num"><span class="chg up">+0.4%</span></td></tr>
+<tr><td class="mono muted">2026-12-10</td><td class="num">1,898.00</td><td class="num up">1,920.00</td><td class="num dn">1,888.50</td><td class="num strong dn">1,894.50</td><td class="num muted">996K</td><td class="num"><span class="chg up">+0.3%</span></td></tr>
+<tr><td class="mono muted">2026-12-09</td><td class="num">1,967.20</td><td class="num up">1,985.00</td><td class="num dn">1,885.30</td><td class="num strong dn">1,888.50</td><td class="num muted">2.63M</td><td class="num"><span class="chg dn">-4.0%</span></td></tr>
+<tr><td class="mono muted">2026-12-08</td><td class="num">1,935.00</td><td class="num up">2,049.00</td><td class="num dn">1,926.10</td><td class="num strong up">1,967.20</td><td class="num muted">11.73M</td><td class="num"><span class="chg up">+6.8%</span></td></tr>
+<tr><td class="mono muted">2026-12-07</td><td class="num">1,809.90</td><td class="num up">1,842.00</td><td class="num dn">1,803.00</td><td class="num strong up">1,842.00</td><td class="num muted">1.18M</td><td class="num"><span class="chg up">+2.1%</span></td></tr>
+<tr><td class="mono muted">2026-12-04</td><td class="num">1,840.00</td><td class="num up">1,840.00</td><td class="num dn">1,798.00</td><td class="num strong dn">1,804.00</td><td class="num muted">978K</td><td class="num"><span class="chg dn">-1.4%</span></td></tr>
+<tr><td class="mono muted">2026-12-03</td><td class="num">1,801.00</td><td class="num up">1,856.00</td><td class="num dn">1,799.00</td><td class="num strong up">1,830.00</td><td class="num muted">1.45M</td><td class="num"><span class="chg up">+2.1%</span></td></tr>
+<tr><td class="mono muted">2026-12-02</td><td class="num">1,819.80</td><td class="num up">1,820.00</td><td class="num dn">1,772.60</td><td class="num strong dn">1,792.50</td><td class="num muted">585K</td><td class="num"><span class="chg dn">-1.5%</span></td></tr>
+<tr><td class="mono muted">2026-12-01</td><td class="num">1,837.50</td><td class="num up">1,847.50</td><td class="num dn">1,800.70</td><td class="num strong dn">1,819.80</td><td class="num muted">831K</td><td class="num"><span class="chg dn">-0.7%</span></td></tr>
+<tr><td class="mono muted">2026-11-30</td><td class="num">1,794.00</td><td class="num up">1,848.90</td><td class="num dn">1,777.70</td><td class="num strong up">1,832.30</td><td class="num muted">3.69M</td><td class="num"><span class="chg up">+3.5%</span></td></tr>
+<tr><td class="mono muted">2026-11-27</td><td class="num">1,744.00</td><td class="num up">1,785.80</td><td class="num dn">1,735.80</td><td class="num strong up">1,771.00</td><td class="num muted">1.34M</td><td class="num"><span class="chg up">+1.5%</span></td></tr>
+<tr><td class="mono muted">2026-11-26</td><td class="num">1,735.00</td><td class="num up">1,772.50</td><td class="num dn">1,723.30</td><td class="num strong up">1,744.00</td><td class="num muted">1.06M</td><td class="num"><span class="chg up">+0.5%</span></td></tr>
+<tr><td class="mono muted">2026-11-25</td><td class="num">1,727.50</td><td class="num up">1,738.20</td><td class="num dn">1,705.20</td><td class="num strong up">1,735.60</td><td class="num muted">970K</td><td class="num"><span class="chg up">+0.8%</span></td></tr>
+<tr><td class="mono muted">2026-11-23</td><td class="num">1,752.00</td><td class="num up">1,768.00</td><td class="num dn">1,718.00</td><td class="num strong dn">1,722.00</td><td class="num muted">808K</td><td class="num"><span class="chg dn">-1.6%</span></td></tr>
+<tr><td class="mono muted">2026-11-20</td><td class="num">1,725.10</td><td class="num up">1,756.70</td><td class="num dn">1,691.70</td><td class="num strong up">1,750.00</td><td class="num muted">1.41M</td><td class="num"><span class="chg up">+1.2%</span></td></tr>
+<tr><td class="mono muted">2026-11-19</td><td class="num">1,690.00</td><td class="num up">1,734.50</td><td class="num dn">1,688.00</td><td class="num strong up">1,729.20</td><td class="num muted">2.33M</td><td class="num"><span class="chg up">+2.7%</span></td></tr>
+<tr><td class="mono muted">2026-11-18</td><td class="num">1,712.00</td><td class="num up">1,712.00</td><td class="num dn">1,682.30</td><td class="num strong dn">1,684.50</td><td class="num muted">716K</td><td class="num"><span class="chg dn">-1.8%</span></td></tr>
+<tr><td class="mono muted">2026-11-17</td><td class="num">1,720.00</td><td class="num up">1,732.80</td><td class="num dn">1,705.10</td><td class="num strong dn">1,714.70</td><td class="num muted">1.36M</td><td class="num"><span class="chg dn">0.0%</span></td></tr>
+<tr><td class="mono muted">2026-11-16</td><td class="num">1,769.90</td><td class="num up">1,769.90</td><td class="num dn">1,710.10</td><td class="num strong dn">1,715.00</td><td class="num muted">1.06M</td><td class="num"><span class="chg dn">-2.0%</span></td></tr>
+<tr><td class="mono muted">2026-11-13</td><td class="num">1,757.30</td><td class="num up">1,767.40</td><td class="num dn">1,736.00</td><td class="num strong dn">1,750.50</td><td class="num muted">1.22M</td><td class="num"><span class="chg dn">-0.5%</span></td></tr>
+<tr><td class="mono muted">2026-11-12</td><td class="num">1,754.00</td><td class="num up">1,794.40</td><td class="num dn">1,738.80</td><td class="num strong up">1,760.00</td><td class="num muted">1.14M</td><td class="num"><span class="chg up">+0.7%</span></td></tr></tbody>
+    </table>
+  </div>
+  <div class="footer"><div><b>CAPITAL FLOW INTELLIGENCE</b> · Announcements and corporate actions are sourced from NSE filings.</div><div class="page-num">BHARATFORG · 27 Dec 2026 · 03 / 04</div></div>
+</section>
+
+<!-- ================= PAGE 4 ================= -->
+<section class="page">
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark">CF</div><div><div class="brand-name">BHARATFORG · HEURISTIC &amp; ASTRO CONTEXT</div><div class="brand-sub">Vedic Kundli · Gann Levels · Daily Astro Signal</div></div></div>
+    <div class="topmeta">Computed <b>27 Dec 2026</b> · Non-actionable heuristic appendix</div>
+  </div>
+  <div class="heur-banner"><b>Heuristic layer:</b> Astrology and Gann models are included as contextual, non-actionable signals. They are not validated financial advice and should be cross-checked with price, technical and fundamental evidence.</div>
+  <div class="k-grid">
+    <div class="card k-card">
+      <div class="section-head" style="margin-bottom:5px"><span class="section-bar" style="background:var(--purple)"></span><span class="section-title">Vedic Kundli · Natal Chart</span><span class="section-sub">IPO 04 Apr 2003</span></div>
+      <div class="k-meta">
+        <div class="k-meta-item"><div class="l">Lagna</div><div class="v">Taurus 18.1°</div><div style="font-size:7.8px;color:var(--muted)">Lord Venus</div></div>
+        <div class="k-meta-item"><div class="l">Astro Score</div><div class="v">+20</div><div style="font-size:7.8px;color:var(--muted)">Mixed natal astrology signal</div></div>
+        <div class="k-meta-item"><div class="l">Active Yogas</div><div class="v" style="font-size:10px">Gaja Kesari · Parivartana</div><div style="font-size:7.8px;color:var(--muted)">Natal chart</div></div>
+      </div>
+      <div class="dasha-grid"><div class="dasha-card tone-blue"><div class="dasha-label">Mahadasha</div><div class="dasha-planet">Moon</div><div class="dasha-until">until 2035-03-24</div></div><div class="dasha-card tone-green"><div class="dasha-label">Antardasha</div><div class="dasha-planet">Rahu</div><div class="dasha-until">until 2028-02-21</div></div><div class="dasha-card tone-amber"><div class="dasha-label">Pratyantar</div><div class="dasha-planet">Jupiter</div><div class="dasha-until">until 2027-01-25</div></div></div>
+      <div class="timeline">
+        <div class="tl-item"><b>Venus</b>2003 – 2019</div>
+        <div class="tl-item"><b>Sun</b>2019 – 2025</div>
+        <div class="tl-item active"><b>Moon</b>2025 – 2035</div>
+        <div class="tl-item"><b>Mars</b>2035 – 2042</div>
+      </div>
+    </div>
+    <div class="card k-card">
+      <div class="section-head" style="margin-bottom:5px"><span class="section-bar" style="background:var(--amber)"></span><span class="section-title">Daily Astro Signal · AUTO Sector</span><span class="section-sub">27 Dec 2026</span></div>
+      <div class="astro-grid"><div class="astro-tile"><div class="astro-label">Primary Planet</div><div class="astro-val">Mars</div></div><div class="astro-tile"><div class="astro-label">Heuristic</div><div class="astro-val">Mixed AstroFinance heuristic</div></div><div class="astro-tile"><div class="astro-label">Score</div><div class="astro-val">+1</div></div><div class="astro-tile"><div class="astro-label">Planet Sign</div><div class="astro-val">Leo</div></div><div class="astro-tile"><div class="astro-label">Planet State</div><div class="astro-val">NEUTRAL</div></div><div class="astro-tile"><div class="astro-label">Retrograde</div><div class="astro-val">NO</div></div><div class="astro-tile"><div class="astro-label">Moon Phase</div><div class="astro-val">Waning Gibbous</div></div><div class="astro-tile"><div class="astro-label">Eclipse</div><div class="astro-val">None</div></div></div>
+      <div class="astro-reason">The AstroFinance model finds mixed planetary conditions around AUTO, with no strong directional conclusion. Interpret the signal as a heuristic context layer rather than a direct market action.</div>
+      <div class="astro-reason" style="margin-top:3px"><b>AstroFinance heuristic only; cross-check with market, technical, and fundamental evidence.</b></div>
+    </div>
+  </div>
+  <div class="kv-row" style="margin-bottom:9px">
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--purple)"></span><span class="section-title">Planetary Positions · All 9 Planets</span><span class="section-sub">Sidereal · Lahiri</span></div>
+      <div class="card k-card" style="padding:6px 9px">
+        <table class="data">
+          <thead><tr><th>Planet</th><th>Sign</th><th class="num">Deg</th><th class="num">House</th><th>Nakshatra</th><th class="num">Pada</th><th>Dignity</th><th class="num">R</th></tr></thead>
+          <tbody><tr><td class="strong">Sun</td><td>Pisces</td><td class="num">20.1°</td><td class="num">H11</td><td>Revati</td><td class="num">2</td><td>Friendly</td><td class="num">—</td></tr>
+<tr><td class="strong">Moon</td><td>Aries</td><td class="num">16.0°</td><td class="num">H12</td><td>Bharani</td><td class="num">1</td><td>Neutral</td><td class="num">—</td></tr>
+<tr><td class="strong">Mercury</td><td>Aries</td><td class="num">3.5°</td><td class="num">H12</td><td>Ashwini</td><td class="num">2</td><td>Neutral</td><td class="num">—</td></tr>
+<tr><td class="strong">Venus</td><td>Aquarius</td><td class="num">15.0°</td><td class="num">H10</td><td>Shatabhisha</td><td class="num">3</td><td>Friendly</td><td class="num">—</td></tr>
+<tr><td class="strong">Mars</td><td>Sagittarius</td><td class="num">25.2°</td><td class="num">H8</td><td>Purva Ashadha</td><td class="num">4</td><td>Friendly</td><td class="num">—</td></tr>
+<tr><td class="strong">Jupiter</td><td>Cancer</td><td class="num">14.2°</td><td class="num">H3</td><td>Pushya</td><td class="num">4</td><td>Exalted</td><td class="num">—</td></tr>
+<tr><td class="strong">Saturn</td><td>Taurus</td><td class="num">29.8°</td><td class="num">H1</td><td>Mrigashira</td><td class="num">2</td><td>Friendly</td><td class="num">—</td></tr>
+<tr><td class="strong">Rahu</td><td>Taurus</td><td class="num">6.3°</td><td class="num">H1</td><td>Krittika</td><td class="num">3</td><td>Exalted</td><td class="num">R</td></tr>
+<tr><td class="strong">Ketu</td><td>Scorpio</td><td class="num">6.3°</td><td class="num">H7</td><td>Anuradha</td><td class="num">1</td><td>Exalted</td><td class="num">R</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--teal)"></span><span class="section-title">Financial Houses</span><span class="section-sub">Strength map</span></div>
+      <div class="card k-card" style="padding:7px 9px"><div class="house tone-red"><div class="house-head"><span>2nd · Wealth / Balance Sheet</span><span class="chip chip-red">Weak</span></div><div class="house-meta">Gemini · Lord Mercury in H12 · —</div><div class="house-desc">Cash reserves, balance sheet, P&amp;L, accumulated wealth</div></div>
+<div class="house tone-red"><div class="house-head"><span>5th · Speculation / R&D</span><span class="chip chip-red">Weak</span></div><div class="house-meta">Virgo · Lord Mercury in H12 · —</div><div class="house-desc">Speculation, derivatives, creative R&amp;D, investor sentiment</div></div>
+<div class="house tone-green"><div class="house-head"><span>8th · Volatility / M&A</span><span class="chip chip-green">Strong</span></div><div class="house-meta">Sagittarius · Lord Jupiter in H3 · Mars</div><div class="house-desc">Sudden events, transformation, debt restructuring, M&amp;A target</div></div>
+<div class="house tone-blue"><div class="house-head"><span>10th · Mgmt / Reputation</span><span class="chip chip-blue">Moderate Strong</span></div><div class="house-meta">Aquarius · Lord Saturn in H1 · Venus, Uranus</div><div class="house-desc">Management, CEO, government relations, market reputation</div></div>
+<div class="house tone-green"><div class="house-head"><span>11th · Revenue / Profits</span><span class="chip chip-green">Strong</span></div><div class="house-meta">Pisces · Lord Jupiter in H3 · Sun</div><div class="house-desc">Revenue, profits, cash inflows, shareholder returns</div></div></div>
+    </div>
+  </div>
+  <div class="kv-row">
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--amber)"></span><span class="section-title">Gann Analysis</span><span class="section-sub">Square of 9 · CMP ₹1,840.90</span></div>
+      <div class="card k-card" style="padding:7px 10px">
+        <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:5px">
+          <span style="font-size:8.6px;color:var(--muted)">Price degree <b style="color:var(--ink)" class="mono">298.0°</b></span>
+          <span style="font-size:8.6px;color:var(--muted)">Nearest cardinal <b style="color:var(--ink)">Southeast</b></span>
+          <span style="font-size:8.6px;color:var(--muted)">Key R1 <b style="color:var(--red)" class="mono">₹1,884.06</b></span>
+          <span style="font-size:8.6px;color:var(--muted)">Key S1 <b style="color:var(--green)" class="mono">₹1,798.24</b></span>
+        </div>
+        <div class="gann-levels">
+          <div class="gann-col"><h5>Resistance</h5><div class="gann-list"><span class="gann-pill r">₹1,884.06</span><span class="gann-pill r">₹1,927.71</span><span class="gann-pill r">₹1,971.87</span><span class="gann-pill r">₹2,016.52</span><span class="gann-pill r">₹2,061.68</span></div></div>
+          <div class="gann-col"><h5>Support</h5><div class="gann-list"><span class="gann-pill s">₹1,798.24</span><span class="gann-pill s">₹1,756.09</span><span class="gann-pill s">₹1,714.43</span><span class="gann-pill s">₹1,673.28</span><span class="gann-pill s">₹1,632.62</span></div></div>
+        </div>
+        <div style="font-size:7.3px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:800;margin-top:5px;border-top:1px solid var(--line);padding-top:5px">Planetary price lines</div>
+        <div class="pl-grid"><div class="pl-row"><span>Sun</span><span class="mono muted">251.5°</span><span class="mono strong">₹251.5</span></div><div class="pl-row"><span>Moon</span><span class="mono muted">119.7°</span><span class="mono strong">₹119.7</span></div><div class="pl-row"><span>Mercury</span><span class="mono muted">248.5°</span><span class="mono strong">₹248.5</span></div><div class="pl-row"><span>Venus</span><span class="mono muted">204.8°</span><span class="mono strong">₹204.8</span></div><div class="pl-row"><span>Mars</span><span class="mono muted">135.0°</span><span class="mono strong">₹135.0</span></div><div class="pl-row"><span>Jupiter</span><span class="mono muted">122.5°</span><span class="mono strong">₹122.5</span></div><div class="pl-row"><span>Saturn</span><span class="mono muted">343.9°</span><span class="mono strong">₹343.9</span></div></div>
+        <div style="font-size:7.8px;color:var(--muted);margin-top:4px">Solar time cycles: 45d 2027-02-10 · 90d 2027-03-27 · 180d 2027-06-25 · 270d 2027-09-23 · 360d 2027-12-22</div>
+      </div>
+    </div>
+    <div>
+      <div class="section-head"><span class="section-bar" style="background:var(--purple)"></span><span class="section-title">Vedic Interpretation</span><span class="section-sub">Heuristic synthesis</span></div>
+      <div class="card k-card" style="padding:7px 10px">
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px"><span class="chip chip-purple">Positive astrology heuristic</span><span class="mono strong">Score +32</span></div>
+        <div style="font-size:7.6px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--green);margin-bottom:2px">Bullish factors</div>
+        <ul class="iv-list bull"><li>Mahadasha: Moon — Sentiment-driven phase; liquidity flows dominate; volatile (until 2035-03-24)</li><li>11H lord Jupiter in Pisces (exalted) — Strong revenue/profits</li><li>Yoga: Gaja Kesari — Fame, institutional trust, consistent growth</li><li>Jupiter exalted in H3 — growth trajectory enhanced</li></ul>
+        <div style="font-size:7.6px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--red);margin:5px 0 2px">Bearish factors</div>
+        <ul class="iv-list bear"><li>2H lord Mercury in Gemini (neutral) — Weak balance sheet</li><li>8H (volatility) lord Jupiter strong — sudden reversals, possible M&amp;A disruption</li></ul>
+        <div style="font-size:7.6px;color:var(--muted);margin-top:5px;border-top:1px solid var(--line);padding-top:4px">Kundli score (+20) blends the natal chart with current dasha/transits (refreshed daily) · Astro Signal (+1) is today's sector reading. Both are heuristic layers only.</div>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><div><b>DISCLOSURE</b> · This report is for informational purposes only and does not constitute financial, investment or trading advice. Astrology/Gann modules are heuristics, not validated predictors. Verify all data independently.</div><div class="page-num">BHARATFORG · 27 Dec 2026 · 04 / 04</div></div>
+</section>
+</body></html>

@@ -1,0 +1,90 @@
+{
+ "generated_utc": "2026-12-26T19:30:20+00:00",
+ "phase": "Phase 0 - freeze & harness (FIX-29/FIX-30)",
+ "git": {
+  "branch": "feat/broker-mcp-connections",
+  "head": "8dd418377c9c38e3b29efbff302de8808bb8d274"
+ },
+ "baseline": {
+  "audit_date": "2026-12-27",
+  "data_trade_date": "2026-12-24",
+  "backup_dir": "D:\\Projects\\fii-dii-backups\\phase0_2026-12-27",
+  "backup_files": 42,
+  "backup_total_bytes": 32420429,
+  "manifest_copy": "docs/audits/PHASE0_BASELINE_MANIFEST_2026-12-27.json",
+  "baseline_verdict_sha256": "d79452dac275859858ec7f6b317ab2eb18685a6c71674656974292b906182323",
+  "baseline_summary_sha256": "f0b5bbfde4b92aed0a684cc4aedbf43156434e45b5c14635c4c7664d31a17db7",
+  "baseline_checks_sha256": "71d7a6b649aff40db352b2ebe87497faa8a8932e0e593337eb41192e73914e3a",
+  "universe_file_sha256": "d90d65ea5be57cdff60aec53b56136ee67ac3f1cd5ea239b100724e1355c3243"
+ },
+ "harness": {
+  "script": "scripts/audit_stock_page.py",
+  "script_sha256": "7ed7701b29e77e2b413013a06b4865a209b92a7bc91130923907e47bdd2c4246",
+  "universe_file": "scripts/audit_data/stock_page_audit_universe_150.csv",
+  "universe_rows": 150,
+  "universes": {
+   "NIFTY50": 50,
+   "MIDCAP50": 50,
+   "SMALLCAP50": 50
+  },
+  "cache_dir_temp": "C:\\Users\\hp\\AppData\\Local\\Temp\\opencode\\phase0_combined_cache",
+  "cache_files": 462,
+  "cache_bytes": 58279537,
+  "cache_committed": false,
+  "command": "py -3.11 -B scripts/audit_stock_page.py run --mode offline --cache-dir <phase0_combined_cache> --output-dir <phase0_repro_final> --tag baseline_repro --as-of 2026-12-26 --trade-date 2026-12-24 --baseline-verdict docs/audits/FINAL_VERDICT_150_STOCKS_2026-12-27.csv",
+  "fixture_self_checks": "PASS (4 contracts + diff)"
+ },
+ "reproduction": {
+  "raw_rows": 150,
+  "check_rows": 4500,
+  "check_categories": 30,
+  "verdict_metrics": 35,
+  "summary_columns": 116,
+  "summary_values_equal_default_csv_semantics": true,
+  "checks_values_equal_default_csv_semantics": true,
+  "verdict_metric_ids_equal": true,
+  "verdict_problem_pct_equal_all_35": true,
+  "verdict_columns_differing": [
+   "midcap50_na",
+   "smallcap50_na",
+   "all_150_na"
+  ],
+  "known_representation_delta": {
+   "fno_match_na": {
+    "baseline": {
+     "midcap50": 0,
+     "smallcap50": 0,
+     "all_150": 0
+    },
+    "harness": {
+     "midcap50": 20,
+     "smallcap50": 45,
+     "all_150": 65
+    },
+    "cause": "Legacy baseline round-tripped CSV through pandas, coercing explicit N/A to blank/NaN; harness now counts 65 non-F&O symbols as N/A explicitly. pass/fail/problem_pct unchanged."
+   },
+   "summary_checks_text": "Harness writes explicit N/A for 65 non-F&O rows (legacy summary/checks CSV had blank cells after pandas NA coercion); all values equal under default pandas read_csv semantics."
+  },
+  "diff_status_counts": {
+   "UNCHANGED": 35
+  },
+  "diff_file_copy": "docs/audits/PHASE0_BASELINE_REPRO_DIFF_2026-12-27.csv",
+  "output_sha256": {
+   "stock_page_audit_checks_baseline_repro.csv": "5a73522049e5f09cdaddd540ff4cfdadc86dd85ada7ffd0a72a6c2999e4967c7",
+   "stock_page_audit_diff_vs_baseline_baseline_repro.csv": "f30a8c0633e4d33a61d4eef7969d2e613af992d5040342cd8f1e24fda02aa21b",
+   "stock_page_audit_raw_baseline_repro.csv": "2629c94d0c570cab0a28d25a91c26eea8c240cbff20754df2f341074e31180a9",
+   "stock_page_audit_summary_baseline_repro.csv": "4d3ffbd2c0f3276dafcd8af193b638b3169732032e342cf59a69e64c3c8c9010",
+   "stock_page_audit_summary_midcap50_baseline_repro.csv": "2d01713818444c2fbc2ef175a8e5a59a540caec37000eeeb1ba4f98b55bff525",
+   "stock_page_audit_summary_nifty50_baseline_repro.csv": "e062530ac4f5306367e38e3928e3a61e8cf2aeca69bbc029039c0a9e57dc557e",
+   "stock_page_audit_summary_smallcap50_baseline_repro.csv": "1624d47423ddaebd5762b20142ea2ad0c9e49a0eaa4f1e64ae7ac2dbe7da11de",
+   "stock_page_audit_verdict_baseline_repro.csv": "6c71f4631847d5fde2ba384321fc04daf7abb0b7bdbdb6ec91a1bcccf93fc393"
+  },
+  "deterministic_repeat_byte_identical": true
+ },
+ "tests": {
+  "command": "py -3.11 -B -m pytest tests/test_audit_stock_page_harness.py tests/test_phase0_known_bugs.py -o addopts=\"\" -q -o log_cli=false",
+  "result": "7 passed, 18 xfailed",
+  "harness_tests": "tests/test_audit_stock_page_harness.py",
+  "known_bug_tests": "tests/test_phase0_known_bugs.py (strict xfail; remove marker with each fix)"
+ }
+}

@@ -1,0 +1,2302 @@
+{
+  "generated_at": "2026-12-27T10:36:40.156507+00:00",
+  "force": false,
+  "datasets_sync": {
+    "synced": 11,
+    "errors": [
+      {
+        "dataset_key": "reference/sector_leaders_seed.csv",
+        "error": "EmptyDataError: No columns to parse from file"
+      },
+      {
+        "dataset_key": "reference/sector_mapping.csv",
+        "error": "EmptyDataError: No columns to parse from file"
+      },
+      {
+        "dataset_key": "reference/theme_classification.csv",
+        "error": "EmptyDataError: No columns to parse from file"
+      },
+      {
+        "dataset_key": "reference/theme_mapping.csv",
+        "error": "EmptyDataError: No columns to parse from file"
+      }
+    ],
+    "rows": 106733,
+    "synced_items": [
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/agm_signals.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_agm_signals_49da9c8b",
+        "row_count": 2382,
+        "column_count": 13,
+        "source_size": 460072
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/corporate_action_signals.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_corporate_action_signals_e4c45cc9",
+        "row_count": 41904,
+        "column_count": 13,
+        "source_size": 5299259
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/corporate_confidence_scores.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_corporate_confidence_scores_38c1d4ec",
+        "row_count": 1422,
+        "column_count": 13,
+        "source_size": 104538
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/deal_records.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_deal_records_23da8271",
+        "row_count": 24809,
+        "column_count": 18,
+        "source_size": 3776309
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/news_sentiment.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_news_sentiment_3c8df654",
+        "row_count": 27,
+        "column_count": 11,
+        "source_size": 15465
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "intelligence/refresh_log.csv",
+        "format": "csv",
+        "table_name": "ds_intelligence_refresh_log_af531a9e",
+        "row_count": 992,
+        "column_count": 8,
+        "source_size": 142598
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "NSE/corporate_actions/2026.parquet",
+        "format": "parquet",
+        "table_name": "ds_nse_corporate_actions_2026_7d380f9a",
+        "row_count": 2099,
+        "column_count": 14,
+        "source_size": 79704
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "NSE/equity_master/reports/mapping_coverage_report.csv",
+        "format": "csv",
+        "table_name": "ds_nse_equity_master_reports_mapping_covera_e3ff9045",
+        "row_count": 3,
+        "column_count": 2,
+        "source_size": 72
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "NSE/equity_master/reports/series_distribution.csv",
+        "format": "csv",
+        "table_name": "ds_nse_equity_master_reports_series_distrib_07ff69cc",
+        "row_count": 3,
+        "column_count": 2,
+        "source_size": 38
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "NSE/recovery_queue.csv",
+        "format": "csv",
+        "table_name": "ds_nse_recovery_queue_8c1fe776",
+        "row_count": 17010,
+        "column_count": 6,
+        "source_size": 598550
+      },
+      {
+        "status": "SYNCED",
+        "dataset_key": "NSE/results/integrated_quarterly_raw.csv",
+        "format": "csv",
+        "table_name": "ds_nse_results_integrated_quarterly_raw_377af316",
+        "row_count": 16082,
+        "column_count": 34,
+        "source_size": 5983982
+      }
+    ]
+  },
+  "datasets_verify": {
+    "checked": 361,
+    "mismatches": [],
+    "datasets": [
+      {
+        "dataset_key": "aggregated/sector_biweekly_heatmap.csv",
+        "rows": 9,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "aggregated/sector_monthly_heatmap.csv",
+        "rows": 9,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "aggregated/sector_weekly_heatmap.csv",
+        "rows": 9,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "aggregated/theme_biweekly_heatmap.csv",
+        "rows": 4,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "aggregated/theme_monthly_heatmap.csv",
+        "rows": 4,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "aggregated/theme_weekly_heatmap.csv",
+        "rows": 4,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "backtest/last_results.csv",
+        "rows": 20244,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "BSE/bhavcopy/BhavCopy_BSE_CM_0_0_0_20260605_F_0000.CSV",
+        "rows": 4823,
+        "columns": 34,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "BSE/bhavcopy/BhavCopy_BSE_Refined_20260605.CSV",
+        "rows": 4190,
+        "columns": 34,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "cache/stock_history/RELIANCE_derived.csv",
+        "rows": 7825,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "chat/conversation_log.csv",
+        "rows": 299,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "execution/orders.csv",
+        "rows": 3,
+        "columns": 17,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/fii_dii/fii_dii_history.csv",
+        "rows": 5,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/institutional/cash_market_flows_history.csv",
+        "rows": 732,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/institutional/institutional_positioning_history.csv",
+        "rows": 2704,
+        "columns": 21,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/institutional/participant_recovery_queue.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/sectors/sector_history.csv",
+        "rows": 22093,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "historical/thematic/thematic_history.csv",
+        "rows": 9800,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/agm_signals.csv",
+        "rows": 2382,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/announcement_signals.csv",
+        "rows": 2566,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/astro_signals.csv",
+        "rows": 31,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/block_bulk_deals.csv",
+        "rows": 31258,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/bull_run_probability.csv",
+        "rows": 2814,
+        "columns": 20,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/bull_run_watchlist.csv",
+        "rows": 438,
+        "columns": 20,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/chat_analytics.csv",
+        "rows": 56,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/company_announcements.csv",
+        "rows": 464067,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/concall_signals.csv",
+        "rows": 1000,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/concall_summary.csv",
+        "rows": 682,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/consensus_scores.csv",
+        "rows": 2814,
+        "columns": 19,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/conviction_screener.csv",
+        "rows": 1447,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/corporate_action_signals.csv",
+        "rows": 41904,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/corporate_confidence_scores.csv",
+        "rows": 1422,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/deal_records.csv",
+        "rows": 24809,
+        "columns": 18,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/event_calendar.csv",
+        "rows": 38769,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/factor_model_summary.csv",
+        "rows": 13,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/factor_returns.csv",
+        "rows": 250,
+        "columns": 30,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/fno_intelligence.csv",
+        "rows": 224,
+        "columns": 30,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/gann_signals.csv",
+        "rows": 2052,
+        "columns": 9,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/global_snapshot.csv",
+        "rows": 29,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/history/index_snapshot.csv",
+        "rows": 139,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/history/scores_history.parquet",
+        "rows": 31348,
+        "columns": 17,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/history/snapshot_registry.csv",
+        "rows": 1,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/index_momentum.csv",
+        "rows": 139,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/index_options.csv",
+        "rows": 22,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/index_strength.csv",
+        "rows": 139,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/insider_signals.csv",
+        "rows": 3,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/insider_trades.csv",
+        "rows": 6,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_deal_signals.csv",
+        "rows": 410,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_flow_regime.csv",
+        "rows": 5,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_integrity_report.csv",
+        "rows": 1,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_missing_dates.csv",
+        "rows": 0,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_positioning.csv",
+        "rows": 1,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/institutional_trend.csv",
+        "rows": 2615,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/key_levels.csv",
+        "rows": 2783,
+        "columns": 51,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/kundli_signals.csv",
+        "rows": 2053,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/leadership_conviction_scores.csv",
+        "rows": 47,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/leadership_tracking.csv",
+        "rows": 9,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/market_breadth.csv",
+        "rows": 27,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_accumulation_scores.csv",
+        "rows": 2378,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_bull_run_scores.csv",
+        "rows": 2378,
+        "columns": 9,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_features/feature_matrix.csv",
+        "rows": 2814,
+        "columns": 92,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_features/feature_matrix.parquet",
+        "rows": 2814,
+        "columns": 92,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_forward_labels.csv",
+        "rows": 103071,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_forward_return_scores.csv",
+        "rows": 2723,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_scores_combined.csv",
+        "rows": 2814,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/ml_shap_values.csv",
+        "rows": 100,
+        "columns": 87,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/news_sentiment.csv",
+        "rows": 27,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/news_signals.csv",
+        "rows": 22,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/participant_flow_scores.csv",
+        "rows": 2704,
+        "columns": 98,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/participant_intelligence.csv",
+        "rows": 2704,
+        "columns": 21,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_factor_exposure.csv",
+        "rows": 24,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_mc_distribution.csv",
+        "rows": 120,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_mc_var.csv",
+        "rows": 2,
+        "columns": 18,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_risk_components.csv",
+        "rows": 40,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_risk.csv",
+        "rows": 1,
+        "columns": 18,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_stress.csv",
+        "rows": 8,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/portfolio_stress_detail.csv",
+        "rows": 1712,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/price_momentum.csv",
+        "rows": 2814,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/purity_change_log.csv",
+        "rows": 225,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/rag_knowledge/doc_metadata.csv",
+        "rows": 1138,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/rag_knowledge/veda_unified_metadata.csv",
+        "rows": 1252,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/refresh_log.csv",
+        "rows": 992,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_capital_flows.csv",
+        "rows": 78358,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_conviction_scores.csv",
+        "rows": 9,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_flow_scores.csv",
+        "rows": 78358,
+        "columns": 35,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_leadership_duration.csv",
+        "rows": 9,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_persistence_scores.csv",
+        "rows": 9,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_rotation.csv",
+        "rows": 29,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_rotation_history.csv",
+        "rows": 1161,
+        "columns": 35,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/sector_rotation_intelligence.csv",
+        "rows": 27,
+        "columns": 113,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/signal_efficacy.csv",
+        "rows": 30,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/tca_report.csv",
+        "rows": 3,
+        "columns": 17,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/tca_summary.csv",
+        "rows": 13,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/technical_indicators.csv",
+        "rows": 2449,
+        "columns": 36,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/technical_pattern_features.csv",
+        "rows": 2664,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_conviction_scores.csv",
+        "rows": 4,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_history/2026-07-03.csv",
+        "rows": 50,
+        "columns": 30,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_intelligence.csv",
+        "rows": 50,
+        "columns": 30,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_leadership_duration.csv",
+        "rows": 18,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_persistence_scores.csv",
+        "rows": 4,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/theme_rotation.csv",
+        "rows": 18,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/trade_conviction_scores.csv",
+        "rows": 2814,
+        "columns": 24,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/upcoming_catalysts.csv",
+        "rows": 63,
+        "columns": 13,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "intelligence/watchlist_metrics.csv",
+        "rows": 2449,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/1999.csv",
+        "rows": 250,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/1999.parquet",
+        "rows": 250,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2000.csv",
+        "rows": 225,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2000.parquet",
+        "rows": 225,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2001.csv",
+        "rows": 208,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2001.parquet",
+        "rows": 208,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2002.csv",
+        "rows": 107,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2002.parquet",
+        "rows": 107,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2003.csv",
+        "rows": 70,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2003.parquet",
+        "rows": 70,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2004.csv",
+        "rows": 77,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2004.parquet",
+        "rows": 77,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2005.csv",
+        "rows": 829,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2005.parquet",
+        "rows": 829,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2006.csv",
+        "rows": 1156,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2006.parquet",
+        "rows": 1156,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2007.csv",
+        "rows": 1572,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2007.parquet",
+        "rows": 1572,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2008.csv",
+        "rows": 1571,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2008.parquet",
+        "rows": 1571,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2009.csv",
+        "rows": 1524,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2009.parquet",
+        "rows": 1524,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2010.csv",
+        "rows": 1778,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2010.parquet",
+        "rows": 1778,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2011.csv",
+        "rows": 1808,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2011.parquet",
+        "rows": 1808,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2012.csv",
+        "rows": 1816,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2012.parquet",
+        "rows": 1816,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2013.csv",
+        "rows": 1898,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2013.parquet",
+        "rows": 1898,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2014.csv",
+        "rows": 1931,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2014.parquet",
+        "rows": 1931,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2015.csv",
+        "rows": 1911,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2015.parquet",
+        "rows": 1911,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2016.csv",
+        "rows": 2106,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2016.parquet",
+        "rows": 2106,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2017.csv",
+        "rows": 2025,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2017.parquet",
+        "rows": 2025,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2018.csv",
+        "rows": 2012,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2018.parquet",
+        "rows": 2012,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2019.csv",
+        "rows": 2148,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2019.parquet",
+        "rows": 2148,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2020.csv",
+        "rows": 2208,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2020.parquet",
+        "rows": 2208,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2021.csv",
+        "rows": 2325,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2021.parquet",
+        "rows": 2325,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2022.csv",
+        "rows": 2483,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2022.parquet",
+        "rows": 2483,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2023.csv",
+        "rows": 2587,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2023.parquet",
+        "rows": 2587,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2024.csv",
+        "rows": 2693,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2024.parquet",
+        "rows": 2693,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2025.csv",
+        "rows": 1927,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2025.parquet",
+        "rows": 1927,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2026.csv",
+        "rows": 2099,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/2026.parquet",
+        "rows": 2099,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/corporate_actions/corporate_actions_acquisition_log.csv",
+        "rows": 21,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260706.csv",
+        "rows": 3301,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260707.csv",
+        "rows": 3234,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260708.csv",
+        "rows": 3270,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260709.csv",
+        "rows": 3263,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260710.csv",
+        "rows": 3256,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260713.csv",
+        "rows": 3277,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260714.csv",
+        "rows": 3258,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260715.csv",
+        "rows": 3256,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260717.csv",
+        "rows": 3267,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260720.csv",
+        "rows": 3252,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260721.csv",
+        "rows": 3263,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260722.csv",
+        "rows": 3261,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260723.csv",
+        "rows": 3247,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260727.csv",
+        "rows": 3293,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260728.csv",
+        "rows": 3271,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260729.csv",
+        "rows": 3274,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260730.csv",
+        "rows": 3267,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260731.csv",
+        "rows": 3275,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260803.csv",
+        "rows": 3312,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260811.csv",
+        "rows": 3310,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260812.csv",
+        "rows": 3308,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260813.csv",
+        "rows": 3307,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260814.csv",
+        "rows": 3296,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260817.csv",
+        "rows": 3457,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260818.csv",
+        "rows": 3434,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260819.csv",
+        "rows": 3448,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20260820.csv",
+        "rows": 3468,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261015.csv",
+        "rows": 3511,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261016.csv",
+        "rows": 3511,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261019.csv",
+        "rows": 3517,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261021.csv",
+        "rows": 3536,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261022.csv",
+        "rows": 3502,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261023.csv",
+        "rows": 3542,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261026.csv",
+        "rows": 3526,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261027.csv",
+        "rows": 3530,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261028.csv",
+        "rows": 3512,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261029.csv",
+        "rows": 3535,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261030.csv",
+        "rows": 3503,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261102.csv",
+        "rows": 3553,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261103.csv",
+        "rows": 3548,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261104.csv",
+        "rows": 3553,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261105.csv",
+        "rows": 3567,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261106.csv",
+        "rows": 3559,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261108.csv",
+        "rows": 3474,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261109.csv",
+        "rows": 3551,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261111.csv",
+        "rows": 3583,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261112.csv",
+        "rows": 3566,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261113.csv",
+        "rows": 3566,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261116.csv",
+        "rows": 3600,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261117.csv",
+        "rows": 3572,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261118.csv",
+        "rows": 3561,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261119.csv",
+        "rows": 3555,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261120.csv",
+        "rows": 3583,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261123.csv",
+        "rows": 3588,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261125.csv",
+        "rows": 3569,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261126.csv",
+        "rows": 3571,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261127.csv",
+        "rows": 3572,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261130.csv",
+        "rows": 3601,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261201.csv",
+        "rows": 3574,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261202.csv",
+        "rows": 3564,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261203.csv",
+        "rows": 3560,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261204.csv",
+        "rows": 3563,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261207.csv",
+        "rows": 3592,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261208.csv",
+        "rows": 3585,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261209.csv",
+        "rows": 3587,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261210.csv",
+        "rows": 3562,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261211.csv",
+        "rows": 3579,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261214.csv",
+        "rows": 3581,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261215.csv",
+        "rows": 3578,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261216.csv",
+        "rows": 3563,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261217.csv",
+        "rows": 3573,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261218.csv",
+        "rows": 3582,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261221.csv",
+        "rows": 3599,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261222.csv",
+        "rows": 3595,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261223.csv",
+        "rows": 3593,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261224.csv",
+        "rows": 3573,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/delivery/2026/sec_del_20261225.csv",
+        "rows": 3573,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/classification_coverage_report.csv",
+        "rows": 1,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/classification_review_queue.csv",
+        "rows": 10,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/classification_sector_counts.csv",
+        "rows": 27,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/company_fundamentals_master.csv",
+        "rows": 2123,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/equity_master.csv",
+        "rows": 2663,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/fundamentals_coverage_report.csv",
+        "rows": 1,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/fundamentals_review_queue.csv",
+        "rows": 103,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/nse_corporate_actions_derived.csv",
+        "rows": 43331,
+        "columns": 18,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/nse_corporate_actions_derived.parquet",
+        "rows": 43331,
+        "columns": 18,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/nse_corporate_actions_master.csv",
+        "rows": 43331,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/nse_corporate_actions_master.parquet",
+        "rows": 43331,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/nse_corporate_actions.parquet",
+        "rows": 39950,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/reports/mapping_coverage_report.csv",
+        "rows": 3,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/reports/series_distribution.csv",
+        "rows": 3,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/equity_master/symbol_change_history.csv",
+        "rows": 1095,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/fpi/fpi_recovery_queue.csv",
+        "rows": 0,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/fpi/fpi_sector_signals.csv",
+        "rows": 6497,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/fpi/sector_fpi_fortnightly.csv",
+        "rows": 10344,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/index_membership.csv",
+        "rows": 506,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/MW-All-Indices-05-Jun-2026.csv",
+        "rows": 139,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_100_constituents.csv",
+        "rows": 100,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_200_constituents.csv",
+        "rows": 200,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_500_constituents.csv",
+        "rows": 500,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_50_constituents.csv",
+        "rows": 50,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_auto_constituents.csv",
+        "rows": 15,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_bank_constituents.csv",
+        "rows": 14,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_commodities_constituents.csv",
+        "rows": 30,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_consumer_durables_constituents.csv",
+        "rows": 13,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_cpse_constituents.csv",
+        "rows": 11,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_energy_constituents.csv",
+        "rows": 40,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_financial_services_25_50_constituents.csv",
+        "rows": 20,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_fmcg_constituents.csv",
+        "rows": 15,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_healthcare_index_constituents.csv",
+        "rows": 20,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_it_constituents.csv",
+        "rows": 10,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_largemidcap_250_constituents.csv",
+        "rows": 250,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_media_constituents.csv",
+        "rows": 9,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_metal_constituents.csv",
+        "rows": 15,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_midcap_100_constituents.csv",
+        "rows": 100,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_midcap_150_constituents.csv",
+        "rows": 150,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_midcap_50_constituents.csv",
+        "rows": 50,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_midsmallcap_400_constituents.csv",
+        "rows": 400,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_mnc_constituents.csv",
+        "rows": 30,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_next_50_constituents.csv",
+        "rows": 50,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_oil_gas_constituents.csv",
+        "rows": 15,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_pharma_constituents.csv",
+        "rows": 20,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_pse_constituents.csv",
+        "rows": 20,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_psu_bank_constituents.csv",
+        "rows": 12,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_realty_constituents.csv",
+        "rows": 10,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_smallcap_100_constituents.csv",
+        "rows": 100,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/nifty_smallcap_250_constituents.csv",
+        "rows": 250,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/reports/all_indices_list.csv",
+        "rows": 139,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/reports/download_registry.csv",
+        "rows": 30,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/reports/index_review_queue.csv",
+        "rows": 0,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/indices/reports/index_taxonomy_report.csv",
+        "rows": 12,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/recovery_queue.csv",
+        "rows": 17010,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/extended_financials.csv",
+        "rows": 2918,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/extended_quarterly_raw.csv",
+        "rows": 33588,
+        "columns": 16,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/fundamentals_coverage_registry.csv",
+        "rows": 2922,
+        "columns": 8,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/integrated_quarterly_raw.csv",
+        "rows": 16082,
+        "columns": 34,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/quarterly_results.csv",
+        "rows": 35850,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/results/valuation_scores.csv",
+        "rows": 2918,
+        "columns": 33,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/shareholding/board_announcements.csv",
+        "rows": 527,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/shareholding/holding_trends.csv",
+        "rows": 16880,
+        "columns": 14,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/shareholding/management_sentiment.csv",
+        "rows": 2276,
+        "columns": 9,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "NSE/shareholding/quarterly_shp.csv",
+        "rows": 81511,
+        "columns": 9,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_holdings.csv",
+        "rows": 240,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_holdings_dhan.csv",
+        "rows": 184,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_holdings_hdfc-sky.csv",
+        "rows": 56,
+        "columns": 11,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_positions.csv",
+        "rows": 0,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_positions_dhan.csv",
+        "rows": 0,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_positions_hdfc-sky.csv",
+        "rows": 0,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/broker_sync_log.csv",
+        "rows": 32,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/portfolio_intelligence.csv",
+        "rows": 220,
+        "columns": 20,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/positions.csv",
+        "rows": 220,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "portfolio/transactions.csv",
+        "rows": 0,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/all_themes_for_mapping.csv",
+        "rows": 188,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/all_themes_rebuild.csv",
+        "rows": 188,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/bse_security_universe.csv",
+        "rows": 4823,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/city_coords_cache.csv",
+        "rows": 2,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/classification_coverage_report.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/classification_review_queue.csv",
+        "rows": 1559,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/classification_v4_coverage.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/company_classification.csv",
+        "rows": 783,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/company_classification_v3.csv",
+        "rows": 2373,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/company_classification_v4.csv",
+        "rows": 2123,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/company_classification_v5.csv",
+        "rows": 2795,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/company_fundamentals_master.csv",
+        "rows": 4353,
+        "columns": 17,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/fundamentals_coverage_report.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/fundamentals_review_queue.csv",
+        "rows": 0,
+        "columns": 17,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/index_category_mapping.csv",
+        "rows": 139,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/index_master.csv",
+        "rows": 139,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/institutional_unavailable_dates.csv",
+        "rows": 10,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/company_alias_master.csv",
+        "rows": 8,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/company_name_mapping_coverage.csv",
+        "rows": 1,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/company_name_mapping.csv",
+        "rows": 4353,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/company_name_mapping_review.csv",
+        "rows": 550,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/industry_master.csv",
+        "rows": 183,
+        "columns": 10,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/mapping/manual_override.csv",
+        "rows": 8,
+        "columns": 5,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/missing_themes.csv",
+        "rows": 95,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/nse_holidays_backup.csv",
+        "rows": 20,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/nse_holidays.csv",
+        "rows": 372,
+        "columns": 3,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/sector_distribution.csv",
+        "rows": 40,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/sector_master.csv",
+        "rows": 41,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/sector_nsdl_mapping.csv",
+        "rows": 102,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_coverage.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master.csv",
+        "rows": 4353,
+        "columns": 15,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_old.csv",
+        "rows": 2373,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_review_backup.csv",
+        "rows": 173,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_review.csv",
+        "rows": 173,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_unmatched.csv",
+        "rows": 161,
+        "columns": 6,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_unmatched_sample.csv",
+        "rows": 100,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_v2_backup.csv",
+        "rows": 2373,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_v2_coverage.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_v2.csv",
+        "rows": 2373,
+        "columns": 12,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/security_master_v2_review.csv",
+        "rows": 161,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/special_trading_sessions.csv",
+        "rows": 18,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_coverage_report.csv",
+        "rows": 1,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_inventory.csv",
+        "rows": 188,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_master.csv",
+        "rows": 188,
+        "columns": 4,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_rebuild.csv",
+        "rows": 188,
+        "columns": 1,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_sector_mapping.csv",
+        "rows": 194,
+        "columns": 2,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/theme_tagging.csv",
+        "rows": 12916,
+        "columns": 7,
+        "status": "PASS"
+      },
+      {
+        "dataset_key": "reference/unique_themes.csv",
+        "rows": 180,
+        "columns": 1,
+        "status": "PASS"
+      }
+    ],
+    "status": "PASS"
+  },
+  "elapsed_s": 522.6,
+  "status": "PASS_WITH_EMPTY_FILES"
+}
