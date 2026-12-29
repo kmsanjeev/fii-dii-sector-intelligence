@@ -37,7 +37,7 @@ class SetupRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     email:    str
     password: str
-    role:     str = "analyst"   # admin | analyst | trader
+    role:     str = "trader"   # admin | trader
 
 
 class UpdateUserRequest(BaseModel):
@@ -147,6 +147,19 @@ def update_auth_config(req: AuthConfigUpdate, current_user: User = Depends(requi
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
+    if "token_expiry_days" in updates:
+        try:
+            updates["token_expiry_days"] = store.validate_token_expiry_days(updates["token_expiry_days"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updates.get("enabled") is False and store.get_runtime_env() == "production":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Authentication cannot be disabled via the API in production; "
+                "change deployment configuration and restart."
+            ),
+        )
     return store.save_auth_config(updates)
 
 
@@ -165,16 +178,16 @@ def create_user(req: CreateUserRequest, current_user: User = Depends(require_adm
         store.validate_password_strength(req.password)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if req.role not in ("admin", "analyst", "trader"):
-        raise HTTPException(status_code=400, detail="Role must be admin, analyst, or trader")
+    if req.role not in store.VALID_ROLES:
+        raise HTTPException(status_code=400, detail="Role must be admin or trader")
     user = store.create_user(req.email, req.password, req.role)
     return _user_dict(user)
 
 
 @router.put("/users/{user_id}")
 def update_user(user_id: str, req: UpdateUserRequest, current_user: User = Depends(require_admin)):
-    if req.role and req.role not in ("admin", "analyst", "trader"):
-        raise HTTPException(status_code=400, detail="Invalid role")
+    if req.role is not None and req.role not in store.VALID_ROLES:
+        raise HTTPException(status_code=400, detail="Role must be admin or trader")
     # Prevent admin from deactivating themselves
     if user_id == current_user.id and req.active is False:
         raise HTTPException(status_code=400, detail="Cannot deactivate your own account")

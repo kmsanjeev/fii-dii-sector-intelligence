@@ -54,6 +54,7 @@ from engines.common import config as cfg
 from engines.common.logger import get_logger
 from engines.common.nse_client import create_session
 from engines.common.progress import progress
+from engines.common.run_progress import emit_progress
 
 logger = get_logger(__name__)
 
@@ -197,6 +198,10 @@ class FinancialResultsEngine:
                 f"[FinancialResults] XBRL unavailable, falling back to yfinance "
                 f"(cap={self.yfinance_cap} symbols)"
             )
+            emit_progress(
+                phase="Fallback: yfinance results", phase_index=1, phases_total=1,
+                done=0, total=0, unit="symbol", detail=f"cap {self.yfinance_cap} symbols",
+            )
             rows = self._fetch_yfinance_all()
 
         if not rows:
@@ -240,8 +245,24 @@ class FinancialResultsEngine:
             windows = windows[: self.max_windows]
 
         all_rows: list = []
+        total_windows = len(windows)
+        phase_label = "Full backfill: filing windows" if self.backfill else "Recent filing windows"
+        if total_windows:
+            emit_progress(
+                phase=phase_label, phase_index=1, phases_total=1,
+                done=0, total=total_windows, unit="window",
+                label=windows[0][2], detail=f"{total_windows} windows",
+            )
 
-        for from_date, to_date, label in windows:
+        def _emit_window(done: int, label: str) -> None:
+            emit_progress(
+                phase=phase_label, phase_index=1, phases_total=1,
+                done=done, total=total_windows, unit="window",
+                label=label, detail=f"{total_windows} windows",
+            )
+
+        for idx, (from_date, to_date, label) in enumerate(windows):
+            _emit_window(idx, label)
             logger.info(
                 f"[FinancialResults] Fetching master list: {label} ({from_date} to {to_date})"
             )
@@ -250,10 +271,12 @@ class FinancialResultsEngine:
                 time.sleep(cfg.API_DELAY)
             except Exception as e:
                 logger.warning(f"[FinancialResults] Master list failed for {label}: {e}")
+                _emit_window(idx + 1, label)
                 continue
 
             if master_df is None or master_df.empty:
                 logger.warning(f"[FinancialResults] Empty master list for {label}")
+                _emit_window(idx + 1, label)
                 continue
 
             # Skip entries with invalid XBRL (URL ends in /xbrl/-)
@@ -266,11 +289,16 @@ class FinancialResultsEngine:
             )
 
             if valid.empty:
+                _emit_window(idx + 1, label)
                 continue
 
             rows = self._parse_xbrl_batch(valid, headers, label)
             all_rows.extend(rows)
             logger.info(f"[FinancialResults] {label}: parsed {len(rows)} P&L records")
+            _emit_window(idx + 1, label)
+
+        if total_windows:
+            _emit_window(total_windows, windows[-1][2])
 
         if self.recovery:
             self._save_recovery()

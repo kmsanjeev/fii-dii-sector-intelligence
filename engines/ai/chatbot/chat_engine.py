@@ -21,6 +21,7 @@ import json
 import re
 import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,28 @@ VOICE_GREETING_REPLIES: dict[str, str] = {
 
 # ── Provider definitions (OpenAI-compatible) ──────────────────────────────────
 _CHAT_PROVIDERS = [
+    {
+        # OpenCode Go inference API (OpenAI-compatible). OPENCODE_API_KEY may
+        # be a Console personal API key or the OAuth access token stored by
+        # OpenCode; OPENCODE_ORG_ID is sent when present (required for OAuth
+        # tokens). _provider_headers() adds a stable x-opencode-session per
+        # ChatEngine conversation so routing / prompt caching stay coherent.
+        "name":    "OpenCodeGo",
+        "env_var": "OPENCODE_API_KEY",
+        "base_url": "https://opencode.ai/inference/go/openai/v1",
+        "model":   "deepseek-v4.1-flash",
+        "extra_headers": {"User-Agent": "fii-dii-sector-intelligence/1.0"},
+        "header_env": {"x-opencode-org-id": "OPENCODE_ORG_ID"},
+        "session_header": "x-opencode-session",
+    },
+    {
+        # NVIDIA NIM API (integrate.api.nvidia.com), OpenAI-compatible.
+        "name":    "Nvidia",
+        "env_var": "NVIDIA_API_KEY",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "model":   "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "extra_headers": {},
+    },
     {
         "name":    "Groq",
         "env_var": "GROQ_API_KEY",
@@ -275,6 +298,13 @@ def _is_rate_limit(exc: Exception) -> bool:
 
 
 def _is_provider_hard_failure(error: str) -> bool:
+    """Return True for failures that will not fix themselves in a few minutes.
+
+    Covers auth problems, retired/unavailable models (404/410), and billing or
+    subscription errors (402). Without these markers every chat turn would
+    retry dead providers first, adding seconds of latency before the healthy
+    provider is reached.
+    """
     msg = str(error or "").lower()
     return any(
         marker in msg
@@ -286,6 +316,21 @@ def _is_provider_hard_failure(error: str) -> bool:
             "authentication",
             "unauthorized",
             "forbidden",
+            "402",
+            "billing",
+            "subscription",
+            "payment required",
+            "insufficient_quota",
+            "insufficient quota",
+            "insufficient balance",
+            "insufficient credit",
+            "404",
+            "model_not_found",
+            "model not found",
+            "does not exist",
+            "no longer available",
+            "archived",
+            "410",
         )
     )
 
@@ -399,6 +444,9 @@ class ChatEngine:
             raise ImportError("openai package not installed. Run: py -3.11 -m pip install openai")
 
         self._cooldowns: dict[str, float] = {}
+        # Stable per-conversation id sent to providers that ask for a session
+        # header (OpenCode Go's x-opencode-session).
+        self._provider_session_id = f"veda-{uuid.uuid4().hex}"
         self.history: list[dict] = []
         self._retriever = None
         self._legacy_retriever = None
@@ -441,7 +489,8 @@ class ChatEngine:
         if not self._active_providers():
             raise EnvironmentError(
                 "No chat provider API key found. Set at least one of: "
-                "GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, CEREBRAS_API_KEY, OPENAI_API_KEY in .env"
+                "OPENCODE_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, GEMINI_API_KEY, "
+                "OPENROUTER_API_KEY, CEREBRAS_API_KEY, OPENAI_API_KEY in .env"
             )
 
     def _active_providers(self) -> list[dict]:
@@ -460,11 +509,22 @@ class ChatEngine:
         self._cooldowns[name] = time.time() + cooldown_s
         logger.warning("[ChatEngine] %s hard-failed -- cooling down %ds", name, cooldown_s)
 
+    def _provider_headers(self, provider: dict) -> dict[str, str]:
+        headers = dict(provider.get("extra_headers") or {})
+        for header, env_var in (provider.get("header_env") or {}).items():
+            value = os.getenv(env_var, "").strip()
+            if value:
+                headers[header] = value
+        session_header = provider.get("session_header")
+        if session_header:
+            headers[session_header] = self._provider_session_id
+        return headers
+
     def _get_client(self, provider: dict):
         return self._OpenAI(
             api_key=os.getenv(provider["env_var"], ""),
             base_url=provider["base_url"],
-            default_headers=provider.get("extra_headers", {}),
+            default_headers=self._provider_headers(provider),
             timeout=60.0,
         )
 
@@ -837,8 +897,14 @@ class ChatEngine:
             })
             logger.debug("[ChatEngine] Using provider: %s (%s)", provider["name"], model)
 
-            result = self._run_turn(client, model, system_prompt, user_message,
-                                    use_tools=not is_greeting, voice_mode=voice_mode)
+            try:
+                result = self._run_turn(client, model, system_prompt, user_message,
+                                        use_tools=not is_greeting, voice_mode=voice_mode)
+            except Exception as exc:
+                # A malformed provider response must never escape the fallback
+                # loop and turn into an HTTP 500 for the whole chat request.
+                logger.error("[ChatEngine] %s turn failed: %s", provider["name"], exc)
+                result = {"status": "error", "error": str(exc)}
 
             if result["status"] == "ok":
                 reply = _clean_reply(result["reply"])
@@ -929,7 +995,32 @@ class ChatEngine:
                     break
                 return {"status": "error", "error": err}
 
-            msg = response.choices[0].message
+            # Some gateways answer HTTP 200 with Content-Type: text/plain
+            # (openai-python returns that body as a plain str) or with an
+            # unexpected payload. Treat it as a provider error so the next
+            # configured provider gets a chance instead of raising
+            # AttributeError: 'str' object has no attribute 'choices'.
+            choices = getattr(response, "choices", None)
+            if not choices:
+                preview = ""
+                if isinstance(response, str):
+                    preview = response.strip().replace("\n", " ")[:160]
+                error = (
+                    "Provider returned non-chat-completion response "
+                    f"({type(response).__name__})"
+                    + (f": {preview}" if preview else "")
+                )
+                logger.warning("[ChatEngine] Invalid response: %s", error)
+                return {"status": "error", "error": error}
+            try:
+                msg = choices[0].message
+            except (AttributeError, IndexError, TypeError) as exc:
+                error = (
+                    "Provider returned malformed choices "
+                    f"({type(response).__name__}): {exc}"
+                )
+                logger.warning("[ChatEngine] Invalid response: %s", error)
+                return {"status": "error", "error": error}
 
             if not msg.tool_calls:
                 return {"status": "ok", "reply": msg.content or ""}
@@ -1009,6 +1100,18 @@ class ChatEngine:
                 max_tokens=effective_max_tokens,
                 messages=final_messages,
             )
+            if not getattr(final, "choices", None):
+                preview = ""
+                if isinstance(final, str):
+                    preview = final.strip().replace("\n", " ")[:160]
+                return {
+                    "status": "error",
+                    "error": (
+                        "Provider returned non-chat-completion response "
+                        f"({type(final).__name__})"
+                        + (f": {preview}" if preview else "")
+                    ),
+                }
             reply = deduplicate_safety_messages(final.choices[0].message.content or "")
             return {"status": "ok", "reply": reply}
         except Exception as e:

@@ -6,7 +6,10 @@ GET /api/charts/symbols  -- symbol autocomplete list
 GET /api/charts/movers   -- top gainers / losers (live)
 
 Data strategy (hybrid):
-  5M / 15M / 1H  -- intraday candles via yfinance (max available history)
+  1m / 5M / 15M / 1H -- PRIMARY: connected broker MCP intraday candles
+                        (Zerodha Kite > INDmoney > HDFC Sky read-only tools)
+                        FALLBACK: yfinance when no broker is connected or the
+                        broker MCP call fails
   1D / 1W / 1M / 3M -- PRIMARY: bhavcopy parquet cache (full history, 1995+)
                         TOP-UP:  nselib live bar for today if cache is stale
                         FALLBACK: nselib 5Y fetch if symbol not in cache
@@ -15,6 +18,7 @@ Timeframe = candle resolution, not date range. Max available history always retu
 """
 
 import sys
+import threading
 import time
 import warnings
 from datetime import date, timedelta
@@ -43,11 +47,23 @@ SECTOR_ROT    = cfg.INTELLIGENCE_DIR / "sector_rotation_intelligence.csv"
 SHP_CSV       = cfg.NSE_DIR / "shareholding" / "quarterly_shp.csv"
 EQUITY_MASTER = cfg.NSE_DIR / "equity_master" / "equity_master.csv"
 
-VALID_TIMEFRAMES = {"5M", "15M", "1H", "1D", "1W", "1M", "3M"}
+VALID_TIMEFRAMES = {"1m", "5M", "15M", "1H", "1D", "1W", "1M", "3M"}
 
-_INTRADAY    = {"5M", "15M", "1H"}
-_YF_INTERVAL = {"5M": "5m", "15M": "15m", "1H": "1h"}
-_YF_PERIOD   = {"5M": "7d", "15M": "60d", "1H": "730d"}
+_INTRADAY    = {"1m", "5M", "15M", "1H"}
+_YF_INTERVAL = {"1m": "1m", "5M": "5m", "15M": "15m", "1H": "1h"}
+_YF_PERIOD   = {"1m": "7d", "5M": "7d", "15M": "60d", "1H": "730d"}
+
+# ``1M`` (uppercase) has always meant 1 Month in persisted URLs.  1-minute is
+# addressed as lowercase ``1m`` (alias ``1MIN``) so existing monthly links keep
+# working unchanged.
+_TIMEFRAME_ALIASES = {"1m": "1m", "1min": "1m", "1MIN": "1m", "1Min": "1m"}
+
+
+def _normalize_timeframe(raw: str) -> str:
+    text = str(raw or "").strip()
+    if text in _TIMEFRAME_ALIASES:
+        return _TIMEFRAME_ALIASES[text]
+    return text.upper()
 
 
 # ---------------------------------------------------------------------------
@@ -238,11 +254,15 @@ def _fetch_nselib(symbol: str, years: int = 5) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Intraday via yfinance
+# Intraday: broker MCP primary, yfinance fallback
 # ---------------------------------------------------------------------------
 
-def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
-    """Fetch intraday bars via yfinance for 5M / 15M / 1H timeframes."""
+def _fetch_intraday_yfinance(symbol: str, timeframe: str) -> list[dict]:
+    """Fallback intraday bars (1m / 5M / 15M / 1H) from yfinance.
+
+    Used only when no broker MCP is connected or every connected broker MCP
+    provider fails; keeps the chart available without broker credentials.
+    """
     try:
         import yfinance as yf
     except ImportError:
@@ -315,6 +335,55 @@ def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
     return sorted(bars, key=lambda x: x["time"])
 
 
+def _resolve_intraday_bars(symbol: str, timeframe: str) -> tuple[list[dict], dict]:
+    """Return intraday bars plus source metadata.
+
+    Priority: connected broker MCP (Kite > INDmoney > HDFC Sky) -> yfinance.
+    Broker errors never break the chart; they are logged sanitized and the
+    response falls back to yfinance with a ``fallback_reason`` code.
+    """
+    fallback_code: str | None = None
+    try:
+        from engines.broker import mcp_intraday
+
+        result = mcp_intraday.fetch_intraday_bars(symbol, timeframe)
+        bars = result.get("bars") or []
+        if bars:
+            return bars, {
+                "source": "broker_mcp",
+                "provider": result.get("provider"),
+                "provider_label": result.get("provider_label") or result.get("provider"),
+            }
+        fallback_code = "BROKER_MCP_EMPTY"
+    except Exception as exc:  # noqa: BLE001 - fallback must always run
+        fallback_code = getattr(exc, "code", None) or type(exc).__name__
+        if fallback_code == "NO_BROKER_CONNECTED":
+            logger.info(
+                "[charts] Intraday %s %s: no broker MCP connected -> yfinance fallback",
+                symbol, timeframe,
+            )
+        else:
+            logger.warning(
+                "[charts] Broker MCP intraday failed for %s %s (%s) -> yfinance fallback",
+                symbol, timeframe, fallback_code,
+            )
+
+    bars = _fetch_intraday_yfinance(symbol, timeframe)
+    return bars, {"source": "yfinance", "fallback_reason": fallback_code}
+
+
+# Per-request source metadata for the bars-only ``_fetch_intraday`` hook (kept
+# for backwards compatibility with callers/tests that monkeypatch it).
+_INTRADAY_META = threading.local()
+
+
+def _fetch_intraday(symbol: str, timeframe: str) -> list[dict]:
+    """Backward-compatible bars-only intraday helper (broker MCP -> yfinance)."""
+    bars, meta = _resolve_intraday_bars(symbol, timeframe)
+    _INTRADAY_META.value = meta
+    return bars
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher
 # ---------------------------------------------------------------------------
@@ -323,8 +392,8 @@ def _fetch_ohlcv(symbol: str, timeframe: str) -> list[dict]:
     """
     Return OHLCV bars for the requested candle timeframe.
 
-    Intraday (5M/15M/1H)  -> yfinance
-    Daily+  (1D/1W/1M/3M) -> bhavcopy parquet cache (primary)
+    Intraday (1m/5M/15M/1H) -> broker MCP primary, yfinance fallback
+    Daily+  (1D/1W/1M/3M)   -> bhavcopy parquet cache (primary)
                               + nselib live top-up (if today missing)
                               + nselib 5Y fallback (if not in cache)
     """
@@ -348,33 +417,186 @@ def _fetch_ohlcv(symbol: str, timeframe: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# RSI Cross continuous futures mode (shared chart, Phase 2)
+# ---------------------------------------------------------------------------
+
+RSI_FUTURES_TIMEFRAMES = ("1D", "1W", "1M", "3M")
+
+
+def _resample_futures_bars(bars: list, timeframe: str) -> list:
+    """Resample daily RSI Cross futures Bar records into weekly/monthly/quarterly."""
+    if timeframe == "1D":
+        return list(bars)
+    from engines.rsi_cross.indicators import Bar, resample_weekly
+
+    if timeframe == "1W":
+        return resample_weekly(bars)
+    groups: list[list[Bar]] = []
+    last_key: tuple[int, int] | None = None
+    for bar in bars:
+        if timeframe == "1M":
+            key = (bar.date.year, bar.date.month)
+        elif timeframe == "3M":
+            key = (bar.date.year, (bar.date.month - 1) // 3)
+        else:
+            key = (bar.date.year, bar.date.month)
+        if key != last_key:
+            groups.append([bar])
+            last_key = key
+        else:
+            groups[-1].append(bar)
+    out: list[Bar] = []
+    for group in groups:
+        out.append(
+            Bar(
+                date=group[-1].date,
+                open=group[0].open,
+                high=max(b.high for b in group),
+                low=min(b.low for b in group),
+                close=group[-1].close,
+                volume=sum(b.volume for b in group),
+                oi=group[-1].oi,
+                roll=any(b.roll for b in group),
+                contract_expiry=group[-1].contract_expiry,
+            )
+        )
+    return out
+
+
+def _fetch_rsi_futures_bars(symbol: str) -> tuple[str, list]:
+    """Resolve symbol/slug in the RSI Cross DuckDB and return (symbol, daily Bars)."""
+    from engines.rsi_cross.futures_builder import bars_from_continuous
+    from engines.rsi_cross.store import read_futures_bars, read_universe
+
+    db_path = Path(cfg.RSI_CROSS_DB)
+    if not db_path.exists():
+        raise HTTPException(status_code=503, detail="RSI Cross store is not built yet")
+    query = symbol.strip().upper()
+    try:
+        frame = read_futures_bars(db_path, query)
+        resolved = query
+        if frame is None or frame.empty:
+            universe = read_universe(db_path)
+            match = universe[
+                (universe["symbol"].astype(str).str.upper() == query)
+                | (universe["slug"].astype(str).str.upper() == query)
+            ]
+            if match.empty:
+                raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+            resolved = str(match.iloc[0]["symbol"]).upper()
+            frame = read_futures_bars(db_path, resolved)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - degrade to 503 safely
+        logger.warning("[charts] RSI futures read failed for %s: %s", symbol, exc)
+        raise HTTPException(status_code=503, detail="RSI Cross store is unavailable") from exc
+    if frame is None or frame.empty:
+        raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+    daily = bars_from_continuous(frame)
+    if not daily:
+        raise HTTPException(status_code=404, detail=f"No RSI futures data for {symbol}")
+    return resolved, daily
+
+
+def _get_rsi_futures_ohlcv(
+    symbol: str,
+    timeframe: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+) -> dict:
+    """OHLCV + RSI(14)/SMA(14-of-RSI) + cross flags for the shared chart."""
+    if timeframe not in RSI_FUTURES_TIMEFRAMES:
+        raise HTTPException(
+            status_code=400,
+            detail="Intraday futures candles are not available for mode=rsi_futures; "
+                   f"use one of {list(RSI_FUTURES_TIMEFRAMES)}",
+        )
+    resolved, daily = _fetch_rsi_futures_bars(symbol)
+    from engines.rsi_cross.indicators import compute_indicators
+
+    bars_tf = _resample_futures_bars(daily, timeframe)
+    indicators = compute_indicators(bars_tf)
+    bars: list[dict] = []
+    for bar, ind in zip(bars_tf, indicators):
+        bars.append(
+            {
+                "time": bar.date.isoformat(),
+                "open": round(bar.open, 2),
+                "high": round(bar.high, 2),
+                "low": round(bar.low, 2),
+                "close": round(bar.close, 2),
+                "volume": round(bar.volume or 0.0, 2),
+                "rsi": round(ind.rsi, 2) if ind.rsi is not None else None,
+                "rsi_ma": round(ind.rsi_ma, 2) if ind.rsi_ma is not None else None,
+                "cross_up": bool(ind.cross_up),
+                "cross_dn": bool(ind.cross_dn),
+                "oi": round(bar.oi, 2) if bar.oi else None,
+                "roll": bool(bar.roll),
+                "contract_expiry": bar.contract_expiry,
+            }
+        )
+    if from_date:
+        bars = [b for b in bars if str(b["time"]) >= from_date]
+    if to_date:
+        bars = [b for b in bars if str(b["time"]) <= to_date]
+    return {
+        "symbol": resolved,
+        "timeframe": timeframe,
+        "mode": "rsi_futures",
+        "bars": bars,
+        "count": len(bars),
+        "from": bars[0]["time"] if bars else None,
+        "to": bars[-1]["time"] if bars else None,
+        "indicator": {"rsi": 14, "ma": 14},
+        "supported_timeframes": list(RSI_FUTURES_TIMEFRAMES),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
 @router.get("/ohlcv")
 def get_ohlcv(
     symbol:    str            = Query(...,   description="NSE equity symbol e.g. RELIANCE"),
-    timeframe: str            = Query("1D", description="5M | 15M | 1H | 1D | 1W | 1M | 3M"),
+    timeframe: str            = Query("1D", description="1m (minute) | 5M | 15M | 1H | 1D | 1W | 1M (month) | 3M"),
     from_date: Optional[str]  = Query(None, description="Start date YYYY-MM-DD (daily+ only)"),
     to_date:   Optional[str]  = Query(None, description="End date YYYY-MM-DD (daily+ only)"),
+    mode:      str            = Query("cash", description="cash (default) | rsi_futures"),
 ):
     """
     OHLCV candlestick bars for a symbol.
 
     Daily+ timeframes use the full bhavcopy parquet cache (1995+) with a live
-    nselib top-up for today's bar. Intraday uses yfinance.
+    nselib top-up for today's bar. Intraday timeframes use the connected broker
+    MCP (Kite / INDmoney / HDFC Sky) with a yfinance fallback.
+
+    ``mode=rsi_futures`` returns RSI Cross continuous stock-futures bars from
+    the RSI Cross DuckDB (1D/1W/1M/3M) with RSI(14)/SMA(14) + cross flags for the
+    shared chart. Cash mode is unchanged.
 
     from_date / to_date filter daily+ bars by date range (inclusive, YYYY-MM-DD).
     Intraday bars are not filtered (always returns available window).
     """
-    tf = timeframe.upper()
+    tf = _normalize_timeframe(timeframe)
     if tf not in VALID_TIMEFRAMES:
         raise HTTPException(
             status_code=400,
             detail=f"timeframe must be one of {sorted(VALID_TIMEFRAMES)}",
         )
+    mode_key = (mode or "cash").strip().lower()
+    if mode_key not in ("cash", "rsi_futures"):
+        raise HTTPException(status_code=400, detail="mode must be cash or rsi_futures")
+    if mode_key == "rsi_futures":
+        return _get_rsi_futures_ohlcv(symbol, tf, from_date=from_date, to_date=to_date)
 
-    bars = _fetch_ohlcv(symbol, tf)
+    intraday_meta: dict | None = None
+    if tf in _INTRADAY:
+        _INTRADAY_META.value = None
+        bars = _fetch_ohlcv(symbol, tf)
+        intraday_meta = getattr(_INTRADAY_META, "value", None)
+    else:
+        bars = _fetch_ohlcv(symbol, tf)
 
     # Apply date-range filter for daily+ bars (time field is "YYYY-MM-DD" string)
     if bars and tf not in _INTRADAY:
@@ -383,7 +605,7 @@ def get_ohlcv(
         if to_date:
             bars = [b for b in bars if str(b["time"]) <= to_date]
 
-    return {
+    response = {
         "symbol":    symbol.upper(),
         "timeframe": tf,
         "bars":      bars,
@@ -391,6 +613,9 @@ def get_ohlcv(
         "from":      bars[0]["time"]  if bars else None,
         "to":        bars[-1]["time"] if bars else None,
     }
+    if intraday_meta:
+        response.update(intraday_meta)
+    return response
 
 
 @router.get("/signals")

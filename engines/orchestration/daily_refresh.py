@@ -45,8 +45,10 @@ STAGES = [
     # Price Adjustment MUST run after bhavcopy download and before stock_history_builder.
     # Converts raw bhavcopy → split/bonus-adjusted OHLCV in data/NSE/adjusted_equity/
     ("1E_price_adjust",     "engines.analytics.price_adjustment_engine",                      "Price Adjustment (adjusted OHLCV)",     300),
-    # Stock History Cache reads from adjusted_equity — must come after 1E
+    # Stock History Cache reads from adjusted_equity - must come after 1E
     ("1F_stock_history",    "engines.acquisition.stock_history_builder",                      "Stock History Cache (incremental)",     600),
+    # Native RSI Cross derived DuckDB (continuous futures + snapshots + cash bars + Nifty)
+    ("1G_rsi_cross",        "engines.rsi_cross.builder",                                      "RSI Cross DuckDB Build (incremental)", 900),
 
     # ── SECTION 2: INTELLIGENCE GATHERING ────────────────────────────────────
     # Foundational reference data
@@ -114,7 +116,8 @@ STAGES = [
 # Stage-to-section mapping for UI grouping
 STAGE_SECTIONS = {
     "Daily Acquisition":      ["1A_bhavcopy_equity", "1B_bhavcopy_fno", "1C_corp_actions",
-                                "1D_equity_master", "1E_price_adjust", "1F_stock_history"],
+                                "1D_equity_master", "1E_price_adjust", "1F_stock_history",
+                                "1G_rsi_cross"],
     "Intelligence Gathering": ["17_symbol_change", "5A_participant_acquisition",
                                 "5B_participant_flow", "5C_participant_intelligence",
                                 "6A_sector_capital_flow", "6B_sector_flow_scores",
@@ -132,6 +135,50 @@ STAGE_SECTIONS = {
                                 "SA1_score_snapshot", "SA1_conviction_screener",
                                 "V2_chat_analytics", "9_alert_engine"],
 }
+
+
+def merge_stage_status(saved_stages: dict | None) -> dict:
+    """Return the current stage registry merged with a saved run snapshot.
+
+    ``data/pipeline_status.json`` only contains stages that existed when that
+    run executed.  A stage added later (for example ``1G_rsi_cross``) would be
+    invisible until the next full pipeline run.  Merge the saved snapshot with
+    the current ``STAGES`` / ``STAGE_SECTIONS`` so the API and DataControl
+    always show every registered stage, ordered and grouped for display.
+    """
+    saved = dict(saved_stages or {})
+    order = 0
+    merged: dict[str, dict] = {}
+    for stage_id, _module, label, timeout in STAGES:
+        order += 1
+        entry = dict(saved.get(stage_id) or {})
+        entry["label"] = label
+        entry["status"] = entry.get("status") or "PENDING"
+        entry["timeout_s"] = entry.get("timeout_s") or timeout
+        entry["order"] = order
+        merged[stage_id] = entry
+
+    section_by_id = {
+        stage_id: section
+        for section, stage_ids in STAGE_SECTIONS.items()
+        for stage_id in stage_ids
+    }
+    for stage_id, entry in merged.items():
+        entry["section"] = section_by_id.get(stage_id, "Other")
+
+    # Preserve retired/unknown stages from older snapshots at the end so the
+    # history of a past run stays visible without polluting the active order.
+    for stage_id, raw in saved.items():
+        if stage_id in merged:
+            continue
+        order += 1
+        entry = dict(raw or {})
+        entry["label"] = entry.get("label") or stage_id
+        entry["status"] = entry.get("status") or "UNKNOWN"
+        entry["section"] = "Other"
+        entry["order"] = order
+        merged[stage_id] = entry
+    return merged
 
 # ── Shared state (guarded by _lock) ──────────────────────────────────────────
 

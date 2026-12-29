@@ -32,6 +32,7 @@ from backend.routers import (
     execution,
     fno,
     gochar,
+    heatmap,
     intraday,
     governed_themes,
     kundli,
@@ -43,6 +44,7 @@ from backend.routers import (
     portfolio,
     research,
     risk,
+    rsi_cross,
     sectors,
     social_pulse,
     stocks,
@@ -65,10 +67,12 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Allow React frontend on any localhost port during development
+# CORS allowlist comes from VEDA_CORS_ORIGINS (defaults to local dev ports).
+# Production deployments on a tunnel/reverse proxy are same-origin via /api;
+# set VEDA_CORS_ORIGINS only when the frontend is served from another origin.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173", "http://localhost:5174"],
+    allow_origins=cfg.parse_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
@@ -106,6 +110,7 @@ async def on_shutdown():
 app.include_router(market.router)
 app.include_router(fno.router)
 app.include_router(sectors.router)
+app.include_router(heatmap.router)
 app.include_router(stocks.router)
 app.include_router(participant.router)
 app.include_router(corporate.router)
@@ -117,6 +122,7 @@ app.include_router(portfolio.router)
 app.include_router(backtest.router)
 app.include_router(broker.router)
 app.include_router(research.router)
+app.include_router(rsi_cross.router)
 app.include_router(empirical.router)
 app.include_router(execution.router)
 app.include_router(governed_themes.router)
@@ -155,6 +161,12 @@ def health():
         "datasets_loaded": loaded,
         "datasets_total": len(freshness),
     }
+
+
+@app.get("/api/health")
+def api_health():
+    """Health endpoint under the Vite-proxied /api prefix used by the UI."""
+    return health()
 
 
 @app.get("/")

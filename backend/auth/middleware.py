@@ -19,6 +19,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from backend.auth.store import (
+    VALID_ROLES,
     User,
     is_auth_enabled,
     is_loopback_only_mode,
@@ -30,14 +31,18 @@ from backend.auth.store import (
 # Paths that bypass auth even when auth is enabled
 _PUBLIC = {
     "/", "/health", "/docs", "/openapi.json", "/redoc",
-    "/api/auth/login",
+    "/api/auth/login", "/api/auth/me", "/api/auth/logout",
+    # OAuth redirects from Dhan MCP and Zerodha Kite MCP carry no Bearer token;
+    # protected by the single-use PKCE code + state validated in mcp_broker.
+    "/api/broker/mcp/dhan/callback",
+    "/api/broker/mcp/zerodha-kite/callback",
 }
 
 
 def _is_public(path: str) -> bool:
     if path == "/api/auth/setup":
         return True
-    return path in _PUBLIC or path.startswith("/ws/")
+    return path in _PUBLIC
 
 
 def _is_loopback_request(request: Request) -> bool:
@@ -89,11 +94,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         request.state.user = user
 
-        # analyst role: read-only
-        if user.role == "analyst" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Phase 0: only admin + trader roles are supported.
+        if user.role not in VALID_ROLES:
             return JSONResponse(
                 status_code=403,
-                content={"detail": "Analyst role is read-only"},
+                content={"detail": f"Unsupported role: {user.role}"},
             )
 
         return await call_next(request)

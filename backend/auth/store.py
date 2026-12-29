@@ -38,8 +38,16 @@ AUTH_DIR          = cfg.DATA_DIR / "auth"
 DB_PATH           = AUTH_DIR / "users.db"
 CFG_PATH          = AUTH_DIR / "auth_config.json"
 TOKEN_EXPIRY_DAYS = 7
+TOKEN_EXPIRY_MIN_DAYS = 1
+TOKEN_EXPIRY_MAX_DAYS = 90
 API_KEY_PREFIX    = "cfip_"
 PASSWORD_MIN_LENGTH = 12
+
+# Phase 0 (RSI Cross integration): supported roles are admin + trader only.
+# Legacy "analyst" accounts are mapped to trader by init_db().
+VALID_ROLES = ("admin", "trader")
+DEFAULT_ROLE = "trader"
+LEGACY_ROLE_MAP = {"analyst": "trader"}
 
 _DEFAULT_CFG = {"enabled": False, "token_expiry_days": TOKEN_EXPIRY_DAYS}
 
@@ -135,7 +143,20 @@ def validate_password_strength(password: str) -> None:
         raise ValueError(password_policy_message())
 
 
-def validate_runtime_auth_policy() -> None:
+def validate_token_expiry_days(value) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not (TOKEN_EXPIRY_MIN_DAYS <= value <= TOKEN_EXPIRY_MAX_DAYS)
+    ):
+        raise ValueError(
+            f"token_expiry_days must be an integer between "
+            f"{TOKEN_EXPIRY_MIN_DAYS} and {TOKEN_EXPIRY_MAX_DAYS}"
+        )
+    return value
+
+
+def validate_runtime_auth_policy(*, user_count_override: Optional[int] = None) -> None:
     if get_runtime_env() != "production":
         return
     if not is_auth_enabled():
@@ -143,7 +164,12 @@ def validate_runtime_auth_policy() -> None:
             "Production runtime requires authentication. Set VEDA_AUTH_ENABLED=true "
             "or enable auth in the local auth config before startup."
         )
-    if user_count() > 0:
+    try:
+        validate_token_expiry_days(load_auth_config().get("token_expiry_days", TOKEN_EXPIRY_DAYS))
+    except ValueError as exc:
+        raise RuntimeError(f"Production runtime has invalid auth configuration: {exc}") from exc
+    existing_users = user_count_override if user_count_override is not None else user_count()
+    if existing_users > 0:
         return
     admin_email, admin_password = _bootstrap_credentials()
     if not admin_email or not admin_password:
@@ -171,7 +197,7 @@ def init_db() -> None:
                 email         TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
                 salt          TEXT NOT NULL,
-                role          TEXT NOT NULL DEFAULT 'analyst',
+                role          TEXT NOT NULL DEFAULT 'trader',
                 active        INTEGER NOT NULL DEFAULT 1,
                 created_at    TEXT NOT NULL
             );
@@ -192,6 +218,16 @@ def init_db() -> None:
                 active       INTEGER NOT NULL DEFAULT 1
             );
         """)
+        # Narrow legacy role model to admin + trader (idempotent local migration).
+        migrated = 0
+        for legacy_role, mapped_role in LEGACY_ROLE_MAP.items():
+            cur = con.execute(
+                "UPDATE users SET role = ? WHERE role = ?",
+                (mapped_role, legacy_role),
+            )
+            migrated += cur.rowcount or 0
+        if migrated:
+            logger.info("[Auth] Migrated %s legacy user(s) to current roles", migrated)
     logger.info("[Auth] DB ready at %s", DB_PATH)
 
 
@@ -201,7 +237,7 @@ def init_db() -> None:
 class User:
     id:         str
     email:      str
-    role:       str    # admin | analyst | trader
+    role:       str    # admin | trader
     active:     bool
     created_at: str
 
@@ -243,7 +279,9 @@ def user_count() -> int:
         return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
-def create_user(email: str, password: str, role: str = "analyst") -> User:
+def create_user(email: str, password: str, role: str = DEFAULT_ROLE) -> User:
+    if role not in VALID_ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}")
     validate_password_strength(password)
     uid  = str(uuid.uuid4())
     now  = datetime.now(timezone.utc).isoformat()
@@ -276,6 +314,8 @@ def list_users() -> list[User]:
 
 
 def update_user(uid: str, role: Optional[str] = None, active: Optional[bool] = None) -> Optional[User]:
+    if role is not None and role not in VALID_ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}")
     with _conn() as con:
         if role is not None:
             con.execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))

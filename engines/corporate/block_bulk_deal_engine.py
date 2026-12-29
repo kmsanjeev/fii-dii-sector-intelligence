@@ -20,6 +20,7 @@ Guardrails: G-A-01, G-A-02, G-A-03, G-D-02, G-D-03
 import re
 import shutil
 import time
+from datetime import date, timedelta
 from pathlib import Path
 import sys
 
@@ -202,7 +203,9 @@ def _classify_client(name: str) -> str:
     for kw in PROMOTER_INDICATORS:
         if kw in n:
             return "PROMOTER"
-    return "RETAIL"
+    # Keyword fallback is NOT retail: 95%+ of NSE client names (including
+    # corporates such as Poonawalla Aviation / Serum Institute) land here.
+    return "UNCLASSIFIED"
 
 
 def _parse_qty(val) -> float:
@@ -252,10 +255,25 @@ class BlockBulkDealEngine:
         existing = self._load_existing()
         last_date = existing["date"].max() if not existing.empty else ""
 
-        # Download block + bulk deals
-        block_raw = self._download_with_retry(capital_market.block_deals_data, "BLOCK", last_date)
+        # Gap-aware range download: always request from the last stored date
+        # (minus a 3-day overlap) to today.  The previous implementation only
+        # re-fetched the last 1 month when history existed, so any missed
+        # pipeline runs permanently lost sessions (Sep-Oct 2026 were missing).
+        # nselib accepts explicit from_date/to_date (dd-mm-YYYY) and covers
+        # multi-month ranges, so recovery is automatic on the next run.
+        to_dt = date.today()
+        from_dt = self._backfill_start_date(
+            existing["date"].tolist() if not existing.empty else [],
+            to_dt,
+            calendar_dates=self._trading_calendar_dates(to_dt),
+        )
+        from_s = from_dt.strftime("%d-%m-%Y")
+        to_s = to_dt.strftime("%d-%m-%Y")
+
+        # Download block + bulk deals for the explicit date range.
+        block_raw = self._download_with_retry(capital_market.block_deals_data, "BLOCK", from_s, to_s)
         time.sleep(cfg.API_DELAY)
-        bulk_raw  = self._download_with_retry(capital_market.bulk_deal_data,   "BULK",  last_date)
+        bulk_raw  = self._download_with_retry(capital_market.bulk_deal_data,   "BULK",  from_s, to_s)
 
         # seq_id preserves the ORDER NSE returned each deal in (no intraday
         # timestamp exists in the source) -- this is the only proxy available
@@ -268,11 +286,14 @@ class BlockBulkDealEngine:
         for i, row in enumerate(new_rows):
             row["seq_id"] = next_seq + i
 
-        if not new_rows:
-            logger.info("[7A] No new deal rows")
-        else:
-            new_df  = pd.DataFrame(new_rows)
+        combined = existing.copy()
+        if new_rows:
+            new_df = pd.DataFrame(new_rows)
             combined = pd.concat([existing, new_df], ignore_index=True)
+        if not combined.empty:
+            # Re-classify every run so legacy keyword-fallback rows migrate from
+            # the misleading RETAIL label to UNCLASSIFIED.
+            combined["participant"] = combined["client_name"].fillna("").astype(str).map(_classify_client)
             combined = (combined
                         # qty+price included so distinct multi-tranche legs by
                         # the same client/symbol/direction/date are never
@@ -286,7 +307,9 @@ class BlockBulkDealEngine:
                         .sort_values(["date", "seq_id"])
                         .reset_index(drop=True))
             self._save_atomic(combined, DEALS_HISTORY)
-            logger.info("[7A] Deals history: %d rows (added %d)", len(combined), len(new_rows))
+            logger.info("[7A] Deals history: %d rows (added %d, range %s..%s)", len(combined), len(new_rows), from_s, to_s)
+        else:
+            logger.info("[7A] No deal rows (range %s..%s)", from_s, to_s)
 
         # Rebuild signals from full history
         deals = pd.read_csv(DEALS_HISTORY) if DEALS_HISTORY.exists() else pd.DataFrame()
@@ -311,21 +334,89 @@ class BlockBulkDealEngine:
     # ------------------------------------------------------------------
     # Download
     # ------------------------------------------------------------------
-    def _download_with_retry(self, func, label: str, last_date: str) -> pd.DataFrame:
-        period = "1M" if last_date else "6M"
-        for attempt in range(1, cfg.MAX_RETRIES + 1):
+    @staticmethod
+    def _trading_calendar_dates(today: date, lookback_days: int = 190) -> list[date]:
+        """NSE EQ session dates from the local raw bhavcopy archive (last ~6M)."""
+        cutoff = today - timedelta(days=lookback_days)
+        dates_out: list[date] = []
+        try:
+            for path in cfg.NSE_EQUITY_BHAVCOPY_DIR.rglob("bhavcopy_*.csv"):
+                m = re.search(r"bhavcopy_(\d{8})", path.stem)
+                if not m:
+                    continue
+                try:
+                    d = date(int(m.group(1)[:4]), int(m.group(1)[4:6]), int(m.group(1)[6:]))
+                except ValueError:
+                    continue
+                if cutoff <= d <= today:
+                    dates_out.append(d)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[7A] calendar scan failed: %s", exc)
+        return sorted(set(dates_out))
+
+    @staticmethod
+    def _backfill_start_date(existing_dates: list, today: date, *, calendar_dates: list[date] | None = None) -> date:
+        """Earliest range start that also covers sessions missing from history.
+
+        The old logic clamped to the last stored date, so a gap in the middle
+        (e.g. Sep-Oct 2026) could never be repaired.  Compare stored dates
+        against NSE sessions and re-fetch from the earliest missing session
+        (with a 3-day overlap); otherwise just refetch the recent overlap.
+        """
+        fallback = today - timedelta(days=190)
+        stored = set()
+        for raw in existing_dates or []:
             try:
-                df = func(period=period)
-                if df is not None and not df.empty:
-                    return df
-                return pd.DataFrame()
-            except Exception as exc:
-                if attempt < cfg.MAX_RETRIES:
-                    time.sleep(cfg.RETRY_DELAY * attempt)
-                else:
-                    logger.warning("[7A] %s download failed: %s", label, exc)
-                    self.failed.append({"source": label, "error": str(exc)})
-        return pd.DataFrame()
+                stored.add(pd.to_datetime(raw).date())
+            except Exception:  # noqa: BLE001
+                continue
+        if not stored:
+            return fallback
+        last_dt = max(stored)
+        start = min(fallback, last_dt) if not calendar_dates else last_dt - timedelta(days=3)
+        if calendar_dates:
+            missing = [d for d in calendar_dates if d not in stored]
+            if missing:
+                earliest = min(missing)
+                if earliest - timedelta(days=3) < start:
+                    start = earliest - timedelta(days=3)
+        return start
+
+    @staticmethod
+    def _date_chunks(from_date: str, to_date: str, chunk_days: int = 30) -> list[tuple[str, str]]:
+        """Split a date range into NSE-friendly <=30-day windows (dd-mm-YYYY)."""
+        start = pd.to_datetime(from_date, format="%d-%m-%Y").date()
+        end = pd.to_datetime(to_date, format="%d-%m-%Y").date()
+        if end < start:
+            return []
+        chunks: list[tuple[str, str]] = []
+        cursor = start
+        while cursor <= end:
+            chunk_end = min(end, cursor + timedelta(days=max(1, chunk_days) - 1))
+            chunks.append((cursor.strftime("%d-%m-%Y"), chunk_end.strftime("%d-%m-%Y")))
+            cursor = chunk_end + timedelta(days=1)
+        return chunks
+
+    def _download_with_retry(self, func, label: str, from_date: str, to_date: str) -> pd.DataFrame:
+        chunks = self._date_chunks(from_date, to_date)
+        frames: list[pd.DataFrame] = []
+        for c_from, c_to in chunks:
+            for attempt in range(1, cfg.MAX_RETRIES + 1):
+                try:
+                    df = func(from_date=c_from, to_date=c_to)
+                    if df is not None and not df.empty:
+                        frames.append(df)
+                    break
+                except Exception as exc:
+                    if attempt < cfg.MAX_RETRIES:
+                        time.sleep(cfg.RETRY_DELAY * attempt)
+                    else:
+                        logger.warning("[7A] %s download failed (%s..%s): %s", label, c_from, c_to, exc)
+                        self.failed.append({"source": label, "from_date": c_from, "to_date": c_to, "error": str(exc)})
+            time.sleep(cfg.API_DELAY)
+        if not frames:
+            return pd.DataFrame()
+        return pd.concat(frames, ignore_index=True)
 
     # ------------------------------------------------------------------
     # Normalise

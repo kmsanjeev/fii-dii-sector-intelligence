@@ -12,10 +12,13 @@ import re
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Generator
 
 _TQDM_RE = re.compile(r'^\s*\S.*:\s+\d+%\|')
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 import pandas as pd
 from fastapi import APIRouter
@@ -26,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from engines.common import config as cfg
 from engines.common.logger import get_logger
+from engines.common.run_progress import PROGRESS_PREFIX
 
 logger = get_logger("data_ops")
 router = APIRouter(prefix="/api/data", tags=["data_ops"])
@@ -484,6 +488,39 @@ def get_data_status():
         "last_modified": cache_mtime,   # file system time, not data date
     }
 
+    # RSI Cross derived DuckDB (native research module, gitignored)
+    rsi_db = cfg.RSI_CROSS_DB
+    if rsi_db.exists():
+        try:
+            from engines.rsi_cross.store import read_meta
+            rc_meta = read_meta(rsi_db)
+            status["rsi_cross"] = {
+                "label": "RSI Cross DuckDB",
+                "status": "OK" if rc_meta.get("source_fno_latest") else "PARTIAL",
+                "records": (
+                    f"{int(float(rc_meta.get('futures_symbols_active') or 0))} symbols | "
+                    f"{int(float(rc_meta.get('futures_bar_rows') or 0)):,} bars"
+                ),
+                "coverage": f"{rc_meta.get('source_fno_first', '-')} .. {rc_meta.get('source_fno_latest', '-')}",
+                "last_modified": pd.Timestamp(rsi_db.stat().st_mtime, unit="s").strftime("%Y-%m-%d %H:%M"),
+            }
+        except Exception:  # noqa: BLE001 - status must never break
+            status["rsi_cross"] = {
+                "label": "RSI Cross DuckDB",
+                "status": "EMPTY",
+                "records": "unreadable",
+                "coverage": "-",
+                "last_modified": None,
+            }
+    else:
+        status["rsi_cross"] = {
+            "label": "RSI Cross DuckDB",
+            "status": "EMPTY",
+            "records": "not built",
+            "coverage": "-",
+            "last_modified": None,
+        }
+
     # ── Intelligence outputs ──────────────────────────────────────────────────
     intel_files = {
         "participant_intelligence":       "participant_intelligence.csv",
@@ -591,6 +628,175 @@ def backup_status():
     return result
 
 
+# ── Per-engine aggregate progress (phase markers + tqdm refinement) ──────────
+
+def _fmt_clock(seconds: "int | float | None") -> str:
+    """Format a duration as MM:SS (or H:MM:SS past one hour)."""
+    if seconds is None:
+        return "--:--"
+    total = max(0, int(round(float(seconds))))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def _parse_progress_marker(line: str) -> "dict | None":
+    """Return the parsed marker payload for a structured progress line, else None."""
+    if not line.startswith(PROGRESS_PREFIX):
+        return None
+    raw = line[len(PROGRESS_PREFIX):].strip()
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+class EngineProgressTracker:
+    """Aggregate one engine's overall progress/ETA from phase markers + tqdm bars.
+
+    Engines emit markers for a phase and work unit (e.g. 12 of 22 filing
+    windows). tqdm bars report progress inside the current unit; they refine
+    the current phase fraction without moving the overall percentage backwards.
+    """
+
+    def __init__(self, engine: str, clock=time.monotonic):
+        self.engine = engine
+        self._clock = clock
+        self.started = clock()
+        self.state = "running"
+        self.pct = 0.0
+        self.phase: "str | None" = "Starting"
+        self.phase_index: "int | None" = None
+        self.phases_total: "int | None" = None
+        self.done: "int | None" = None
+        self.total: "int | None" = None
+        self.label: "str | None" = None
+        self.unit: "str | None" = None
+        self.detail: "str | None" = None
+        self._sub_pct = 0.0
+        self._phase_seen = False
+        self._explicit_pct: "float | None" = None
+        self._final_elapsed: "float | None" = None
+
+    def apply_marker(self, marker: dict) -> None:
+        if marker.get("state") in ("done", "failed", "stopped"):
+            self.state = str(marker["state"])
+        new_phase = marker.get("phase")
+        new_index = marker.get("phase_index")
+        new_total = marker.get("phases_total")
+        new_done = marker.get("done")
+        new_label = marker.get("label")
+        unit_changed = (
+            new_phase != self.phase
+            or (new_index is not None and int(new_index) != self.phase_index)
+            or (new_total is not None and int(new_total) != self.phases_total)
+            or ("done" in marker and new_done != self.done)
+            or ("label" in marker and new_label != self.label)
+        )
+        if new_phase is not None:
+            self.phase = str(new_phase)
+        if new_index is not None:
+            self.phase_index = int(new_index)
+        if new_total is not None:
+            self.phases_total = int(new_total)
+        if "done" in marker:
+            self.done = None if marker["done"] is None else int(marker["done"])
+        if "total" in marker:
+            self.total = None if marker["total"] is None else int(marker["total"])
+        if "label" in marker:
+            self.label = None if marker["label"] is None else str(marker["label"])
+        if "unit" in marker:
+            self.unit = None if marker["unit"] is None else str(marker["unit"])
+        if "detail" in marker:
+            self.detail = None if marker["detail"] is None else str(marker["detail"])
+        self._phase_seen = True
+        if unit_changed:
+            self._sub_pct = 0.0
+        self._explicit_pct = (
+            max(0.0, min(100.0, float(marker["pct"])))
+            if marker.get("pct") is not None else None
+        )
+        self._recompute()
+
+    def apply_tqdm(self, pct: "int | float | None") -> None:
+        if pct is None:
+            return
+        self._sub_pct = max(0.0, min(1.0, float(pct) / 100.0))
+        if not self._phase_seen:
+            self.pct = max(self.pct, self._sub_pct * 100.0)
+            return
+        self._recompute()
+
+    def _recompute(self) -> None:
+        if self.state == "done":
+            self.pct = 100.0
+            return
+        if self._explicit_pct is not None:
+            self.pct = max(self.pct, self._explicit_pct)
+            return
+        if self.phases_total and self.phase_index and self.phases_total > 0:
+            base = max(0, self.phase_index - 1)
+            if self.total and self.total > 0:
+                done = max(0, min(self.total, self.done or 0))
+                partial = self._sub_pct if done < self.total else 0.0
+                frac = min(1.0, (done + partial) / self.total)
+            else:
+                frac = self._sub_pct
+            overall = ((base + frac) / self.phases_total) * 100.0
+            self.pct = max(self.pct, min(100.0, overall))
+        elif self._phase_seen:
+            self.pct = max(self.pct, min(100.0, self._sub_pct * 100.0))
+
+    def finish(self, state: str = "done") -> None:
+        self.state = state
+        self._final_elapsed = max(0.0, self._clock() - self.started)
+        if state == "done":
+            self.pct = 100.0
+        else:
+            self._recompute()
+
+    def snapshot(self) -> dict:
+        now = self._clock()
+        elapsed = self._final_elapsed if self._final_elapsed is not None else max(0.0, now - self.started)
+        eta_s: "int | None" = None
+        eta: "str | None" = None
+        eta_clock: "str | None" = None
+        if self.state == "done":
+            eta_s = 0
+        elif self.state == "running":
+            if self.pct >= 100.0:
+                eta_s = 0
+            elif self.pct > 0 and elapsed >= 1.0:
+                eta_s = int(round(min(24 * 3600.0, elapsed * (100.0 - self.pct) / self.pct)))
+        if eta_s is not None:
+            eta = _fmt_clock(eta_s)
+            if self.state == "running" and eta_s > 0:
+                eta_clock = (datetime.now(_IST) + timedelta(seconds=eta_s)).strftime("%H:%M IST")
+        return {
+            "type": "overall_progress",
+            "engine": self.engine,
+            "state": self.state,
+            "pct": round(self.pct, 1),
+            "phase": self.phase,
+            "phase_index": self.phase_index,
+            "phases_total": self.phases_total,
+            "done": self.done,
+            "total": self.total,
+            "label": self.label,
+            "unit": self.unit,
+            "detail": self.detail,
+            "elapsed_s": int(round(elapsed)),
+            "elapsed": _fmt_clock(elapsed),
+            "eta_s": eta_s,
+            "eta": eta,
+            "eta_clock": eta_clock,
+            "duration": _fmt_clock(elapsed) if self.state == "done" else None,
+        }
+
+
 # ── SSE engine runner ─────────────────────────────────────────────────────────
 
 def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
@@ -642,6 +848,9 @@ def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
         start_msg = f"--- Starting {cfg_eng['label']} ---"
         yield f"data: {json.dumps({'line': start_msg, 'engine': eng})}\n\n"
 
+        tracker = EngineProgressTracker(eng)
+        yield f"data: {json.dumps(tracker.snapshot())}\n\n"
+
         q: queue.Queue = queue.Queue()
 
         def _reader(proc, q=q):
@@ -670,6 +879,11 @@ def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
                         stripped = raw.rstrip()
                         if not stripped:
                             continue
+                        if stripped.startswith(PROGRESS_PREFIX):
+                            marker = _parse_progress_marker(stripped)
+                            if marker is not None:
+                                q.put({"type": "_engine_marker", "marker": marker})
+                                continue
                         if _TQDM_RE.match(stripped):
                             item: dict = {"line": stripped, "type": "progress"}
                             m_pct = re.search(r'(\d+)%\|', stripped)
@@ -688,7 +902,12 @@ def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
                             q.put({"line": stripped})
                 # flush any remaining buffer
                 if buf.strip():
-                    q.put({"line": buf.strip()})
+                    tail = buf.strip()
+                    marker = _parse_progress_marker(tail)
+                    if marker is not None:
+                        q.put({"type": "_engine_marker", "marker": marker})
+                    else:
+                        q.put({"line": tail})
             finally:
                 proc.wait()
                 q.put({"_done": True, "exit_code": proc.returncode})
@@ -712,16 +931,32 @@ def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
             while True:
                 # Check for external kill / newer run before blocking
                 if _current_run_id != my_run_id:
+                    tracker.finish("stopped")
+                    yield f"data: {json.dumps(tracker.snapshot())}\n\n"
                     yield f"data: {json.dumps({'line': 'Stopped by user.', 'all_done': True})}\n\n"
                     return
                 try:
                     item = q.get(timeout=2)
                     if item.get("_done"):
+                        exit_code = item.get("exit_code")
+                        tracker.finish("done" if exit_code == 0 else "failed")
+                        yield f"data: {json.dumps(tracker.snapshot())}\n\n"
                         break          # internal sentinel — do not forward to client
+                    if item.get("type") == "_engine_marker":
+                        tracker.apply_marker(item.get("marker") or {})
+                        yield f"data: {json.dumps(tracker.snapshot())}\n\n"
+                        continue
+                    if item.get("type") == "progress":
+                        tracker.apply_tqdm(item.get("pct"))
+                        yield f"data: {json.dumps(item)}\n\n"
+                        yield f"data: {json.dumps(tracker.snapshot())}\n\n"
+                        continue
                     yield f"data: {json.dumps(item)}\n\n"
                 except queue.Empty:
                     yield f"data: {json.dumps({'ping': True})}\n\n"
         except Exception as exc:
+            tracker.finish("failed")
+            yield f"data: {json.dumps(tracker.snapshot())}\n\n"
             yield f"data: {json.dumps({'line': f'ERROR launching process: {exc}', 'all_done': True, 'exit_code': -1})}\n\n"
 
     yield f"data: {json.dumps({'all_done': True})}\n\n"
@@ -730,7 +965,10 @@ def _run_engine_sse(engine_name: str) -> Generator[str, None, None]:
 @router.get("/run/{engine_name}")
 def run_engine(engine_name: str):
     """SSE endpoint — stream live output from an engine subprocess."""
-    valid = list(ENGINES.keys()) + ["pipeline_all", "pipeline_acquisition", "pipeline_intelligence", "pipeline_backfill"]
+    valid = list(ENGINES.keys()) + [
+        "pipeline_all", "pipeline_acquisition", "pipeline_intelligence",
+        "pipeline_backfill", "pipeline_backup",
+    ]
     if engine_name not in valid:
         return {"error": f"Unknown engine '{engine_name}'. Valid: {valid}"}
 

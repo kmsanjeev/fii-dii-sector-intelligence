@@ -101,6 +101,17 @@ STOCK_HISTORY_CACHE = CACHE_DIR / "stock_history"
 REPORT_CACHE = CACHE_DIR / "reports"
 
 # ==========================================================
+# RSI CROSS (native research module)
+# ==========================================================
+
+RSI_CROSS_DIR = DATA_DIR / "rsi_cross"
+RSI_CROSS_CACHE_DIR = RSI_CROSS_DIR / "cache"
+RSI_CROSS_DB = RSI_CROSS_DIR / "rsi_cross.duckdb"
+RSI_CROSS_SAVED_SCREENS_DB = RSI_CROSS_DIR / "saved_screens.sqlite3"
+RSI_CROSS_NIFTY_HISTORY = RSI_CROSS_CACHE_DIR / "nifty50_daily.parquet"
+RSI_CROSS_NSE_MCP_CACHE_DIR = RSI_CROSS_CACHE_DIR / "nse_mcp"
+
+# ==========================================================
 # VEDA RESEARCH / ATTACHMENTS
 # ==========================================================
 
@@ -206,6 +217,32 @@ VEDA_MCP_CLIENT_NAME = _env_str("VEDA_MCP_CLIENT_NAME", "veda-research")
 VEDA_MCP_TIMEOUT_S = _env_int("VEDA_MCP_TIMEOUT_S", 12)
 VEDA_MCP_MAX_RESULTS = _env_int("VEDA_MCP_MAX_RESULTS", 5)
 VEDA_MCP_SERVER_ORDER = _env_str("VEDA_MCP_SERVER_ORDER", "github,ddgs,tavily,exa,firecrawl,fetch")
+# CORS allowlist for the FastAPI backend (comma-separated origins). Same-origin
+# deployments behind a reverse proxy/tunnel do not need to change this; set
+# VEDA_CORS_ORIGINS when the production frontend is served from another origin.
+VEDA_CORS_ORIGINS = _env_str(
+    "VEDA_CORS_ORIGINS",
+    "http://localhost:3000,http://localhost:5173,http://localhost:5174",
+)
+# Broker MCP OAuth: backend public base URL used to build the Dhan redirect URI,
+# and the frontend URL the browser is sent back to after OAuth completes.
+# Production deployments behind a tunnel/reverse proxy should set both to their
+# public HTTPS origins (the redirect URI must match the registered OAuth client).
+VEDA_PUBLIC_BASE_URL = _env_str("VEDA_PUBLIC_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
+VEDA_FRONTEND_URL = _env_str("VEDA_FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+
+def parse_cors_origins(raw: str | None = None) -> list[str]:
+    """Parse a comma-separated CORS origin allowlist (trimmed, de-duplicated)."""
+    value = os.getenv("VEDA_CORS_ORIGINS", VEDA_CORS_ORIGINS) if raw is None else raw
+    seen: set[str] = set()
+    origins: list[str] = []
+    for part in str(value or "").split(","):
+        origin = part.strip().rstrip("/")
+        if origin and origin not in seen:
+            seen.add(origin)
+            origins.append(origin)
+    return origins
 VEDA_ATTACHMENT_MAX_FILE_BYTES = _env_int("VEDA_ATTACHMENT_MAX_FILE_BYTES", 12 * 1024 * 1024)
 VEDA_ATTACHMENT_MAX_FILES = _env_int("VEDA_ATTACHMENT_MAX_FILES", 4)
 VEDA_ATTACHMENT_MAX_TEXT_CHARS = _env_int("VEDA_ATTACHMENT_MAX_TEXT_CHARS", 12000)
@@ -294,6 +331,9 @@ DIRECTORIES = [
     NSE_DIR,
     BSE_DIR,
     CACHE_DIR,
+    RSI_CROSS_DIR,
+    RSI_CROSS_CACHE_DIR,
+    RSI_CROSS_NSE_MCP_CACHE_DIR,
     REFERENCE_DIR,
     INTELLIGENCE_DIR,
     LOG_DIR,

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-
-const API = ''
+import { api, getApiErrorDetail } from '../api/client'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -45,32 +44,30 @@ type Strategy = 'label' | 'momentum' | 'portfolio'
 // ── API calls ─────────────────────────────────────────────────────────────────
 
 async function runLabelScreen(label: string, lookback_days: number): Promise<BacktestResult> {
-  const r = await fetch(`${API}/api/backtest/label-screen`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label, lookback_days }),
-  })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Label screen failed')
-  return r.json()
+  try {
+    return (await api.post<BacktestResult>('/backtest/label-screen', { label, lookback_days }, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Label screen failed'))
+  }
 }
 
 async function runMomentumScreen(params: {
   min_ret_30d: number; min_ret_365d: number; hold_days: number
   start_date?: string; end_date?: string; max_symbols: number
 }): Promise<BacktestResult> {
-  const r = await fetch(`${API}/api/backtest/momentum-screen`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Momentum screen failed')
-  return r.json()
+  try {
+    return (await api.post<BacktestResult>('/backtest/momentum-screen', params, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Momentum screen failed'))
+  }
 }
 
 async function runPortfolioTrades(): Promise<BacktestResult> {
-  const r = await fetch(`${API}/api/backtest/portfolio-trades`, { method: 'POST' })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Portfolio backtest failed')
-  return r.json()
+  try {
+    return (await api.post<BacktestResult>('/backtest/portfolio-trades', undefined, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Portfolio backtest failed'))
+  }
 }
 
 // ── Shared styles ─────────────────────────────────────────────────────────────

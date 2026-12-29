@@ -17,6 +17,7 @@ import {
   type Msg, type SavedSession,
 } from '../store/vedaStore'
 import {
+  api,
   approveKnowledgeDraft,
   approveRepoCapabilityDraft,
   createKnowledgeDraft,
@@ -415,9 +416,8 @@ function VedaAnalyticsCard() {
   const [data, setData] = useState<VedaAnalytics | null>(null)
 
   useEffect(() => {
-    fetch('/api/voice/analytics')
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => setData(d))
+    api.get<VedaAnalytics>('/voice/analytics')
+      .then(r => setData(r.data))
       .catch(() => { /* card is best-effort */ })
   }, [])
 

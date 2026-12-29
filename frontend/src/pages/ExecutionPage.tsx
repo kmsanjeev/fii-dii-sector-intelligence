@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
+import { api, getApiErrorDetail } from '../api/client'
 
-const API = '/api/execution'
+const API = '/execution'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -140,16 +141,10 @@ function SignalsTab({
       if (pf > 0) body['portfolio_value'] = pf
       if (labelFilter) body['labels'] = [labelFilter]
 
-      const r = await fetch(`${API}/recommend`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await r.json()
-      if (!r.ok) { setErr(data.detail || 'Error'); return }
-      setRecs(data.recommendations || [])
-    } catch (e: unknown) {
-      setErr(String(e))
+      const r = await api.post<{ recommendations?: Recommendation[] }>(`${API}/recommend`, body, { timeout: 0 })
+      setRecs(r.data.recommendations || [])
+    } catch (err: unknown) {
+      setErr(getApiErrorDetail(err, 'Error'))
     } finally {
       setLoading(false)
     }
@@ -353,9 +348,12 @@ function BlotterTab() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API}/orders?status=${filter === 'ALL' ? '' : filter}&limit=200`)
-      const d = await r.json()
-      setOrders(d.orders || [])
+      const r = await api.get<{ orders?: BlotterOrder[] }>(`${API}/orders`, {
+        params: { status: filter === 'ALL' ? '' : filter, limit: 200 },
+      })
+      setOrders(r.data.orders || [])
+    } catch {
+      setOrders([])
     } finally {
       setLoading(false)
     }
@@ -366,9 +364,10 @@ function BlotterTab() {
   const cancelOrder = async (orderId: string) => {
     setCancelling(prev => new Set([...prev, orderId]))
     try {
-      await fetch(`${API}/order/${orderId}`, { method: 'DELETE' })
+      await api.delete(`${API}/order/${orderId}`)
       await load()
-    } finally {
+    } catch { /* refresh happens below via finally cleanup */ }
+    finally {
       setCancelling(prev => { const n = new Set(prev); n.delete(orderId); return n })
     }
   }
@@ -462,26 +461,19 @@ function ConfigTab() {
   const [msg, setMsg]           = useState('')
 
   useEffect(() => {
-    fetch(`${API}/config`)
-      .then(r => r.json())
-      .then(d => { setConfig(d); setLoading(false) })
+    api.get<ExecConfig>(`${API}/config`)
+      .then(r => { setConfig(r.data); setLoading(false) })
       .catch(() => setLoading(false))
   }, [])
 
   const save = async () => {
     setSaving(true); setMsg('')
     try {
-      const r = await fetch(`${API}/config`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config),
-      })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
-      setConfig(d)
+      const r = await api.put<ExecConfig>(`${API}/config`, config)
+      setConfig(r.data)
       setMsg('Settings saved.')
-    } catch (e: unknown) {
-      setMsg(String(e))
+    } catch (err: unknown) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally {
       setSaving(false)
     }
@@ -490,11 +482,10 @@ function ConfigTab() {
   const refreshSecurityMaster = async () => {
     setRefreshing(true); setMsg('')
     try {
-      const r = await fetch(`${API}/security-master/refresh`, { method: 'POST' })
-      const d = await r.json()
-      setMsg(r.ok ? `Security master refreshed: ${d.symbols_loaded} symbols loaded.` : (d.detail || 'Error'))
-    } catch (e: unknown) {
-      setMsg(String(e))
+      const r = await api.post<{ symbols_loaded: number }>(`${API}/security-master/refresh`, undefined, { timeout: 0 })
+      setMsg(`Security master refreshed: ${r.data.symbols_loaded} symbols loaded.`)
+    } catch (err: unknown) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally {
       setRefreshing(false)
     }
@@ -675,12 +666,15 @@ function TcaTab() {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch(`${API}/tca`)
-      if (r.status === 404) { setMsg('No TCA report yet — click Refresh to compute.'); return }
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
+      const r = await api.get(`${API}/tca`)
+      const d = r.data
       setSummary(d.summary); setFills(d.fills ?? []); setMsg('')
-    } catch { setMsg('Failed to load TCA') }
+    } catch (err) {
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 404) {
+        setMsg('No TCA report yet — click Refresh to compute.'); return
+      }
+      setMsg(getApiErrorDetail(err, 'Failed to load TCA'))
+    }
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -688,10 +682,11 @@ function TcaTab() {
   const refresh = async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API}/tca/refresh`, { method: 'POST' })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Refresh failed'); return }
+      const r = await api.post(`${API}/tca/refresh`, undefined, { timeout: 0 })
+      const d = r.data
       setSummary(d.summary); setFills(d.fills ?? []); setMsg('')
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Refresh failed'))
     } finally { setLoading(false) }
   }
 
@@ -699,10 +694,14 @@ function TcaTab() {
     setPlan(null); setPlanErr('')
     const q = parseInt(sliceQty)
     if (!sliceSym.trim() || !(q > 0)) { setPlanErr('Enter a symbol and positive qty'); return }
-    const r = await fetch(`${API}/slice_plan?symbol=${sliceSym.trim().toUpperCase()}&qty=${q}`)
-    const d = await r.json()
-    if (!r.ok) { setPlanErr(d.detail || 'Failed'); return }
-    setPlan(d)
+    try {
+      const r = await api.get(`${API}/slice_plan`, {
+        params: { symbol: sliceSym.trim().toUpperCase(), qty: q },
+      })
+      setPlan(r.data)
+    } catch (err) {
+      setPlanErr(getApiErrorDetail(err, 'Failed'))
+    }
   }
 
   const card: React.CSSProperties = {
@@ -880,9 +879,8 @@ export function ExecutionPage() {
 
   // Load paper mode state on mount
   useEffect(() => {
-    fetch(`${API}/config`)
-      .then(r => r.json())
-      .then(d => setPaperMode(!!d.paper_mode))
+    api.get<ExecConfig>(`${API}/config`)
+      .then(r => setPaperMode(!!r.data.paper_mode))
       .catch(() => {})
   }, [])
 
@@ -906,17 +904,13 @@ export function ExecutionPage() {
       action: item.action, qty: item.qty,
       price: 0, order_type: 'MARKET', exchange: 'NSE',
     }
-    const r = await fetch(`${API}/order`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const d = await r.json()
-    if (r.ok) {
+    try {
+      const r = await api.post(`${API}/order`, body)
+      const d = r.data
       removeFromQueue(item.symbol)
       showToast(d.message || `Order placed for ${item.symbol}`)
-    } else {
-      showToast(`Failed: ${d.detail || 'unknown error'}`)
+    } catch (err) {
+      showToast(`Failed: ${getApiErrorDetail(err, 'unknown error')}`)
     }
   }
 

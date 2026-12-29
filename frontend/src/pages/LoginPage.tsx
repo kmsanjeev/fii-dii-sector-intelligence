@@ -1,5 +1,13 @@
-import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import {
+  fetchAuthMe,
+  getApiErrorDetail,
+  loginRequest,
+  storeAuthSession,
+} from '../api/client'
+
+type LoginLocationState = { from?: string } | null
 
 export function LoginPage() {
   const [email, setEmail]       = useState('')
@@ -7,23 +15,33 @@ export function LoginPage() {
   const [error, setError]       = useState('')
   const [loading, setLoading]   = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
+  const from = (location.state as LoginLocationState)?.from || '/'
+
+  useEffect(() => {
+    let cancelled = false
+    fetchAuthMe()
+      .then(res => {
+        if (cancelled) return
+        if (!res.enabled) {
+          navigate('/', { replace: true })
+          return
+        }
+        if (res.user) navigate(from, { replace: true })
+      })
+      .catch(() => { /* stay on login if backend is unreachable */ })
+    return () => { cancelled = true }
+  }, [navigate, from])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError(''); setLoading(true)
     try {
-      const r = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      })
-      const data = await r.json()
-      if (!r.ok) { setError(data.detail || 'Login failed'); return }
-      localStorage.setItem('cfip_token', data.token)
-      localStorage.setItem('cfip_user',  JSON.stringify(data.user))
-      navigate('/', { replace: true })
+      const data = await loginRequest(email, password)
+      storeAuthSession(data.token, data.user)
+      navigate(from, { replace: true })
     } catch (err) {
-      setError('Cannot reach server')
+      setError(getApiErrorDetail(err, 'Login failed'))
     } finally {
       setLoading(false)
     }
@@ -48,10 +66,11 @@ export function LoginPage() {
 
         <form onSubmit={submit}>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ fontSize: 12, color: '#64748B', display: 'block', marginBottom: 6 }}>Email</label>
+            <label htmlFor="login-email" style={{ fontSize: 12, color: '#64748B', display: 'block', marginBottom: 6 }}>Email</label>
             <input
+              id="login-email"
               type="email" value={email} onChange={e => setEmail(e.target.value)}
-              required autoFocus placeholder="admin@localhost"
+              required autoFocus placeholder="admin@localhost" autoComplete="username"
               style={{
                 width: '100%', boxSizing: 'border-box',
                 background: '#1E2332', border: '1px solid #2D3348',
@@ -61,10 +80,11 @@ export function LoginPage() {
           </div>
 
           <div style={{ marginBottom: 24 }}>
-            <label style={{ fontSize: 12, color: '#64748B', display: 'block', marginBottom: 6 }}>Password</label>
+            <label htmlFor="login-password" style={{ fontSize: 12, color: '#64748B', display: 'block', marginBottom: 6 }}>Password</label>
             <input
+              id="login-password"
               type="password" value={password} onChange={e => setPassword(e.target.value)}
-              required placeholder="••••••••"
+              required placeholder="Password" autoComplete="current-password"
               style={{
                 width: '100%', boxSizing: 'border-box',
                 background: '#1E2332', border: '1px solid #2D3348',
@@ -74,7 +94,7 @@ export function LoginPage() {
           </div>
 
           {error && (
-            <div style={{ padding: '10px 12px', borderRadius: 6, background: '#3B1F1F', color: '#FCA5A5', fontSize: 13, marginBottom: 16 }}>
+            <div role="alert" style={{ padding: '10px 12px', borderRadius: 6, background: '#3B1F1F', color: '#FCA5A5', fontSize: 13, marginBottom: 16 }}>
               {error}
             </div>
           )}

@@ -1,6 +1,341 @@
 # FII-DII SECTOR INTELLIGENCE PLATFORM
 # MASTER PROJECT STATE
-# Version 4.86.0 | 2026-08-22
+# Version 4.91.0 | 2026-12-29
+
+## CURRENT PLATFORM STATE — 2026-12-29
+
+This is the authoritative current-state snapshot after the 2026-12-29 delivery
+cycle. Earlier dated sections below remain as historical evidence.
+
+### Delivery Progress Snapshot - 2026-12-29
+
+| Area | Progress | Evidence / Notes |
+|---|---|---|
+| PostgreSQL source-of-truth + pipeline | COMPLETE | `veda-postgres` `:5433`; pipeline run `20261227_211645` 56/56; classification v5; sector rotation 27/27 |
+| Multi-account brokers + Portfolio | COMPLETE | 8 MCP + 3 Open API providers; live Dhan PD/SKHUF + HDFC Sky MAIN; Dashboard/books/unified holdings/F&O card |
+| Global Brokers (Delta Exchange) | COMPLETE (connect flow + signed read-only API) | Settings  **GLOBAL BROKERS** section (extensible for future foreign brokers); Delta Exchange India via official REST API (`api.india.delta.exchange`, HMAC-SHA256 read-only GETs: wallet balances, margined positions; no order endpoints), encrypted credentials, provider fabric manifest; user API key required (Delta hosted MCP app registration is separate/allowlisted) |
+| Live market data + Data Control | COMPLETE | 1s NSE marquee with NSE MCP fallback; persisted Data Control run history + artifact fallback |
+| Trade Desk playbook + live price | COMPLETE (PAPER ONLY) | `/trade-desk`, `/api/futures-playbook`; NSE MCP `/quotes` with green live / red closed dot; scores UNCALIBRATED |
+| Paper Book | COMPLETE (PAPER ONLY) | Lifecycle, MTM/R/MFE/MAE, costs, guards, EOD journal, UI actions; **intraday confirmation gate** (5m ORB + VWAP + RVOL >=1.5x; fail-closed missing bars; snapshot persisted) complete 2026-12-29; live smoke verified |
+| Replay & Validation Pack | COMPLETE (full store + replay run) | Backfill completed 29 Dec 19:21 IST + manual `&` recovery: **218/218 F&O symbols, 993,011 5m bars, 217 symbols at 63 sessions (ICICILIFE 46)**, 26 MB, `failed=0`; **full 218-symbol replay (63 sessions, 93 calendar days, equity_proxy)**: 3,023 trades, 997W/2,026L, 32.98% win, total **-191.398R**, expectancy **-0.063R**, PF 0.85, max DD 197.012R, net **-₹1,080,093.99** with actual F&O lot sizes (1 lot/trade; qty_mode `actual_fno_contract_lot_size_1_lot`, 218/218 mapped; exits: 410 T2_HIT, 253 STOPPED, 556 SQUARE_OFF, 1,804 VWAP exits) -> **negative expectancy; strategy NOT validated, no live orders** |
+| Real intraday futures validation | PARTIAL / BLOCKED FOR FUTURES | Cash-equity proxy bars ingested via HDFC Sky (63 sessions, 218 symbols); still need actual futures contract bars + OI and a redesigned/calibrated strategy; no Yahoo/yfinance quote fallback |
+| Paper-trading calibration | PENDING | 4-8 weeks paper trading + broker-verify costs/margin before live orders; intraday confirmation gate (5m ORB + VWAP + RVOL) is complete |
+| Old rsi-cross archive cleanup | COMPLETE | 2.66 GB freed on `D:`; 0 files remain; only empty locked folder shell + 3 tiny `C:` shortcuts |
+| Backlog (brokers/data/fundamentals) | PENDING | Non-Dhan live verification, full-universe backfill, PG migration of raw bhavcopy/adjusted equity, financial-sector ROCE/OPM, no-news state, F2 concall ~4k, sector deadband/FPI proxy, known test caveats |
+
+### Data, Database & Pipeline
+
+- **PostgreSQL source of truth (Phases 1/2 complete):** governed DB layer runs on
+  `veda-postgres` at `127.0.0.1:5433`. The project does not touch the unrelated
+  PostgreSQL on port `5432`. `data/NSE/bhavcopy/**` and
+  `data/NSE/adjusted_equity/**` remain file-backed raw stores.
+- **Pipeline run `20261227_211645`:** 56/56 stages completed `DONE`. KU/Gann,
+  DataLoader, report v2 and stock-page fixes are in place.
+- **Classification v5:** `data/reference/company_classification_v5.csv` is the
+  canonical classification (3,119 rows). The 816 `OTHER` bucket was resolved as
+  446 stocks + 370 ETFs; ETF registry added and `sector_capital_flow_engine.py`
+  v5 excludes ETFs from stock flow attribution. Evidence:
+  `docs/audits/OTHER_BUCKET_816_SCREENER_VALIDATION_2026-12-28.md`.
+- **Sector rotation:** fixed to exclude `sanity/*_sanity.csv`; 27/27 sectors
+  restored and relative-performance axis anchored. Lifecycle grouping remains
+  intentional: `EARLY_ROTATION -> STRONG_ACCUMULATION -> PRICE_LED -> NEUTRAL ->
+  DISTRIBUTION`.
+- **Participant/regime refresh (2026-12-28):** NSE 2026-12-28 F&O participant data refreshed after the 18:00 run; flow/intelligence + sector flow/score/rotation + bull-run recomputed. Latest strip: NEUTRAL, Smart Money +1.19, FII Conv 50%, DII Conv 35%, Retail +38.62, data date 2026-12-28; `/api/market/regime` exposes DII/Retail fields and RegimeBanner shows DII, Retail and data date.
+- **REIT/InvIT price history:** `HISTORY_SERIES = {"EQ", "RR", "IV"}` retained by
+  acquisition and `stock_history_builder`; backfilled 2026 raw/adjusted bhavcopy
+  (252 sessions) and 19 trust parquet histories. Dhan's six REIT holdings now
+  have live LTP/value/P&L.
+- **REIT/InvIT intelligence:** technical, key levels, price momentum, bull-run,
+  ML feature matrix and `ml_scores_combined.csv` include RR/IV using v5
+  classification; portfolio and sync overlays prefer combined ML scores with
+  sector fallback; stock API publishes `cmp_close_inr`.
+
+### Broker Integration & Portfolio
+
+- **All broker providers now support multiple accounts:** 8 official read-only
+  MCP providers (Dhan, Zerodha Kite, HDFC Sky, Groww, Upstox, INDmoney, Kotak
+  Neo, Motilal Oswal) + 3 official read-only Open API providers (Angel One
+  SmartAPI, ICICI Securities Breeze, Paytm Money). SBIcap Securities remains
+  CSV-import only. No community wrappers and no order/execution tools.
+- **Account model:** immutable `account_key` (`provider` for primary/legacy,
+  `provider-<SHORTCODE>` for additional accounts), mutable `short_code` (2-6
+  uppercase letters/numbers, unique per broker) and optional `label`.
+  Primary accounts retain provider-key compatibility.
+- **Account-keyed operations:** per-account auth tokens, per-account reauth,
+  account status + active account, snapshots
+  (`broker_holdings_<account_key>.csv` / `broker_positions_<account_key>.csv`),
+  sync result rows with `provider`/`account_key`/`short_code`, and
+  `PATCH/DELETE /api/broker/accounts/{account_key}` for both MCP and API stores.
+- **Additional-account UX:** Settings requires initials for new accounts, shows
+  connected accounts with Rename/Reconnect/Disconnect, and presents an
+  Incognito/Private-window warning plus copyable login link instead of
+  auto-opening a normal browser. Pending login retries reuse the pending attempt
+  and issue a fresh link; duplicate initials are blocked only after commit.
+- **Portfolio:** Portfolio opens on a Dashboard tab with independent broker
+  gizmos ordered by connection sequence. Each account has its own book tab.
+  The primary Ledger tab was retired; manual ledger/CSV import remains reachable
+  from Dashboard via `Open manual ledger` as an optional fallback.
+- **Uniform holdings view:** one holdings/MTF table with `Product` (`Cash` /
+  `MTF`), MTF rows deduplicated, MTF-only rows appended, non-MTF open positions
+  in a separate `F&O POSITIONS` card. Headers are sortable and include `Long SL`,
+  `Target 1`, `Target 2` from `key_levels.csv`.
+- **Live verified accounts (2026-12-28):** Dhan `PD` 184 holdings, Dhan `SKHUF`
+  42 holdings, HDFC Sky `MAIN` 83 holdings / 27 MTF. Portfolio 3 books served in
+  ~4-5 s; HDFC normalization exposes 56 Cash + 27 MTF.
+
+### GUI, Admin & Auth
+
+- **Settings hub:** sectioned layout with overview rail and left navigation:
+  INTEGRATIONS (Broker Integration, Market Data Providers, AI Provider Chain),
+  PLATFORM (Platform & Session, Data & Notes), ADMINISTRATION (Admin Console for
+  admins/local mode).
+- **Admin Console:** `/admin` rebuilt in the compact dark template with overview
+  strip, grouped sidebar and themed Users, API Keys, Auth Config, Veda Access,
+  My Password, Research and Empirical Cases panels.
+- **Research & Empirical:** Research Control Centre and Empirical Case Intake
+  rebuilt with template cards, compact metrics, sub-tab strips, grouped case
+  intake form, staged bulk upload previews and dark tables.
+- **Broker logos:** local assets in `frontend/public/broker-logos/` and
+  `BrokerLogo` component with fallback; shown in Portfolio, Broker and Settings.
+- **Login screen & action:** LoginPage matches the RSI Cross split desk-paper
+  design using copied Instrument Sans / IBM Plex Mono fonts, with show/hide
+  password toggle. The icon-only login action sits in the topmost regime line
+  at the far right, directly above the Veda button, using transparent animated
+  3D avatar `public/icons/user-3d-motion.svg` (26x26, wave gradient, hover
+  zoom-in).
+- **Auth behaviour:** auth remains disabled by default in local config.
+  `AuthGate` preserves a locally stored login session while enforcement is
+  disabled, and `LoginPage` lets an existing local account sign in to switch
+  roles/preview admin; production auth semantics are unchanged.
+- **Select theming fix:** global dark `color-scheme` + option colors remove
+  white-on-white native option text that was visible only on hover.
+- **Live index marquee (2026-12-29):** `IndicesTicker` replaces static 30D returns
+  with live NSE index level + intraday change during market hours (Mon-Fri
+  09:15-15:30 IST). `backend/services/live_indices.py` serves `GET /api/market/indices`
+  from NSE public `allIndices` (one persistent-session request for all 13 indices,
+  cache-busted with `_=<ms>` + `no-cache` headers because bare keep-alive reused a
+  stale snapshot) with NSE MCP `cm_get_index_quote` fallback, background refresh
+  (NSE cold handshake ~17-20s; keep-alive ~0.4-0.5s measured; refresh wait 0.8s),
+  **1s cache**, 10s failure backoff, 10-min stale window, timestamp-date holiday guard
+  (5-min negative cache), and 30D `index_momentum` fallback outside hours/on outage.
+  Response adds `mode`, `market_open`, `source`, `as_of`, `fetched_at_ist`, `stale`,
+  `fallback`, `refresh_seconds` (**1**), `warnings`; per-item live fields are additive.
+  Frontend polls **1s** while open (also in background), 5 min otherwise; only the
+  header shows `NSE LIVE`/`STALE`/`30D` (per-symbol tags removed), tooltips carry quote
+  details; shared IST helpers live in `frontend/src/utils/marketHours.ts`. Values
+  verified moving across ~1s polls (NIFTY 50 25,201.95 -> 25,203.85 -> 25,202.25 ->
+  25,202.00). NSE Live remains source; broker index quote mapping is not wired because
+  existing broker `LIVE_LTP`/`LIVE_QUOTE` contracts are documented-unvalidated with no
+  uniform 13-index symbol map.
+- **Verification at last update (2026-12-29):** `npx tsc -b` clean, `vite build`
+  passed; `tests/test_live_indices_marquee.py` 9 passed; combined RSI Cross/freshness
+  run 41 passed with the known pre-existing date-fixture failure; frontend
+  IndicesTicker 4 + RsiCrossWorkspace 4 passed. Earlier 2026-12-28 suites:
+  Settings/Portfolio/Broker 25, Admin 2, Research/Empirical 5, Auth/Route 21,
+  broker suites incl. `test_dhan_multi_account.py` (4 passed).
+- **Data Control last-run history (2026-12-29):** `GET /api/data/runs` returns
+  persisted per-engine `last_run` / `last_success` / `history` from
+  `data/cache/data_ops_run_history.json` (atomic writes; recorded before SSE terminal
+  for done/failed/stopped, failure preserves previous success) with artifact-mtime
+  fallback (`source: "artifact"`, shown with `file artifact` sub-label). Backfill rows
+  show `Last successful run · <date>`, duration, records/coverage, and a `Latest attempt
+  failed` warning; never-run rows show `Never run · no data record`. `/data/status`
+  metadata scan optimized (raw row count + local CSV date scan bypassing PG bridge;
+  added `extended_financials` entry; `fetchDataStatus` timeout 60s).
+- **Backend restart + live activation (2026-12-29):** old backend and old-code results
+  backfill were stopped cleanly via `/api/data/kill`; backend restarted 12:34 IST, then
+  13:05 IST for cache-busting/fast TTL, then 13:25 IST for the 1s refresh clamp fix
+  (PID 33688 at that milestone; current backend PID 12316, 20:00 IST). `/api/market/indices` serves live (`mode=live`,
+  source `nse_all_indices`, `refresh_seconds: 1`, request latency 0.04-0.53s warm);
+  `/api/data/runs` returns all 8 engines with past artifact dates (28 Dec 2026) plus
+  recorded stopped runs; `/api/data/status` returns 13 acquisition + 19 intelligence
+  modules in 0.4s cached. `results_acquisition_full` is running under checkpoint/resume
+  code (resumes saved window checkpoints; prior runs recorded as stopped with
+  last_success preserved).
+- **Verification (2026-12-29):** `tests/test_data_ops_run_history.py` 3 + `test_data_ops_progress.py`
+  7 passed; `DataControlPage.test.tsx` 7 passed; `npx tsc -b` clean; `vite build`
+  passed.
+
+### Trade Decision Layer (2026-12-29)
+
+- **Today's Futures Playbook (Phase 1, paper-only):** `GET /api/futures-playbook`
+  + `/trade-desk` (`Trade Desk` nav) renders bounded LONG and SHORT stock-futures
+  plans from EOD technicals, key levels, F&O OI, sector rotation, participant
+  regime and latest F&O bhavcopy lot sizes (224 contract IDs matched). Each plan
+  includes setup, trigger/entry zone, structural/ATR stop, T1 1.5R / T2 2.5R,
+  risk-budget sizing (`lots`/`qty`/1-lot risk/max loss), rationale, invalidation,
+  paper-only flag and explicit `NO TRADE`. Scores are **UNCALIBRATED screening
+  heuristics** (not win probabilities); stale F&O snapshot warning (2026-12-24 vs
+  technical 2026-12-28) down-weights OI 50%; margin not estimated. Live output:
+  224 scanned / 218 eligible, 91 long + 159 short scored; top longs ACUTAAS,
+  INDUSINDBK, ATHERENERG; top shorts VEDL, GODREJCP, HAVELLS; default ₹10L/0.5%
+  risk budget leaves only VEDL tradable at 1 lot, other plans transparently show
+  "1 lot risk exceeds budget".
+- **Trade Desk live price (2026-12-29, NSE MCP + status dot):** every playbook
+  plan card shows a **Live price** metric first sourced from NSE MCP `cm-market`
+  (`engines/rsi_cross/nse_mcp.py` + `backend/services/nse_stock_quotes.py`);
+  the verbose source/trigger/% text was removed. Only a glowing green dot marks
+  a live current-session NSE MCP quote, and a red dot marks market closed
+  (outside 09:15–15:30 IST or weekday holiday). `/api/futures-playbook/quotes`
+  returns `market_open`, per-symbol `live`/`quote_date`/`quote_time`/`stale`;
+  background cold refresh keeps the endpoint fast; EOD fallback remains data-only
+  `eod_close`. Footer label is `EOD close`; quotes poll every 10s. Verified
+  15:35 IST: ACUTAAS ₹4486.00, RELIANCE ₹1217.00, VEDL ₹222.80 (`nse_mcp`,
+  `market_open=false` after 15:30); backend PID 12472 at that verification
+  (superseded by current PID 12316, see below).
+- **Paper Book (2026-12-29):** `backend/services/playbook_paper_book.py` persists
+  paper trades in `data/execution/playbook_paper_trades.json` with lifecycle
+  `ARMED -> OPEN -> T1_HIT -> T2_HIT / STOPPED / SQUARE_OFF / MANUAL_CLOSED /
+  CANCELLED / EXPIRED`. Routes: `GET /api/futures-playbook/paper`,
+  `POST .../paper/trades`, `POST .../paper/mark`, `POST .../paper/trades/{id}/close`,
+  `POST .../paper/trades/{id}/cancel`. Trade Desk shows Paper Trade on tradable
+  plans (disabled otherwise with reason) and a Paper Book panel with summary tiles,
+  open/armed table (MTM P&L/R, last price/source, Close/Cancel), closed table and
+  Refresh prices. NSE MCP live quotes with labelled EOD-close fallback. Paper book is
+  separate from live broker positions in Portfolio. Live smoke: VEDL SHORT armed at
+  ₹221.54, qty 1150, risk ₹4,634.50 → marked ₹220.00 +₹1,771 / +0.382R → manual
+  close; test record removed.
+- **Replay & Validation Pack (2026-12-29):** paper costs (`paper_costs.py`:
+  slippage/brokerage/STT/exchange/SEBI/stamp/GST; net `realized_pnl`/`realized_r`,
+  `costs_inr`, `total_costs_inr`), risk guards (`max 5 trades/day`, `max 5 open`,
+  `max ₹25,000 open risk`, `max -₹10,000 daily loss kill switch`, `13:00 IST entry
+  cutoff`), EOD journal (`playbook_paper_journal.json`,
+  `GET/POST /api/futures-playbook/paper/journal[/snapshot]`, Save EOD journal
+  button), intraday bar store (`engines/backtest/intraday_store.py`:
+  `data/intraday/futures/<SYMBOL>/<interval>.parquet`, upsert/coverage/derived
+  rel_volume), broker-MCP ingest (`backend/services/intraday_ingest.py`,
+  `POST /replay/ingest`, currently `equity_proxy`), and replay harness
+  (`backend/services/playbook_replay.py`, `GET/POST /replay`,
+  `playbook_replay_last.json`, REPLAY / BACKTEST LAB panel). Replay maps trades
+  to Paper Book statuses without touching live paper book. Broker connected on
+  2026-12-29: HDFC Sky MCP (`hdfc-sky`) serves 5m intraday; ingested VEDL +
+  current 6 playbook symbols then 25 top-turnover stock-futures symbols = **31
+  symbols, 11,625 bars, 5 sessions (22-29 Dec, source `broker_mcp:hdfc-sky:equity_proxy`)**.
+  First 31-symbol/5-session replay (default vwap_exit, qty 100, slippage 3 bps,
+  fee 5 bps): 35 trades, 12W/23L, 34.29% win, +0.373R total, +0.011R expectancy,
+  PF 1.03, max drawdown 6.755R, net ₹9,877.75 (weak).
+- **Full 218-symbol, 63-session 5m replay (2026-09-28..2026-12-29, equity_proxy):**
+  backfill completed 218/218 (993,011 bars, 26 MB; M&M/GVT&D recovered via encoded
+  `&`; ICICILIFE 46 sessions from recent listing). Default ORB+VWAP config:
+  **3,023 trades, 997 wins / 2,026 losses, 32.98% win rate, -191.398R total,
+  -0.063R expectancy, PF 0.85, max drawdown 197.012R, net -₹1,080,093.99** (actual F&O contract lot size per trade; old fixed qty 100 proxy -₹783,197.90 invalid)
+  (410 T2_HIT, 253 STOPPED, 556 SQUARE_OFF, 1,804 VWAP/MANUAL_CLOSED; 1,609 long
+  /1,414 short). **Result is negative/invalidated for live use**; needs strategy
+  redesign/calibration on actual futures bars + OI before any paper/live rollout.
+  Tests on 2026-12-29: `test_playbook_confirmation.py` 5 + paper/playbook/replay
+  suite passed (21 passed); backend PID 12316 after 20:00 IST restart (results
+  backfill resumed; paper guards `require_intraday_confirmation=true` live).
+  Tests: backend 25 passed (paper 10 + playbook 4 + replay 5 + backtester 6),
+  frontend 9 passed.
+- **Intraday futures backtest foundation (Phase 2):**
+  `engines/backtest/intraday_futures_backtest.py` implements event-driven ORB+VWAP
+  (15m OR, VWAP filter, relative-volume gate, next-bar entry, stop-first same-bar
+  conservatism, OR-mid stop, target R, VWAP exit, 15:15 square-off, slippage/fees,
+  long/short, expectancy/PF/max drawdown). Tested with deterministic synthetic
+  bars (6 tests); real historical 1m/5m futures bars + OI are not in local storage
+  yet (next step: connected broker intraday provider or dedicated futures feed;
+  no Yahoo/yfinance quote fallback is used).
+- **Backend restart:** 29 Dec 20:00 IST, PID 12316 on `:8001`; `/api/futures-playbook`
+  paper guards include `require_intraday_confirmation=true` and `/replay` coverage
+  optimized with mtime cache; `results_acquisition_full` resumed from checkpoint
+  windows; frontend build passed (`vite build`); `/replay` returns 218-symbol
+  coverage + last replay (3,023 trades / -191.398R).
+- **Disk cleanup (2026-12-29):** old standalone `D:\Projects\rsi-cross` archive
+  deleted after native RSI Cross parity; all 19,546 files removed and **2.66 GB
+  freed** on `D:` (free 10.78 GB -> 13.43 GB). The empty 0-byte folder shell remains
+  locked by a running process handle (no project data); 3 Windows Recent shortcuts
+  (~2 KB total) remain on `C:` and are optional cleanup. No runtime/data dependency
+  on the old repo exists; `engines/rsi_cross/` and `data/rsi_cross/` are authoritative.
+
+### Pending Jobs / Open Follow-ups (as of 2026-12-29)
+
+- [ ] Ingest real historical 5m/1m **futures contract** bars + OI (current HDFC Sky
+      ingest returns cash-equity `equity_proxy` bars only; 31 symbols seeded, 5
+      sessions) and extend history beyond 5 sessions; run ORB+VWAP, VWAP-pullback,
+      OI build-up and relative-strength pair walk-forward backtests across the full
+      F&O universe; first 31-symbol replay is weak/inconclusive (+0.011R expectancy),
+      so publish only validated setups.
+- [ ] **Strategy redesign/calibration required:** full 218-symbol/63-session replay
+      was negative (-0.063R expectancy, PF 0.85, -191.4R); do NOT paper-trade/live-wire
+      current ORB+VWAP defaults. Recalibrate on actual futures bars + OI, test
+      VWAP-pullback/OI/relative-strength variants, require positive out-of-sample
+      walk-forward before resuming 4-8 week paper-trading calibration.
+- [x] Backfill complete 218/218 (5m, 93 calendar days, 993,011 bars) with resumable
+      script; M&M and GVT&D recovered via `&` URL-encoding fix.
+- [x] Intraday confirmation gate (5m ORB breakout + VWAP side + RVOL >= 1.5x)
+      wired before `ARMED -> OPEN`; blocked/missing-data trades stay ARMED with
+      persisted `confirmation` snapshot (`DATA_UNAVAILABLE`/`INSUFFICIENT_BARS`/
+      `BLOCKED`/`CONFIRMED`).
+- [ ] Broker-verify the cost model assumptions and margin/futures contract mapping;
+      margin is currently not estimated in playbook sizing.
+- [ ] Known test caveats: `test_market_freshness_contract.py` date-fixture failure;
+      `test_api_contract_baseline.py` snapshot stale (177 vs 211 endpoints).
+- [ ] Optional cleanup: remove 3 old `rsi-cross` Recent shortcuts on `C:` and the
+      empty locked `D:\Projects\rsi-cross` folder shell once its handle is released.
+- [ ] Commit the accumulated uncommitted work (user-managed Git) while preserving
+      unrelated dirty files.
+
+- [ ] Live multi-account verification for non-Dhan MCP/API brokers (requires
+      owner credentials/Incognito login); Dhan two-account and HDFC Sky single
+      account are live-verified.
+- [ ] Optional trading client-ID capture where provider APIs expose it; Dhan and
+      HDFC MCP read tools do not expose client IDs.
+- [ ] Full-universe and older-history backfill beyond current coverage.
+- [ ] Financial-sector ROCE/OPM null policy.
+- [ ] Explicit no-news state in stock/news surfaces.
+- [ ] F2 concall backlog (~4k pending).
+- [ ] Audit-harness insights false-positive / P/E basis note.
+- [ ] Sector page: 21/27 NEUTRAL under +/-15 deadband (2026-12-28 refresh: 4 early
+      rotation, 1 price led, 1 distribution); FII flow is market-level turnover-weighted
+      proxy; composite renormalises missing FPI (15/27 matched).
+- [ ] Migrate remaining file-backed `data/NSE/bhavcopy/**` and
+      `data/NSE/adjusted_equity/**` stores into the governed PostgreSQL layer.
+- [ ] ICICI Breeze stock-code -> NSE symbol mapping via security master.
+- [ ] Groww local OAuth callback relay assumes backend and browser on same host.
+- [x] Portfolio risk endpoints verified live 2026-12-28 (`/api/risk/portfolio`,
+      `/api/risk/factors`, `/api/risk/stress`, `/api/risk/simulate` all 200).
+- [ ] SBIcap Securities remains CSV-import only until official API/MCP exists.
+
+
+## QUANTITATIVE-PHASE2-MULTI-FACTOR-RISK-STRESS-ENGINE-001 - 2026-08-27
+
+The stateless Phase 2 multi-factor risk and stress calculation library is
+implemented at `engines/risk/multi_factor_risk_engine.py`. It consumes local
+pandas return/price DataFrames and named factor shock mappings, estimates
+multivariate OLS factor exposures, sample factor covariance, diagonal specific
+risk, total covariance, portfolio variance, MCAR, historical factor-shock
+The initial five focused tests passed. The 2026-09-03 remediation expanded
+validation to 16 tests, and the subsequent migration-gate/API-gate work expanded
+focused validation to 23 tests with Python 3.11 compilation checks green. A
+compatibility adapter, safe risk-mode resolver, reconciliation helpers, and
+fail-closed API gate now exist. Existing batch risk engines were not replaced;
+their active factor/stress row-processing paths were refactored without changing
+their runtime output contracts. No market-data refresh, frontend, broker execution, portfolio
+state, prediction, ML, RAG, or runtime provider contract changed. Evidence is
+in `docs/current-state/quantitative-phase2-multi-factor-risk-stress-engine-001/`.
+
+The 2026-09-03 remediation pass added covariance validity guards, standardized
+active-weight MCAR derivation, explicit intercept handling, multi-day Monte
+Carlo with Expected Shortfall, correlated specific-risk simulation, and removed
+row iteration from the active legacy factor/stress engines. The new seam remains
+library-validated but is not yet runtime-authoritative; API/scheduler migration
+is blocked on cross-engine reconciliation and controlled route migration.
+
+## QUANTITATIVE-PHASE3-PHASE4-VECTORIZED-MODULES-001 - 2026-08-26
+
+The Phase 3/4 quantitative library increment is implemented as pure,
+vectorized Python modules over local pandas DataFrames and broker mapping
+inputs. Enhanced EMA RRG, NumPy-broadcasted Max Pain, Piotroski F-Score, and
+Altman Emerging Market Z-Score modules are available under
+`engines/analytics/` and `engines/fundamentals/`. The implementation avoids
+DataFrame row iteration, uses forward-fill only for time-series continuity,
+preserves invalid fundamental records as `Unknown`, aggregates duplicate option
+strikes, and retains negative equity as a valid distress signal. Focused
+validation is green: 4 tests passed and all changed Python files compile under
+Python 3.11. This is a calculation-library increment only; no data refresh,
+API route, frontend, broker execution, portfolio, prediction, ML, RAG, or
+runtime provider contract changed. Evidence is in
+`docs/current-state/quantitative-phase3-phase4-vectorized-modules-001/`.
 
 ## VEDA-MARKET-INTRADAY-DATA-FOUNDATION-001 — 2026-08-22
 

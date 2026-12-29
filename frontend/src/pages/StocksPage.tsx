@@ -8,17 +8,11 @@
  */
 
 import {
-  useEffect, useRef, useState, useCallback,
-  Component, type ReactNode,
+  useEffect, useState, useCallback,
+  type ReactNode,
 } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  createChart, ColorType, CandlestickSeries, HistogramSeries,
-  createSeriesMarkers,
-  type IChartApi, type ISeriesApi, type CandlestickData,
-  type HistogramData, type ISeriesMarkersPluginApi, type SeriesMarker, type Time,
-} from 'lightweight-charts'
 import {
   api, fetchStockDetail, fetchStockAnnouncements, fetchStockCorpActions,
   fetchAnnouncementSummary, fetchNewsArticleSummary,
@@ -29,6 +23,9 @@ import { CapFlowBadge } from '../components/platform/CapFlowBadge'
 import { TradeIntelligenceCard } from '../components/platform/TradeIntelligenceCard'
 import { AstroSignalCard, type AstroSignal } from '../components/platform/AstroSignalCard'
 import { KundliCard } from '../components/platform/KundliCard'
+import {
+  SharedPriceChart, fetchChartOhlcv, type TF,
+} from '../components/platform/SharedPriceChart'
 import { T, FS, FW, CARD_HDR, FIELD_LBL } from '../styles/tokens'
 import { useMobile } from '../hooks/useMobile'
 
@@ -63,8 +60,6 @@ const CARD_HEADER: React.CSSProperties = {
 
 // ─── Chart types & constants ──────────────────────────────────────────────────
 
-type Bar = { time: string | number; open: number; high: number; low: number; close: number; volume: number }
-type OhlcvResponse = { bars: Bar[]; count: number; from: string | number | null; to: string | number | null }
 type ChartSignal = {
   symbol?: string; sector?: string; label?: string; bull_run_score?: number
   price_score?: number; sector_flow_score?: number; deal_score?: number; corporate_score?: number
@@ -77,32 +72,15 @@ type ChartSignal = {
 }
 type SymbolHit = { SYMBOL: string; COMPANY_NAME: string }
 
-type TF = '5M' | '15M' | '1H' | '1D' | '1W' | '1M' | '3M'
-const INTRADAY = new Set<TF>(['5M', '15M', '1H'])
-const TF_DAILY: TF[] = ['1D', '1W', '1M', '3M']
-const TF_INTRA: TF[] = ['5M', '15M', '1H']
-const DEFAULT_BARS: Record<TF, number> = { '5M': 200, '15M': 200, '1H': 180, '1D': 180, '1W': 52, '1M': 24, '3M': 16 }
-
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
-const fetchOhlcv   = (sym: string, tf: TF) =>
-  api.get<OhlcvResponse>('/charts/ohlcv', { params: { symbol: sym, timeframe: tf } }).then(r => r.data)
 const fetchCSignal = (sym: string) =>
   api.get<ChartSignal>('/charts/signals', { params: { symbol: sym } }).then(r => r.data)
 const fetchAC      = (q: string) =>
   api.get<{ symbols: SymbolHit[] }>('/charts/symbols', { params: { q } }).then(r => r.data)
 
 // ─── Pure helpers ─────────────────────────────────────────────────────────────
-
-function toPeriodStart(dateStr: string, tf: TF): string {
-  if (tf === '1D' || INTRADAY.has(tf)) return dateStr
-  const d = new Date(dateStr + 'T00:00:00Z')
-  if (tf === '1W') { const o = d.getUTCDay() === 0 ? 6 : d.getUTCDay() - 1; d.setUTCDate(d.getUTCDate() - o) }
-  else if (tf === '1M') d.setUTCDate(1)
-  else if (tf === '3M') d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3, 1)
-  return d.toISOString().slice(0, 10)
-}
 
 function crFmt(v: number): string {
   if (v >= 1e5) return `${(v / 1e5).toFixed(1)}L Cr`
@@ -118,13 +96,6 @@ function pct(v: number | null | undefined): string {
 function scoreC(v: number | null | undefined): string {
   if (v == null) return P.dim
   return v >= 65 ? P.green : v >= 42 ? P.amber : P.red
-}
-
-function fmtOhlcTime(t: string | number | null | undefined): string {
-  if (t == null) return ''
-  if (typeof t === 'number')
-    return new Date(t * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })
-  return t
 }
 
 // ─── Small reusable components ────────────────────────────────────────────────
@@ -175,23 +146,6 @@ function Chip({ label, color, size = 10 }: { label: string; color: string; size?
       background: color + '20', color, border: `1px solid ${color}40`, letterSpacing: 0.4,
     }}>{label}</span>
   )
-}
-
-// ─── Chart error boundary ─────────────────────────────────────────────────────
-
-class ChartBoundary extends Component<{ children: ReactNode }, { err: string | null }> {
-  constructor(p: { children: ReactNode }) { super(p); this.state = { err: null } }
-  static getDerivedStateFromError(e: unknown) { return { err: e instanceof Error ? e.message : String(e) } }
-  render() {
-    if (this.state.err) return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 12, color: P.red }}>
-        <span style={{ fontWeight: 700 }}>Chart Error</span>
-        <span style={{ color: P.sub, fontSize: 11 }}>{this.state.err}</span>
-        <button onClick={() => this.setState({ err: null })} style={{ padding: '4px 14px', border: `1px solid ${P.red}`, background: 'transparent', color: P.red, cursor: 'pointer', borderRadius: 4 }}>Retry</button>
-      </div>
-    )
-    return this.props.children
-  }
 }
 
 // ─── Search prompt (no symbol state) ─────────────────────────────────────────
@@ -1122,22 +1076,6 @@ export function StocksPage() {
   const [input, setInput]   = useState(urlSym?.toUpperCase() ?? '')
   const [showDrop, setShowDrop] = useState(false)
   const [acQ, setAcQ]       = useState('')
-  const [chartErr, setChartErr] = useState<string | null>(null)
-  const [chartKey, setChartKey] = useState(0)   // increments each time chart is (re)created
-  const [snapFlash, setSnapFlash] = useState(false)
-  const [hoverBar, setHoverBar] = useState<{ time: Time; open: number; high: number; low: number; close: number; volume: number } | null>(null)
-
-  const chartDiv  = useRef<HTMLDivElement>(null)
-  const chartApi  = useRef<IChartApi | null>(null)
-  const candleRef = useRef<ISeriesApi<'Candlestick', Time> | null>(null)
-  const volRef    = useRef<ISeriesApi<'Histogram', Time> | null>(null)
-  const markerRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
-  const barCount  = useRef(0)
-  // Render-phase snapshot refs — updated every render so chart init can read
-  // the current ohlcv/tf WITHOUT waiting for the data effect to fire again.
-  // This is the correct fix for StrictMode's double-invoke blank chart bug.
-  const latestOhlcvRef = useRef<OhlcvResponse | undefined>(undefined)
-  const latestTfRef    = useRef<TF>('1D')
 
   // Sync when navigating from Watchlist (/stocks/:symbol)
   useEffect(() => {
@@ -1156,7 +1094,7 @@ export function StocksPage() {
 
   const { data: ohlcv, isLoading: chartLoading, isError: chartFailed, error: chartErrObj } = useQuery({
     queryKey: ['stocks-ohlcv', symbol, tf],
-    queryFn: () => fetchOhlcv(symbol, tf),
+    queryFn: () => fetchChartOhlcv(symbol, tf),
     enabled: !!symbol,
     staleTime: 5 * 60_000, retry: 1,
   })
@@ -1181,177 +1119,6 @@ export function StocksPage() {
     enabled: !!symbol,
     staleTime: 10 * 60_000,
   })
-
-  // ── Chart lifecycle ───────────────────────────────────────────────────────
-
-  // Chart init re-runs when symbol changes.
-  // React Router v6 reuses this component instance when navigating from /stocks
-  // (no symbol) to /stocks/:symbol, so [] would only run once with chartDiv=null.
-  // Adding symbol as a dep ensures chart is created the moment the full view mounts.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!chartDiv.current || !symbol) return
-    setChartErr(null)
-    let chart: IChartApi | null = null
-    try {
-      chart = createChart(chartDiv.current, {
-        autoSize: true,
-        layout: { background: { type: ColorType.Solid, color: P.bg }, textColor: P.sub, fontSize: 10, fontFamily: 'monospace' },
-        grid: { vertLines: { color: P.border }, horzLines: { color: P.border } },
-        crosshair: { vertLine: { labelBackgroundColor: P.cell }, horzLine: { labelBackgroundColor: P.cell } },
-        rightPriceScale: { borderColor: P.border },
-        timeScale: { borderColor: P.border, timeVisible: false, secondsVisible: false },
-        handleScroll: true, handleScale: true,
-      })
-      const candles = chart.addSeries(CandlestickSeries, {
-        upColor: P.green, downColor: P.red, borderVisible: false, wickUpColor: P.green, wickDownColor: P.red,
-        // lightweight-charts draws a permanent dashed line at the last close
-        // by default (priceLineVisible: true) -- it never moves with the
-        // cursor and was being mistaken for a frozen crosshair. The actual
-        // crosshair (which does track the cursor) is a separate, built-in
-        // feature that renders regardless of this setting.
-        priceLineVisible: false,
-      })
-      const vol = chart.addSeries(HistogramSeries, {
-        priceScaleId: 'vol',
-        // Bars stay -- only the right-side "last value" badge and the
-        // dashed last-value line are redundant with the OHLCV footer.
-        lastValueVisible: false,
-        priceLineVisible: false,
-      })
-      vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-      markerRef.current = createSeriesMarkers(candles)
-      chartApi.current = chart; candleRef.current = candles; volRef.current = vol
-      setChartKey(k => k + 1)
-
-      // Drive the OHLCV footer from whatever bar is under the cursor,
-      // instead of it always showing the latest bar regardless of hover.
-      chart.subscribeCrosshairMove(param => {
-        if (!param.time) { setHoverBar(null); return }
-        const cs = param.seriesData.get(candles) as CandlestickData<Time> | undefined
-        const vs = param.seriesData.get(vol) as HistogramData<Time> | undefined
-        if (!cs) { setHoverBar(null); return }
-        setHoverBar({
-          time: param.time as Time,
-          open: cs.open, high: cs.high, low: cs.low, close: cs.close,
-          volume: vs?.value ?? 0,
-        })
-      })
-
-      // Apply data immediately if already in cache — this is the critical path.
-      // The data effect [ohlcv, tf, chartKey] may not re-fire if the deps haven't
-      // changed (StrictMode recreates the chart but ohlcv/tf are the same object).
-      // Reading latestOhlcvRef (set synchronously during render) is always current.
-      const snap = latestOhlcvRef.current
-      if (snap?.bars?.length) {
-        const tfNow = latestTfRef.current
-        const cs = snap.bars.map(b => ({
-          time: (typeof b.time === 'string' ? toPeriodStart(b.time, tfNow) : b.time) as Time,
-          open: b.open, high: b.high, low: b.low, close: b.close,
-        }))
-        const vs = snap.bars.map(b => ({
-          time: (typeof b.time === 'string' ? toPeriodStart(b.time, tfNow) : b.time) as Time,
-          value: b.volume ?? 0,
-          color: b.close >= b.open ? P.green + '55' : P.red + '55',
-        }))
-        candles.setData(cs); vol.setData(vs)
-        barCount.current = cs.length
-        if (cs.length > 0) chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, cs.length - DEFAULT_BARS[tfNow]), to: cs.length + 3 })
-      }
-    } catch (e) { setChartErr(e instanceof Error ? e.message : String(e)); chart?.remove() }
-    return () => {
-      chartApi.current?.remove()
-      chartApi.current = null
-      candleRef.current = null
-      volRef.current = null
-      markerRef.current = null
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol])
-
-  useEffect(() => {
-    chartApi.current?.applyOptions({ timeScale: { timeVisible: INTRADAY.has(tf), secondsVisible: false } })
-  }, [tf])
-
-  useEffect(() => {
-    if (!ohlcv || !candleRef.current || !volRef.current) return
-    try {
-      const bars = ohlcv.bars
-      const cs: CandlestickData<Time>[] = bars.map(b => ({
-        time: (typeof b.time === 'string' ? toPeriodStart(b.time, tf) : b.time) as Time,
-        open: b.open, high: b.high, low: b.low, close: b.close,
-      }))
-      const vs: HistogramData<Time>[] = bars.map(b => ({
-        time: (typeof b.time === 'string' ? toPeriodStart(b.time, tf) : b.time) as Time,
-        value: b.volume ?? 0,
-        color: b.close >= b.open ? P.green + '55' : P.red + '55',
-      }))
-      candleRef.current.setData(cs); volRef.current.setData(vs)
-      barCount.current = cs.length
-      if (cs.length > 0 && chartApi.current)
-        chartApi.current.timeScale().setVisibleLogicalRange({ from: Math.max(0, cs.length - DEFAULT_BARS[tf]), to: cs.length + 3 })
-    } catch (e) { setChartErr(e instanceof Error ? e.message : String(e)) }
-  }, [ohlcv, tf, chartKey])
-
-  // ── Corporate action markers on chart ─────────────────────────────────────
-  // Renders colored circles below candle bars at the ex-date of each CA event.
-  useEffect(() => {
-    if (!markerRef.current) return
-    if (!corpActions?.actions?.length) {
-      markerRef.current.setMarkers([])
-      return
-    }
-    const CA_MARKER_CFG: Record<string, { color: string; text: string }> = {
-      DIVIDEND: { color: P.amber,  text: 'D' },
-      BONUS:    { color: P.green,  text: 'B' },
-      SPLIT:    { color: P.blue,   text: 'S' },
-      BUYBACK:  { color: P.purple, text: '$' },
-      RIGHTS:   { color: P.teal,   text: 'R' },
-    }
-    try {
-      const markers: SeriesMarker<Time>[] = corpActions.actions
-        .filter(a => CA_MARKER_CFG[a.action_type])
-        .map(a => {
-          const cfg = CA_MARKER_CFG[a.action_type]
-          // For daily/weekly TF, ex_date maps directly to a 'YYYY-MM-DD' time
-          const dateStr = a.ex_date.slice(0, 10)
-          const label = a.action_type === 'DIVIDEND' && a.dividend_rs != null
-            ? `Div ₹${a.dividend_rs}`
-            : a.action_type === 'BONUS' && a.bonus_ratio != null
-            ? `Bonus ${a.bonus_ratio}:1`
-            : a.action_type === 'SPLIT' && a.split_new_fv != null
-            ? `Split FV ${a.split_new_fv}`
-            : cfg.text
-          return {
-            time:     dateStr as Time,
-            position: 'belowBar' as const,
-            color:    cfg.color,
-            shape:    'circle' as const,
-            text:     label,
-            size:     0.8,
-          }
-        })
-        .sort((a, b) => String(a.time).localeCompare(String(b.time)))
-      markerRef.current.setMarkers(markers)
-    } catch { /* markers are cosmetic — ignore failures */ }
-  }, [corpActions, chartKey])
-
-  const resetChart = useCallback(() => {
-    if (!chartApi.current) return
-    chartApi.current.timeScale().setVisibleLogicalRange({ from: Math.max(0, barCount.current - DEFAULT_BARS[tf]), to: barCount.current + 3 })
-  }, [tf])
-
-  const takeSnapshot = useCallback(() => {
-    if (!chartApi.current || !symbol) return
-    try {
-      const canvas = chartApi.current.takeScreenshot()
-      const a = document.createElement('a')
-      a.href = canvas.toDataURL('image/png')
-      a.download = `${symbol.toUpperCase()}-${tf}-${new Date().toISOString().slice(0, 10)}.png`
-      document.body.appendChild(a); a.click(); document.body.removeChild(a)
-      setSnapFlash(true); setTimeout(() => setSnapFlash(false), 800)
-    } catch { /* ignore -- chart not ready */ }
-  }, [symbol, tf])
 
   // ── Symbol selection ──────────────────────────────────────────────────────
 
@@ -1388,11 +1155,6 @@ export function StocksPage() {
     : t?.trend_signal === 'UPTREND' ? P.teal
     : t?.trend_signal === 'CONSOLIDATING' ? P.amber
     : t?.trend_signal ? P.red : P.dim
-
-  // Update render-phase snapshot refs every render (before any early return)
-  // so the chart init effect always has the latest ohlcv/tf values.
-  latestOhlcvRef.current = ohlcv
-  latestTfRef.current    = tf
 
   // ── No-symbol state ───────────────────────────────────────────────────────
 
@@ -1518,106 +1280,21 @@ export function StocksPage() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16 }}>
 
-        {/* ── Full-width chart ─────────────────────────────────────────── */}
-        <div style={{ background: P.panel, border: `1px solid ${P.border}`, borderRadius: 8, overflow: 'hidden' }}>
-
-          {/* Chart toolbar */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: `1px solid ${P.border}`, flexWrap: 'wrap' }}>
-            <span style={{ ...LABEL, marginRight: 4 }}>Chart</span>
-            <div style={{ display: 'flex', gap: 3 }}>
-              {TF_INTRA.map(t_ => (
-                <button key={t_} onClick={() => setTf(t_)} style={{
-                  padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer',
-                  border: `1px solid ${tf === t_ ? P.blue : P.border}`,
-                  background: tf === t_ ? P.blue + '22' : 'transparent',
-                  color: tf === t_ ? P.blue : P.sub, fontWeight: tf === t_ ? 700 : 400,
-                }}>{t_}</button>
-              ))}
-            </div>
-            <div style={{ width: 1, height: 16, background: P.border }} />
-            <div style={{ display: 'flex', gap: 3 }}>
-              {TF_DAILY.map(t_ => (
-                <button key={t_} onClick={() => setTf(t_)} style={{
-                  padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer',
-                  border: `1px solid ${tf === t_ ? P.green : P.border}`,
-                  background: tf === t_ ? P.green + '22' : 'transparent',
-                  color: tf === t_ ? P.green : P.sub, fontWeight: tf === t_ ? 700 : 400,
-                }}>{t_}</button>
-              ))}
-            </div>
-            <button onClick={resetChart} style={{ padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: 'pointer', border: `1px solid ${P.border}`, background: 'transparent', color: P.dim, marginLeft: 4 }}>
-              Reset
-            </button>
-            <button
-              onClick={takeSnapshot}
-              disabled={!symbol}
-              title="Save chart as PNG"
-              style={{
-                padding: '4px 9px', borderRadius: 4, fontSize: 10, cursor: symbol ? 'pointer' : 'not-allowed',
-                border: `1px solid ${snapFlash ? P.green : P.border}`,
-                background: snapFlash ? P.green + '22' : 'transparent',
-                color: snapFlash ? P.green : P.dim, fontWeight: snapFlash ? 700 : 400,
-              }}
-            >
-              {snapFlash ? 'Saved!' : 'Snapshot'}
-            </button>
-            {symbol && (
-              <button
-                onClick={() => navigate(`/fullchart/${symbol}?tf=${tf}`)}
-                title="Open full-page chart"
-                style={{
-                  marginLeft: 'auto', padding: '4px 10px', borderRadius: 4, fontSize: 10, cursor: 'pointer',
-                  border: `1px solid ${P.blue}`, background: P.blue + '18', color: P.blue,
-                  fontWeight: 600, letterSpacing: '0.04em',
-                }}
-              >
-                [+] Full Chart
-              </button>
-            )}
-          </div>
-
-          {/* Chart canvas */}
-          <ChartBoundary>
-            <div style={{ position: 'relative', height: 400, background: P.bg }}>
-              {chartErr && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, zIndex: 20 }}>
-                  <span style={{ color: P.red, fontWeight: 700 }}>Chart Error</span>
-                  <span style={{ color: P.sub, fontSize: 11 }}>{chartErr}</span>
-                  <button onClick={() => { setChartErr(null); window.location.reload() }} style={{ padding: '4px 14px', border: `1px solid ${P.red}`, background: 'transparent', color: P.red, cursor: 'pointer', borderRadius: 4, fontSize: 10 }}>Reload</button>
-                </div>
-              )}
-              {!chartErr && chartLoading && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: P.sub, fontSize: 12, zIndex: 10 }}>
-                  Loading {symbol} ({tf})...
-                </div>
-              )}
-              {!chartErr && chartFailed && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, zIndex: 10 }}>
-                  <span style={{ color: P.red, fontSize: 12 }}>No chart data for {symbol} ({tf})</span>
-                  <span style={{ color: P.sub, fontSize: 10 }}>{INTRADAY.has(tf) ? 'Intraday may be unavailable for this symbol' : (chartErrObj as Error)?.message ?? ''}</span>
-                </div>
-              )}
-              <div ref={chartDiv} style={{ width: '100%', height: '100%' }} />
-            </div>
-          </ChartBoundary>
-
-          {/* OHLCV footer -- shows the hovered candle when the cursor is over
-              the chart, falls back to the latest bar otherwise */}
-          {(hoverBar ?? latest) && (() => {
-            const b = hoverBar ?? latest!
-            return (
-              <div style={{ display: 'flex', gap: 20, padding: '7px 14px', fontSize: 10, color: P.sub, background: P.cell, borderTop: `1px solid ${P.border}`, fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', flexWrap: 'wrap', alignItems: 'center' }}>
-                {hoverBar && <span style={{ color: P.blue, fontWeight: 700 }}>{fmtOhlcTime(hoverBar.time as string | number)}</span>}
-                <span>O <span style={{ color: P.text }}>{b.open.toFixed(2)}</span></span>
-                <span>H <span style={{ color: P.green }}>{b.high.toFixed(2)}</span></span>
-                <span>L <span style={{ color: P.red }}>{b.low.toFixed(2)}</span></span>
-                <span>C <span style={{ color: P.text }}>{b.close.toFixed(2)}</span></span>
-                <span>Vol <span style={{ color: P.text }}>{((b.volume ?? 0) / 1e6).toFixed(2)}M</span></span>
-                {ohlcv && <span style={{ marginLeft: 'auto', color: P.dim }}>{ohlcv.count} bars | {fmtOhlcTime(ohlcv.from)} — {fmtOhlcTime(ohlcv.to)}</span>}
-              </div>
-            )
-          })()}
-        </div>
+        {/* Shared in-page chart (lightweight-charts, extracted from this page) */}
+        <SharedPriceChart
+          symbol={symbol}
+          mode="cash"
+          timeframe={tf}
+          onTimeframeChange={setTf}
+          ohlcv={ohlcv}
+          isLoading={chartLoading}
+          isError={chartFailed}
+          errorMessage={(chartErrObj as Error)?.message}
+          corpActions={corpActions?.actions}
+          showFullChart
+          onFullChart={(nextTf) => navigate(`/fullchart/${symbol}?tf=${nextTf}`)}
+          height={400}
+        />
 
         {/* ── Score + ML strip ──────────────────────────────────────────── */}
         {(detail || sig) && (

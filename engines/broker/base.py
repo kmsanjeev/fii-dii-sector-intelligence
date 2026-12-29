@@ -30,7 +30,8 @@ class Position:
     avg_cost: float
     ltp:      float
     pnl:      float
-    product:  str       # CNC, MIS, NRML
+    product:  str       # CNC, MIS, NRML, MTF
+    segment:  str = ""  # Capital / Derivatives / F&O segment when provided
 
 
 @dataclass

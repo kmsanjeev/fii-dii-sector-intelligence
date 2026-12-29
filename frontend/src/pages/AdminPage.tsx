@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback } from 'react'
 import { ResearchAdminConsole } from '../components/admin/ResearchAdminConsole'
 import { EmpiricalCaseIntake } from '../components/admin/EmpiricalCaseIntake'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchVedaConfiguration, resetVedaConfiguration, updateVedaCapabilityAccess, type CapabilityAccessState } from '../api/client'
+import { api, fetchVedaConfiguration, getApiErrorDetail, resetVedaConfiguration, updateVedaCapabilityAccess, type CapabilityAccessState } from '../api/client'
 
-const API = '/api/auth'
+const API = '/auth'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -19,15 +19,16 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
   const [creating, setCreating]   = useState(false)
   const [newEmail, setNewEmail]   = useState('')
   const [newPw, setNewPw]         = useState('')
-  const [newRole, setNewRole]     = useState('analyst')
+  const [newRole, setNewRole]     = useState('trader')
   const [msg, setMsg]             = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API}/users`)
-      const d = await r.json()
-      setUsers(d.users || [])
+      const r = await api.get(`${API}/users`)
+      setUsers(r.data.users || [])
+    } catch (err) {
+      setMsg(`Error: ${getApiErrorDetail(err, 'Error')}`)
     } finally { setLoading(false) }
   }, [])
 
@@ -38,35 +39,32 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
     if (!newEmail || !newPw) { setMsg('Email and password required'); return }
     setCreating(true)
     try {
-      const r = await fetch(`${API}/users`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newEmail, password: newPw, role: newRole }),
-      })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
-      setNewEmail(''); setNewPw(''); setNewRole('analyst')
+      const r = await api.post(`${API}/users`, { email: newEmail, password: newPw, role: newRole })
+      const d = r.data
+      setNewEmail(''); setNewPw(''); setNewRole('trader')
       setMsg(`User ${d.email} created.`)
       await load()
+    } catch (err) {
+      setMsg(`Error: ${getApiErrorDetail(err, 'Error')}`)
     } finally { setCreating(false) }
   }
 
   const toggleActive = async (u: AuthUser) => {
-    await fetch(`${API}/users/${u.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: !u.active }),
-    })
-    await load()
+    try {
+      await api.put(`${API}/users/${u.id}`, { active: !u.active })
+      await load()
+    } catch (err) {
+      setMsg(`Error: ${getApiErrorDetail(err, 'Error')}`)
+    }
   }
 
   const changeRole = async (u: AuthUser, role: string) => {
-    await fetch(`${API}/users/${u.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role }),
-    })
-    await load()
+    try {
+      await api.put(`${API}/users/${u.id}`, { role })
+      await load()
+    } catch (err) {
+      setMsg(`Error: ${getApiErrorDetail(err, 'Error')}`)
+    }
   }
 
   const inputStyle = {
@@ -85,7 +83,6 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
           <input placeholder="Password (min 12, upper/lower/digit)" type="password" value={newPw} onChange={e => setNewPw(e.target.value)}
             style={{ ...inputStyle, width: 180 }} />
           <select value={newRole} onChange={e => setNewRole(e.target.value)} style={{ ...inputStyle }}>
-            <option value="analyst">analyst</option>
             <option value="trader">trader</option>
             <option value="admin">admin</option>
           </select>
@@ -118,7 +115,6 @@ function UsersTab({ currentUser }: { currentUser: AuthUser | null }) {
                   <select value={u.role} onChange={e => changeRole(u, e.target.value)}
                     disabled={currentUser?.id === u.id}
                     style={{ background: 'transparent', border: 'none', color: '#E2E8F0', fontSize: 12, cursor: 'pointer' }}>
-                    <option value="analyst">analyst</option>
                     <option value="trader">trader</option>
                     <option value="admin">admin</option>
                   </select>
@@ -165,9 +161,10 @@ function ApiKeysTab() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API}/api-keys`)
-      const d = await r.json()
-      setKeys(d.keys || [])
+      const r = await api.get(`${API}/api-keys`)
+      setKeys(r.data.keys || [])
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally { setLoading(false) }
   }, [])
 
@@ -177,22 +174,23 @@ function ApiKeysTab() {
     if (!newName.trim()) { setMsg('Key name required'); return }
     setCreating(true); setMsg(''); setNewKey('')
     try {
-      const r = await fetch(`${API}/api-keys`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName.trim() }),
-      })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
+      const r = await api.post(`${API}/api-keys`, { name: newName.trim() })
+      const d = r.data
       setNewKey(d.key)
       setNewName('')
       await load()
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally { setCreating(false) }
   }
 
   const revoke = async (keyId: string) => {
-    await fetch(`${API}/api-keys/${keyId}`, { method: 'DELETE' })
-    await load()
+    try {
+      await api.delete(`${API}/api-keys/${keyId}`)
+      await load()
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Error'))
+    }
   }
 
   return (
@@ -260,23 +258,18 @@ function AuthConfigTab() {
   const [msg, setMsg]         = useState('')
 
   useEffect(() => {
-    fetch(`${API}/config`)
-      .then(r => r.json())
-      .then(d => { setCfg(d); setLoading(false) })
-      .catch(() => setLoading(false))
+    api.get(`${API}/config`)
+      .then(r => { setCfg(r.data); setLoading(false) })
+      .catch(err => { setMsg(getApiErrorDetail(err, 'Error')); setLoading(false) })
   }, [])
 
   const save = async () => {
     setSaving(true); setMsg('')
     try {
-      const r = await fetch(`${API}/config`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cfg),
-      })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
-      setCfg(d); setMsg('Saved.')
+      const r = await api.put(`${API}/config`, cfg)
+      setCfg(r.data); setMsg('Saved.')
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally { setSaving(false) }
   }
 
@@ -409,14 +402,10 @@ function PasswordTab() {
     if (pw !== confirm) { setMsg('Passwords do not match'); return }
     setSaving(true)
     try {
-      const r = await fetch(`${API}/me/password`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ new_password: pw }),
-      })
-      const d = await r.json()
-      if (!r.ok) { setMsg(d.detail || 'Error'); return }
+      await api.put(`${API}/me/password`, { new_password: pw })
       setPw(''); setConfirm(''); setMsg('Password updated.')
+    } catch (err) {
+      setMsg(getApiErrorDetail(err, 'Error'))
     } finally { setSaving(false) }
   }
 

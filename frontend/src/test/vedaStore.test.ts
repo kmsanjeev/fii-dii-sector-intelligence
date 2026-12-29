@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCapabilities } from '../api/client'
 
 const apiMock = vi.hoisted(() => ({
+  api: { post: vi.fn() },
   deleteAllChatSavedSessions: vi.fn(),
   deleteChatSavedSession: vi.fn(),
   sendChat: vi.fn(),
@@ -14,6 +15,7 @@ const apiMock = vi.hoisted(() => ({
 }))
 
 vi.mock('../api/client', () => ({
+  api: apiMock.api,
   deleteAllChatSavedSessions: apiMock.deleteAllChatSavedSessions,
   deleteChatSavedSession: apiMock.deleteChatSavedSession,
   sendChat: apiMock.sendChat,
@@ -23,6 +25,13 @@ vi.mock('../api/client', () => ({
   upsertChatSavedSession: apiMock.upsertChatSavedSession,
   uploadChatAttachment: apiMock.uploadChatAttachment,
 }))
+
+beforeEach(() => {
+  // TTS prefetch is lazy-gated until refreshCapabilities() succeeds; default
+  // any TTS call to failure unless a test overrides it.
+  apiMock.api.post.mockReset()
+  apiMock.api.post.mockRejectedValue(new Error('tts unavailable'))
+})
 
 const BASE_CAPABILITIES: ChatCapabilities = {
   research_enabled: true,
@@ -125,8 +134,8 @@ describe("browserTtsFallback — bug condition (Property 1)", () => {
 
     vi.mocked(window.speechSynthesis.getVoices).mockReturnValueOnce([hiINFemaleVoice])
 
-    // Trigger browserTtsFallback via a failed fetch
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    // Trigger browserTtsFallback via a failed TTS request
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -147,7 +156,7 @@ describe("browserTtsFallback — bug condition (Property 1)", () => {
 
     vi.mocked(window.speechSynthesis.getVoices).mockReturnValueOnce([hiINVoice])
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -180,7 +189,7 @@ describe("browserTtsFallback — preservation (Property 2)", () => {
     // **Validates: Requirements 3.3, 3.7**
     // getVoices default mock already returns [] from setup.ts
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
@@ -197,29 +206,22 @@ describe("browserTtsFallback — preservation (Property 2)", () => {
       throw new Error('not supported')
     })
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+    apiMock.api.post.mockRejectedValueOnce(new Error('tts unavailable'))
 
     const { useVedaStore } = await import('../store/vedaStore')
     useVedaStore.setState({ voiceLang: 'hi' })
 
     await useVedaStore.getState().speak('test')
 
-    // Must not crash — speak must still be called
+    // Must not crash - speak must still be called
     expect(window.speechSynthesis.speak).toHaveBeenCalled()
   })
 
   it("2.3 does not invoke browser TTS when primary path succeeds", async () => {
     // **Validates: Requirements 3.1**
-    // vedaStore fires 2 prefetch calls (greeting + filler) on import.
-    // We let those fail (ok: false) and give the actual TTS call a blob response.
+    // Prefetch is lazy-gated, so the first /voice/tts call is speak('test').
     const blob = new Blob(['audio'], { type: 'audio/mpeg' })
-    const failResponse = { ok: false, status: 500 } as Response
-    const blobResponse = { ok: true, blob: async () => blob } as unknown as Response
-
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(failResponse)  // greeting prefetch
-      .mockResolvedValueOnce(failResponse)  // filler prefetch
-      .mockResolvedValueOnce(blobResponse)  // actual TTS call for speak('test')
+    apiMock.api.post.mockResolvedValueOnce({ data: blob })
 
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake-url')
 
@@ -236,5 +238,84 @@ describe("browserTtsFallback — preservation (Property 2)", () => {
 
     // Resolve cleanly
     speakPromise.catch(() => {})
+  })
+})
+
+// ─── Lazy TTS prefetch gating (auth-safe) ────────────────────────────────────
+
+describe('TTS prefetch lazy gating', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    localStorage.clear()
+    apiMock.api.post.mockReset()
+    apiMock.api.post.mockRejectedValue(new Error('tts unavailable'))
+    apiMock.fetchChatCapabilities.mockReset()
+    apiMock.fetchChatSavedSessions.mockReset()
+    apiMock.fetchChatCapabilities.mockResolvedValue(BASE_CAPABILITIES)
+    apiMock.fetchChatSavedSessions.mockResolvedValue({ sessions: [] })
+  })
+
+  it('does not prefetch at module import or when auth/capabilities are not ready', async () => {
+    const { useVedaStore } = await import('../store/vedaStore')
+
+    expect(apiMock.api.post).not.toHaveBeenCalled()
+
+    useVedaStore.getState().setVoiceLang('en')
+    expect(apiMock.api.post).not.toHaveBeenCalled()
+  })
+
+  it('prefetches greeting and filler only after refreshCapabilities succeeds', async () => {
+    const { useVedaStore } = await import('../store/vedaStore')
+    expect(apiMock.api.post).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await useVedaStore.getState().refreshCapabilities()
+    })
+
+    expect(apiMock.api.post).toHaveBeenCalledTimes(2)
+    for (const call of apiMock.api.post.mock.calls) {
+      expect(call[0]).toBe('/voice/tts')
+      expect((call[1] as { language: string }).language).toBe('hi')
+    }
+    expect((apiMock.api.post.mock.calls[0][1] as { text: string }).text.length).toBeGreaterThan(0)
+  })
+
+  it('skips prefetch when voice capability is disabled and resumes after enabling', async () => {
+    apiMock.fetchChatCapabilities.mockResolvedValue({ ...BASE_CAPABILITIES, voice_enabled: false })
+    const { useVedaStore } = await import('../store/vedaStore')
+
+    await act(async () => {
+      await useVedaStore.getState().refreshCapabilities()
+    })
+
+    expect(apiMock.api.post).not.toHaveBeenCalled()
+    useVedaStore.getState().setVoiceLang('en')
+    expect(apiMock.api.post).not.toHaveBeenCalled()
+
+    apiMock.fetchChatCapabilities.mockResolvedValue({ ...BASE_CAPABILITIES, voice_enabled: true })
+    await act(async () => {
+      await useVedaStore.getState().refreshCapabilities()
+    })
+
+    expect(apiMock.api.post).toHaveBeenCalledTimes(2)
+    for (const call of apiMock.api.post.mock.calls) {
+      expect((call[1] as { language: string }).language).toBe('en')
+    }
+  })
+
+  it('language switches after bootstrap prefetch the new language', async () => {
+    const { useVedaStore } = await import('../store/vedaStore')
+    await act(async () => {
+      await useVedaStore.getState().refreshCapabilities()
+    })
+    apiMock.api.post.mockClear()
+
+    useVedaStore.getState().setVoiceLang('en')
+
+    expect(apiMock.api.post).toHaveBeenCalledTimes(2)
+    for (const call of apiMock.api.post.mock.calls) {
+      expect(call[0]).toBe('/voice/tts')
+      expect((call[1] as { language: string }).language).toBe('en')
+    }
   })
 })

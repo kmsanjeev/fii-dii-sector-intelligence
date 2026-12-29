@@ -18,6 +18,7 @@
  */
 import { create } from 'zustand'
 import {
+  api,
   deleteAllChatSavedSessions,
   deleteChatSavedSession,
   sendChat,
@@ -274,6 +275,10 @@ let wakeUsed = false
 let greetingUrl: string | null = null
 let fillerUrl: string | null = null
 let audioPrefetchedForLang: string | null = null
+// Greeting/filler TTS prefetch is gated until refreshCapabilities() succeeds.
+// The store module is imported before AuthGate resolves the session; firing
+// /voice/tts at import time produced two 401s on the public /login page.
+let audioPrefetchArmed = false
 let sessionsHydrated = false
 let sessionsHydrationPromise: Promise<void> | null = null
 
@@ -319,15 +324,12 @@ function stopAnalyser() {
 }
 
 function prefetchAudio(lang: string) {
+  if (!audioPrefetchArmed) return
   if (audioPrefetchedForLang === lang) return
   audioPrefetchedForLang = lang
   const prefetch = (text: string, assign: (url: string) => void) =>
-    fetch('/api/voice/tts', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, language: lang }),
-    })
-      .then(r => (r.ok ? r.blob() : null))
-      .then(b => { if (b) assign(URL.createObjectURL(b)) })
+    api.post('/voice/tts', { text, language: lang }, { responseType: 'blob', timeout: 30000 })
+      .then(r => { if (r.data) assign(URL.createObjectURL(r.data as Blob)) })
       .catch(() => { /* best-effort */ })
   prefetch(GREETINGS[lang] ?? GREETINGS.en, u => { greetingUrl = u })
   prefetch(FILLERS[lang] ?? FILLERS.en, u => { fillerUrl = u })
@@ -592,6 +594,11 @@ export const useVedaStore = create<VedaState>((set, get) => ({
         try { localStorage.setItem(RESEARCH_MODE_KEY, 'off') } catch { /* ignore */ }
       }
       set(next)
+      // Capabilities are fetched behind AuthGate, so a successful response
+      // means the session/auth bootstrap is ready and prefetching greeting /
+      // filler audio will not race the public login page.
+      audioPrefetchArmed = caps.voice_enabled !== false
+      if (audioPrefetchArmed) prefetchAudio(get().voiceLang)
     } catch {
       // Best-effort. The UI keeps the last known local state if the backend
       // is unavailable during page load.
@@ -668,12 +675,8 @@ export const useVedaStore = create<VedaState>((set, get) => ({
     const lang = get().voiceLang
     const fetchTtsUrl = async (t: string): Promise<string | null> => {
       try {
-        const r = await fetch('/api/voice/tts', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: t, language: lang }),
-        })
-        if (!r.ok) return null
-        return URL.createObjectURL(await r.blob())
+        const r = await api.post('/voice/tts', { text: t, language: lang }, { responseType: 'blob', timeout: 30000 })
+        return URL.createObjectURL(r.data as Blob)
       } catch { return null }
     }
     const browserTtsFallback = (t: string) => {
@@ -784,19 +787,16 @@ export const useVedaStore = create<VedaState>((set, get) => ({
       // logTurn (analytics) -- fire and forget, never break chat
       const wake = wakeUsed
       wakeUsed = false
-      fetch('/api/voice/log', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session_id: data.session_id, mode, language: get().voiceLang, wake_word_used: wake,
-          user_message: finalPrompt, intent: data.intent ?? '', reply_chars: data.reply.length,
-          latency_ms: Date.now() - t0, tts_voice: mode === 'voice' ? get().voiceLang : '',
-          symbols: data.symbols_discussed ?? [],
-          flag_reason: data.flag_reason ?? null,
-          research_requested: data.research?.requested ?? researchMode,
-          research_used: data.research?.used ?? false,
-          research_provider: data.research?.provider ?? '',
-          research_reason: data.research?.reason ?? null,
-        }),
+      api.post('/voice/log', {
+        session_id: data.session_id, mode, language: get().voiceLang, wake_word_used: wake,
+        user_message: finalPrompt, intent: data.intent ?? '', reply_chars: data.reply.length,
+        latency_ms: Date.now() - t0, tts_voice: mode === 'voice' ? get().voiceLang : '',
+        symbols: data.symbols_discussed ?? [],
+        flag_reason: data.flag_reason ?? null,
+        research_requested: data.research?.requested ?? researchMode,
+        research_used: data.research?.used ?? false,
+        research_provider: data.research?.provider ?? '',
+        research_reason: data.research?.reason ?? null,
       }).catch(() => { /* analytics must never break chat */ })
 
       if (mode === 'voice' || (speakReplies && _voiceChats.has(currentId))) {
@@ -951,8 +951,8 @@ export const useVedaStore = create<VedaState>((set, get) => ({
   },
 }))
 
-// Kick off the greeting/filler prefetch for the initial language immediately
-prefetchAudio(useVedaStore.getState().voiceLang)
+// Greeting/filler audio is prefetched lazily from refreshCapabilities() after
+// the authenticated capability bootstrap succeeds (see audioPrefetchArmed).
 
 // ─── Wake-word listener lifecycle (owned by VedaWakeController) ──────────────
 // Exported so exactly one component (mounted once in AppShell) can drive

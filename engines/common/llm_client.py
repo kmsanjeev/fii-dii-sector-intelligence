@@ -31,6 +31,7 @@ Usage:
 
 import os
 import time
+import uuid
 from pathlib import Path
 import sys
 
@@ -46,6 +47,24 @@ logger = get_logger(__name__)
 # base_url=None means use the provider's native SDK
 
 _PROVIDERS = [
+    {
+        "name":         "OpenCodeGo",
+        "env_var":      "OPENCODE_API_KEY",
+        "base_url":     "https://opencode.ai/inference/go/openai/v1",
+        "model":        "deepseek-v4.1-flash",
+        "extra_headers": {"User-Agent": "fii-dii-sector-intelligence/1.0"},
+        "header_env":   {"x-opencode-org-id": "OPENCODE_ORG_ID"},
+        "session_header": "x-opencode-session",
+    },
+    {
+        # Poolside Laguna is served through NVIDIA NIM without a reasoning
+        # pass, so short max_tokens helpers still receive final text.
+        "name":         "Nvidia",
+        "env_var":      "NVIDIA_API_KEY",
+        "base_url":     "https://integrate.api.nvidia.com/v1",
+        "model":        "poolside/laguna-xs-2.1",
+        "extra_headers": {},
+    },
     {
         "name":         "Groq",
         "env_var":      "GROQ_API_KEY",
@@ -185,10 +204,17 @@ def call_llm(
     for p in providers:
         api_key = os.getenv(p["env_var"], "")
         try:
+            headers = dict(p.get("extra_headers") or {})
+            for header, env_var in (p.get("header_env") or {}).items():
+                value = os.getenv(env_var, "").strip()
+                if value:
+                    headers[header] = value
+            if p.get("session_header"):
+                headers[p["session_header"]] = f"veda-{uuid.uuid4().hex}"
             client = OpenAI(
                 api_key=api_key,
                 base_url=p["base_url"],
-                default_headers=p.get("extra_headers", {}),
+                default_headers=headers,
                 timeout=15.0,   # hard cap per-call; prevents 30s+ Groq hangs
             )
             resp = client.chat.completions.create(
@@ -200,6 +226,10 @@ def call_llm(
                     {"role": "user",   "content": user},
                 ],
             )
+            if not getattr(resp, "choices", None):
+                raise RuntimeError(
+                    f"non-chat-completion response ({type(resp).__name__})"
+                )
             text = resp.choices[0].message.content or ""
             logger.debug(f"[LLMClient] {p['name']} OK ({len(text)} chars)")
             return text

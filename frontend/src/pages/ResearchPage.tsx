@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-
-const API = ''
+import { api, getApiErrorDetail } from '../api/client'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -41,40 +40,47 @@ type NoteIndex = { symbol: string; rating: number; tags: string[]; updated_at: s
 // ── API ───────────────────────────────────────────────────────────────────────
 
 const fetchStats = (): Promise<UniverseStats> =>
-  fetch(`${API}/api/research/universe/stats`).then(r => r.json())
+  api.get<UniverseStats>('/research/universe/stats').then(r => r.data)
 
 const fetchNotesList = (): Promise<{ notes: NoteIndex[] }> =>
-  fetch(`${API}/api/research/notes`).then(r => r.json())
+  api.get<{ notes: NoteIndex[] }>('/research/notes').then(r => r.data)
 
 const fetchNote = (sym: string): Promise<Note> =>
-  fetch(`${API}/api/research/notes/${sym}`).then(r => { if (!r.ok) throw new Error('not found'); return r.json() })
+  api.get<Note>(`/research/notes/${sym}`).then(r => r.data).catch(err => {
+    if ((err as { response?: { status?: number } } | null)?.response?.status === 404) throw new Error('not found')
+    throw err
+  })
 
 async function runScreen(filters: object): Promise<ScreenResult> {
-  const r = await fetch(`${API}/api/research/screen`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(filters),
-  })
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Screen failed')
-  return r.json()
+  try {
+    return (await api.post<ScreenResult>('/research/screen', filters, { timeout: 0 })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Screen failed'))
+  }
 }
 
 async function fetchCompare(symbols: string[]): Promise<CompareData> {
-  const r = await fetch(`${API}/api/research/compare?symbols=${symbols.join(',')}`)
-  if (!r.ok) throw new Error((await r.json()).detail ?? 'Compare failed')
-  return r.json()
+  try {
+    return (await api.get<CompareData>('/research/compare', { params: { symbols: symbols.join(',') } })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Compare failed'))
+  }
 }
 
 async function saveNote(sym: string, content: string, tags: string[], rating: number): Promise<Note> {
-  const r = await fetch(`${API}/api/research/notes/${sym}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, tags, rating }),
-  })
-  if (!r.ok) throw new Error('Save failed')
-  return r.json()
+  try {
+    return (await api.put<Note>(`/research/notes/${sym}`, { content, tags, rating })).data
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Save failed'))
+  }
 }
 
 async function deleteNote(sym: string): Promise<void> {
-  await fetch(`${API}/api/research/notes/${sym}`, { method: 'DELETE' })
+  try {
+    await api.delete(`/research/notes/${sym}`)
+  } catch (err) {
+    throw new Error(getApiErrorDetail(err, 'Delete failed'))
+  }
 }
 
 // ── Shared style helpers ──────────────────────────────────────────────────────
@@ -874,21 +880,27 @@ function ConvictionTab() {
   const { data, isLoading, error } = useQuery<{ candidates: ConvictionRow[]; regime: string; as_of: string }>({
     queryKey: ['conviction', tier],
     queryFn: async () => {
-      const url = tier === 'ALL' ? '/api/research/conviction?limit=100'
-        : `/api/research/conviction?tier=${tier}&limit=100`
-      const r = await fetch(url)
-      if (r.status === 404) throw new Error('NO_DATA')
-      if (!r.ok) throw new Error('Failed to load conviction screen')
-      return r.json()
+      try {
+        const r = await api.get<{ candidates: ConvictionRow[]; regime: string; as_of: string }>(
+          '/research/conviction',
+          { params: { ...(tier === 'ALL' ? {} : { tier }), limit: 100 } },
+        )
+        return r.data
+      } catch (err) {
+        if ((err as { response?: { status?: number } } | null)?.response?.status === 404) throw new Error('NO_DATA')
+        throw new Error('Failed to load conviction screen')
+      }
     },
     staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
   })
 
   const refresh = useMutation({
     mutationFn: async () => {
-      const r = await fetch('/api/research/conviction/refresh', { method: 'POST' })
-      if (!r.ok) { const e = await r.json(); throw new Error(e.detail || 'Refresh failed') }
-      return r.json()
+      try {
+        return (await api.post('/research/conviction/refresh', undefined, { timeout: 0 })).data
+      } catch (err) {
+        throw new Error(getApiErrorDetail(err, 'Refresh failed'))
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['conviction'] }),
   })

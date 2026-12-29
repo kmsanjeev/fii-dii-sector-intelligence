@@ -130,3 +130,77 @@ main { box-sizing: border-box; }
 @media (max-width: 768px) {
   .ticker-inner { gap: 16px; }
 }
+
+/* ── Dense terminal controls (Broker / Portfolio books) ─────────────────── */
+.cf-num { font-variant-numeric: tabular-nums; }
+.cf-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: #475569; flex-shrink: 0;
+}
+.cf-dot.on { background: #22C55E; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.12); }
+.cf-tile {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 4px;
+  background: #1B2233; color: #CBD5E1; font-size: 10px; font-weight: 700;
+}
+.cf-count {
+  background: #1B2233; color: #94A3B8; border-radius: 3px;
+  padding: 0 5px; font-size: 9px; line-height: 15px; font-variant-numeric: tabular-nums;
+}
+.cf-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 7px 12px; border: 1px solid #1E2332; border-bottom: none;
+  border-radius: 6px 6px 0 0; background: #0D1018; color: #7C8AA5;
+  font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.cf-tab:hover { color: #E2E8F0; background: #131826; border-color: #28324A; }
+.cf-tab[aria-selected="true"] {
+  color: #F1F5F9; background: #11141D; border-color: #2A3650;
+  box-shadow: inset 0 2px 0 #22C55E;
+}
+.cf-tab[aria-selected="true"] .cf-tile { background: #143324; color: #4ADE80; }
+.cf-tab[aria-selected="true"] .cf-count { background: #1E293B; color: #E2E8F0; }
+.cf-tab:focus-visible, .cf-btn:focus-visible, .cf-input:focus-visible {
+  outline: 1px solid #60A5FA; outline-offset: 1px;
+}
+.cf-panel { background: #11141D; border: 1px solid #1E2332; border-radius: 0 6px 6px 6px; }
+.cf-panel-box { background: #11141D; border: 1px solid #1E2332; border-radius: 6px; }
+.cf-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 4px; font: inherit;
+  font-size: 10.5px; font-weight: 700; cursor: pointer; background: transparent;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.08s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.cf-btn:hover:not(:disabled) { background: rgba(148, 163, 184, 0.08); }
+.cf-btn:active:not(:disabled) { transform: translateY(1px); }
+.cf-btn:disabled { color: #334155 !important; border-color: #1E2332 !important; cursor: not-allowed; }
+.cf-input {
+  background: #0A0D14; border: 1px solid #1E2332; border-radius: 4px;
+  color: #E2E8F0; padding: 5px 8px; font: inherit; font-size: 10.5px; outline: none;
+}
+.cf-input:hover { border-color: #2B3650; }
+.cf-input::placeholder { color: #475569; }
+.cf-table { width: 100%; border-collapse: collapse; }
+.cf-table th {
+  padding: 5px 8px; text-align: left; font-size: 9px; font-weight: 600;
+  letter-spacing: 0.4px; color: #64748B; white-space: nowrap;
+  border-bottom: 1px solid #1E2332; background: #11141D;
+}
+.cf-table td { padding: 4px 8px; font-size: 10.5px; }
+.cf-table thead th { position: sticky; top: 0; z-index: 1; }
+.cf-table tbody tr { border-bottom: 1px solid rgba(30, 35, 50, 0.55); }
+.cf-table tbody tr:hover { background: rgba(59, 130, 246, 0.06); }
+.cf-table a.cf-symbol { color: #E2E8F0; text-decoration: none; font-weight: 700; }
+.cf-table a.cf-symbol:hover { color: #4ADE80; }
+.cf-kpi {
+  background: #11141D; border: 1px solid #1E2332; border-radius: 6px;
+  padding: 8px 12px; min-width: 0;
+}
+.cf-kpi-label { color: #64748B; font-size: 8.5px; letter-spacing: 1.4px; font-weight: 600; }
+.cf-kpi-value { font-size: 17px; font-weight: 700; line-height: 1.25; margin-top: 2px; }
+.cf-kpi-sub {
+  color: #64748B; font-size: 9px; margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}

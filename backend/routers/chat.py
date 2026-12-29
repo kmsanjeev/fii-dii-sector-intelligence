@@ -415,15 +415,16 @@ async def chat(req: ChatRequest):
         _require_runtime_capability("ATTACHMENTS", "Veda attachments are disabled.")
 
     # Any one configured provider is enough -- the engine rotates through all
-    _PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY",
+    _PROVIDER_KEYS = ("OPENCODE_API_KEY", "NVIDIA_API_KEY",
+                      "GROQ_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY",
                       "GITHUB_MODELS_TOKEN", "SAMBANOVA_API_KEY",
                       "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "OPENAI_API_KEY")
     if not any(os.getenv(k) for k in _PROVIDER_KEYS):
         raise HTTPException(
             status_code=503,
             detail="AI chat unavailable: no LLM provider key configured. "
-                   "Add at least one of GROQ/GEMINI/MISTRAL/GITHUB_MODELS/"
-                   "SAMBANOVA/OPENROUTER/CEREBRAS/OPENAI keys to .env"
+                   "Add at least one of OPENCODE/NVIDIA/GROQ/GEMINI/MISTRAL/"
+                   "GITHUB_MODELS/SAMBANOVA/OPENROUTER/CEREBRAS/OPENAI keys to .env"
         )
 
     try:
@@ -490,6 +491,44 @@ async def chat(req: ChatRequest):
         access=last_access,
         telemetry=last_telemetry,
     )
+
+
+@router.get("/chat/providers")
+async def chat_providers():
+    """Return the ordered Veda LLM provider chain without any secret values.
+
+    Used by the Settings page so operators can see which provider/model pairs
+    are configured and which env var enables each one. Keys/tokens are never
+    returned -- only their presence is reported.
+    """
+    try:
+        from engines.ai.chatbot.chat_engine import _CHAT_PROVIDERS
+    except Exception as exc:
+        logger.warning("[ChatRouter] Could not load chat provider chain: %s", exc)
+        return {
+            "providers": [], "configured_count": 0, "total_count": 0,
+            "primary": None, "error": "provider configuration unavailable",
+        }
+
+    providers = []
+    for index, provider in enumerate(_CHAT_PROVIDERS, 1):
+        env_var = str(provider.get("env_var") or "")
+        providers.append({
+            "priority": index,
+            "name": str(provider.get("name") or ""),
+            "model": str(provider.get("model") or ""),
+            "env_var": env_var,
+            "configured": bool(os.getenv(env_var, "").strip()) if env_var else False,
+            "base_url": str(provider.get("base_url") or ""),
+            "auth": "oauth_token_or_api_key" if provider.get("session_header") else "api_key",
+        })
+    configured = [item for item in providers if item["configured"]]
+    return {
+        "providers": providers,
+        "configured_count": len(configured),
+        "total_count": len(providers),
+        "primary": configured[0]["name"] if configured else None,
+    }
 
 
 @router.get("/chat/capabilities", response_model=ChatCapabilities)

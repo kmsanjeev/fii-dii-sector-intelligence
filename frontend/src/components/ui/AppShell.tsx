@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { fetchRegime, type MarketRegime } from '../../api/client'
+import {
+  AUTH_CHANGED_EVENT,
+  AUTH_EXPIRED_EVENT,
+  clearAuthSession,
+  fetchRegime,
+  getStoredAuthUser,
+  logoutRequest,
+  type AuthUser,
+  type MarketRegime,
+} from '../../api/client'
 import { RegimeBanner } from '../platform/RegimeBanner'
 import { IndicesTicker } from '../platform/IndicesTicker'
 import { usePlatformStore } from '../../store/platformStore'
@@ -16,25 +25,29 @@ const NAV = [
   { path: '/corporate',  label: 'Corporate' },
   { path: '/portfolio',  label: 'Portfolio' },
   { path: '/backtest',   label: 'Backtest' },
-  { path: '/broker',     label: 'Broker' },
+  { path: '/heatmap',    label: 'Heat Map' },
   { path: '/research',   label: 'Research' },
+  { path: '/rsi-cross',  label: 'RSI Cross' },
   { path: '/execution',  label: 'Execution' },
   { path: '/data',       label: 'Data' },
   { path: '/settings',   label: 'Settings' },
 ]
 
 function useAuthUser() {
-  const [user, setUser] = useState<{ email: string; role: string } | null>(() => {
-    try { return JSON.parse(localStorage.getItem('cfip_user') || 'null') }
-    catch { return null }
-  })
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredAuthUser())
   useEffect(() => {
-    const sync = () => {
-      try { setUser(JSON.parse(localStorage.getItem('cfip_user') || 'null')) }
-      catch { setUser(null) }
+    const sync = () => setUser(getStoredAuthUser())
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'cfip_token' || event.key === 'cfip_user') sync()
     }
-    window.addEventListener('storage', sync)
-    return () => window.removeEventListener('storage', sync)
+    window.addEventListener('storage', onStorage)
+    window.addEventListener(AUTH_CHANGED_EVENT, sync)
+    window.addEventListener(AUTH_EXPIRED_EVENT, sync)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(AUTH_CHANGED_EVENT, sync)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, sync)
+    }
   }, [])
   return user
 }
@@ -71,17 +84,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMenuOpen(false), [location.pathname])
 
   const logout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' })
-    localStorage.removeItem('cfip_token')
-    localStorage.removeItem('cfip_user')
-    navigate('/login')
+    try {
+      await logoutRequest()
+    } catch { /* session may already be expired */ }
+    clearAuthSession('logout')
+    navigate('/login', { replace: true })
   }
 
   const roleBg: Record<string, string> = {
-    admin: '#3B2000', trader: '#1E3A5F', analyst: '#14532D',
+    admin: '#3B2000', trader: '#1E3A5F',
   }
   const roleFg: Record<string, string> = {
-    admin: '#FBBF24', trader: '#60A5FA', analyst: '#4ADE80',
+    admin: '#FBBF24', trader: '#60A5FA',
   }
 
   const canGoBack = typeof window !== 'undefined' && (window.history.state?.idx ?? 0) > 0
@@ -91,7 +105,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isActive = (path: string) =>
     location.pathname === path ||
-    (path === '/stocks' && (location.pathname === '/charts' || location.pathname.startsWith('/stocks/')))
+    (path === '/stocks' && (location.pathname === '/charts' || location.pathname.startsWith('/stocks/'))) ||
+    (path === '/rsi-cross' && location.pathname.startsWith('/rsi-cross'))
 
   return (
     <div className="flex flex-col" style={{ height: '100dvh', overflow: 'hidden', backgroundColor: '#0A0D14' }}>

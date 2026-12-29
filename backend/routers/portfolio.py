@@ -12,6 +12,8 @@ POST   /api/portfolio/import            -- Phase PF-1: bulk-import transactions 
 """
 
 import io
+import json
+import math
 from typing import Annotated
 
 import pandas as pd
@@ -24,9 +26,11 @@ from backend.services.governed_portfolio_intelligence import (
 )
 from engines.portfolio.portfolio_engine import (
     add_transaction,
+    broker_portfolio,
     compute_analytics,
     delete_symbol,
     import_transactions,
+    ledger_portfolio,
     load_intelligence,
     load_transactions,
 )
@@ -58,15 +62,58 @@ class ActionResponse(BaseModel):
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
+def _json_safe(value):
+    """Recursively convert numpy/NaN values into strict-JSON-safe Python types."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if hasattr(value, "item") and not isinstance(value, (str, bytes, int, float, bool)):
+        try:
+            return _json_safe(value.item())
+        except Exception:  # noqa: BLE001
+            return value
+    return value
+
+
+def _connected_broker_portfolios() -> list[dict]:
+    """Per-broker portfolio payloads for every connected broker MCP."""
+    out: list[dict] = []
+    try:
+        from engines.broker import mcp_broker
+
+        summary = mcp_broker.get_status_summary()
+        for pid, info in (summary.get("providers") or {}).items():
+            if not info.get("connected"):
+                continue
+            out.append(broker_portfolio(
+                pid,
+                display_name=info.get("display_name") or pid,
+                active=bool(info.get("active")),
+            ))
+    except Exception:  # noqa: BLE001 - broker tabs are additive to the ledger view
+        return out
+    return out
+
+
 @router.get("")
 def get_portfolio():
     intel     = load_intelligence()
     analytics = compute_analytics(intel)
+    # to_json/loads normalises NaN → null and numpy scalars → JSON-native types
+    # (intelligence CSV gaps like missing ML scores would otherwise 500 here).
     positions = (
-        intel.where(pd.notnull(intel), None).to_dict(orient="records")
+        json.loads(intel.to_json(orient="records"))
         if not intel.empty else []
     )
-    return {"analytics": analytics, "positions": positions}
+    return {
+        "analytics": _json_safe(analytics),
+        "positions": positions,
+        "brokers": _connected_broker_portfolios(),
+        "ledger": ledger_portfolio(),
+    }
 
 
 @router.get("/governed")
