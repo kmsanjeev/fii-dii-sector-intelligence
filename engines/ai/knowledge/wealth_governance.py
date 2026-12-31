@@ -1,4 +1,4 @@
-﻿"""P022 wealth, income, and financial capacity governance bundle.
+"""P022 wealth, income, and financial capacity governance bundle.
 
 Phase P022 - Wealth & Financial Capacity Intelligence
 

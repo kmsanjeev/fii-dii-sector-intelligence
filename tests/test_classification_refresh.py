@@ -105,3 +105,61 @@ def test_screener_verified_overlay_updates_and_appends_stocks_only(tmp_path: Pat
     assert "GOLDETF" not in by_sym.index
     assert report["screener_verified_updated"] == 1
     assert report["screener_verified_added"] == 1
+
+
+def test_build_classification_v5_preserves_fields_missing_from_v4():
+    v4 = pd.DataFrame([
+        {"SYMBOL": "AAA", "COMPANY_NAME": "Alpha", "SECTOR": "AUTO", "THEME": "T",
+         "SOURCE": "v4", "LAST_UPDATED": "2026-06-01"},
+    ])
+    symbol_industries = {
+        "ACME": {"industry": "Information Technology", "name": "Acme Tech", "index_memberships": 2},
+    }
+    v5, report = build_classification_v5(v4, symbol_industries, as_of="2026-12-26")
+    assert "INDUSTRY_NSE" in v5.columns
+    acme = v5.set_index("SYMBOL").loc["ACME"]
+    assert acme["INDUSTRY_NSE"] == "Information Technology"
+    assert acme["SECTOR"] == "IT"
+    assert report["added_symbols"] == 1
+
+
+def test_refresh_engine_writes_derived_nifty50_and_leaves_raw_untouched(tmp_path: Path, monkeypatch):
+    from engines.analytics import classification_refresh_engine as cre
+
+    v4_path = tmp_path / "v4.csv"
+    pd.DataFrame([
+        {"SYMBOL": "AAA", "COMPANY_NAME": "Alpha", "SECTOR": "AUTO", "THEME": "T",
+         "INDUSTRY_NSE": "Auto", "SOURCE": "v4", "LAST_UPDATED": "2026-06-01"},
+    ]).to_csv(v4_path, index=False)
+    raw_file = tmp_path / "raw" / "nifty_50_constituents.csv"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_file.write_bytes(b"RAW,UNTOUCHED\n")
+    derived = tmp_path / "derived" / "nifty_50_constituents.csv"
+
+    monkeypatch.setattr(cre, "NIFTY50_DERIVED_FILE", derived)
+    monkeypatch.setattr(
+        cre,
+        "fetch_all_nse_constituents",
+        lambda: ([
+            {
+                "category": "BroadMarketIndices",
+                "index": "Nifty 50",
+                "rows": [{"symbol": "BSE", "industry": "Financial Services", "name": "BSE Ltd"}],
+            }
+        ], []),
+    )
+
+    engine = cre.ClassificationRefreshEngine(
+        v4_file=v4_path,
+        v5_file=tmp_path / "v5.csv",
+        meta_file=tmp_path / "meta.json",
+        verified_file=tmp_path / "missing_verified.csv",
+    )
+    assert engine.nifty50_file == derived
+    assert engine.run() is True
+    assert derived.exists()
+    assert raw_file.read_bytes() == b"RAW,UNTOUCHED\n"
+    n50 = pd.read_csv(derived)
+    assert n50["symbol"].tolist() == ["BSE"]
+    assert (tmp_path / "v5.csv").exists()
+    assert (tmp_path / "meta.json").exists()

@@ -17,7 +17,8 @@ Rules:
 Outputs (atomic writes):
   data/reference/company_classification_v5.csv
   data/reference/company_classification_v5_meta.json
-  data/NSE/indices/nifty_50_constituents.csv   (current official NIFTY 50 list)
+  data/NSE/nsecache/classification_refresh/nifty_50_constituents.csv
+    (current official NIFTY 50 snapshot, derived cache; raw files are never overwritten)
 
 Run:  py -3.11 -m engines.analytics.classification_refresh_engine
 """
@@ -47,7 +48,9 @@ logger = get_logger("classification_refresh_engine")
 V4_FILE = cfg.REFERENCE_DIR / "company_classification_v4.csv"
 V5_FILE = cfg.REFERENCE_DIR / "company_classification_v5.csv"
 META_FILE = cfg.REFERENCE_DIR / "company_classification_v5_meta.json"
-NIFTY50_FILE = cfg.INDICES_DIR / "nifty_50_constituents.csv"
+# Raw NSE index files under cfg.INDICES_DIR are immutable inputs. The refresh
+# writes its NIFTY 50 snapshot to a derived cache path instead.
+NIFTY50_DERIVED_FILE = cfg.CACHE_DIR / "classification_refresh" / "nifty_50_constituents.csv"
 SCREENER_VERIFIED_FILE = cfg.REFERENCE_DIR / "company_classification_screener_verified.csv"
 ETF_REGISTRY_FILE = cfg.REFERENCE_DIR / "etf_instruments.csv"
 
@@ -122,8 +125,13 @@ def build_classification_v5(
         })
 
     if additions:
-        new_df = pd.DataFrame(additions, columns=list(existing.columns))
-        out = pd.concat([existing, new_df], ignore_index=True)
+        new_df = pd.DataFrame(additions)
+        for column in existing.columns:
+            if column not in new_df.columns:
+                new_df[column] = None
+        extra_columns = [column for column in new_df.columns if column not in existing.columns]
+        new_df = new_df.reindex(columns=[*existing.columns, *extra_columns])
+        out = pd.concat([existing, new_df], ignore_index=True, sort=False)
     else:
         out = existing
     out = out.drop_duplicates(subset="SYMBOL", keep="first").reset_index(drop=True)
@@ -232,12 +240,20 @@ def apply_screener_verified_overlay(
 
 
 def fetch_all_nse_constituents(max_workers: int = 6) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Fetch every NSE index constituent list exposed by nselib."""
-    from nselib.indices import index_data
-    from engines.common.nselib_compat import disable_brotli
+    """Fetch every NSE index constituent list exposed by nselib.
 
+    Fails closed with an error entry (no network writes, no crash) when the
+    optional nselib index configuration is unavailable.
+    """
+    try:
+        from nselib.indices import index_data
+        from engines.common.nselib_compat import disable_brotli
+    except Exception as exc:  # noqa: BLE001
+        return [], [{"category": "import", "index": "nselib.indices", "error": f"{type(exc).__name__}: {str(exc)[:120]}"}]
     disable_brotli()
-    conf = index_data.conf
+    conf = getattr(index_data, "conf", None)
+    if conf is None:
+        return [], [{"category": "config", "index": "index_data.conf", "error": "nselib index config unavailable"}]
     tasks: list[tuple[str, str]] = []
     for cat in ("BroadMarketIndices", "SectoralIndices", "StrategyIndices", "ThematicIndices"):
         cls = getattr(conf, f"Nifty{cat}", None)
@@ -341,7 +357,7 @@ class ClassificationRefreshEngine:
         self.v4_file = Path(v4_file or V4_FILE)
         self.v5_file = Path(v5_file or V5_FILE)
         self.meta_file = Path(meta_file or META_FILE)
-        self.nifty50_file = Path(nifty50_file or NIFTY50_FILE)
+        self.nifty50_file = Path(nifty50_file or NIFTY50_DERIVED_FILE)
         self.verified_file = Path(verified_file or SCREENER_VERIFIED_FILE)
 
     def run(self) -> bool:

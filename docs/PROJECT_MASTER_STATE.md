@@ -79,10 +79,18 @@ migration addendum below. Earlier dated sections remain as historical evidence.
   `test_phase5_review_concurrency`, `test_veda_knowledge_review_service`,
   `test_phase5_promotion_atomic`, `test_veda_research_promotion_p010`,
   `test_veda_research_runtime_p009`, `test_research_platform_budget_guard`).
+- **Phase 6 cleanup COMPLETE (11 engines VERIFIED):** deleted stale
+  `index_intelligence_engine_v1_backup.py` and 0-byte `cache_manager.py`; deleted
+  dead legacy classifiers (`auto_classification_engine_v2`, `classification_engine`,
+  `classification_engine_v4`, `screener_classification_engine`); stripped UTF-8 BOM
+  from `financial_results_engine.py` and `wealth_governance.py`;
+  `classification_refresh_engine.py` now writes the NIFTY 50 snapshot to a derived
+  cache path (raw untouched), preserves fields missing from v4, and fails closed
+  when nselib index config is unavailable. Tests: classification + financial results
+  + wealth governance 40 passed.
 - **Consolidated migration tests:** new suites add passing coverage per engine.
-  Ledger has 46 VERIFIED rows (Phase 5 = 8) with evidence.
-- **Remaining queue:** Phase 6 backup file, 0-byte `cache_manager.py`, BOM files,
-  classification v5 consolidation; Phase 7 final verification.
+  Ledger has 55 VERIFIED rows (Phase 6 = 11) with evidence.
+- **Remaining queue:** Phase 7 final verification.
 
 ### 2026-12-30 Addendum - Core Data Integrity, Portfolio Validation & Ops Debt
 

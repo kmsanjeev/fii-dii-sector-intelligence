@@ -1,4 +1,4 @@
-﻿"""
+"""
 Financial Results Engine -- Phase 15A
 Fetches quarterly financial results from NSE XBRL filings for all EQ-series companies.
 

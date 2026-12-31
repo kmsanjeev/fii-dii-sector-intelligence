@@ -1,6 +1,12 @@
 # CHANGELOG
 
-## 2026-12-31 - ENGINE MIGRATION PHASES 1-6 (46 ENGINES VERIFIED; PHASES 3-5 COMPLETE)
+## 2026-12-31 - ENGINE MIGRATION PHASES 1-6 (55 ENGINES VERIFIED; PHASES 3-6 COMPLETE)
+
+- **Phase 6 cleanup completed (11 engines VERIFIED):** deleted stale backup/0-byte/dead
+  legacy classifier files; stripped UTF-8 BOM from `financial_results_engine.py` and
+  `wealth_governance.py`; `classification_refresh_engine.py` writes derived NIFTY 50
+  snapshot (raw untouched), preserves fields missing from v4, and fails closed on
+  unavailable nselib index config. Tests: 40 passed.
 
 - **Phase 5 completed (8 engines VERIFIED):** added `research/platform/store.py`
   (atomic `next_id` upsert+RETURNING, PostgreSQL advisory lease lock,
