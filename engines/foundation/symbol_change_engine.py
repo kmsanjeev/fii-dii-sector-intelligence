@@ -83,9 +83,19 @@ def _parse(raw: str) -> pd.DataFrame:
         encoding_errors="replace",
     )
 
+    df = df.dropna(how="all").copy()
+
     # Strip whitespace from all string columns
     for col in df.columns:
-        df[col] = df[col].str.strip()
+        df[col] = df[col].astype("string").str.replace("\ufeff", "", regex=False).str.strip()
+
+    # NSE now publishes a header row ("NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,
+    # EFFECTIVE DATE"). Older copies were headerless; skip it when present so it
+    # is not reported as an unparseable-date row.
+    if len(df):
+        first_row = " ".join(df.iloc[0].fillna("").astype(str).str.upper().tolist())
+        if "NAME OF THE COMPANY" in first_row or "OLD SYMBOL" in first_row or "EFFECTIVE DATE" in first_row:
+            df = df.iloc[1:].copy()
 
     # Drop rows with null/empty key fields
     before = len(df)

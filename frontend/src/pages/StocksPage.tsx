@@ -17,6 +17,7 @@ import {
   api, fetchStockDetail, fetchStockAnnouncements, fetchStockCorpActions,
   fetchAnnouncementSummary, fetchNewsArticleSummary,
   type TechnicalIndicators, type FnoData, type Announcement, type CorpAction, type NewsArticle,
+  type SymbolHistoryEvent,
 } from '../api/client'
 import { ScoreGauge } from '../components/platform/ScoreGauge'
 import { CapFlowBadge } from '../components/platform/CapFlowBadge'
@@ -572,6 +573,91 @@ function GovernanceCard({ agm }: { agm: Record<string, string | number | null> }
           {summary && !loading && <AISummaryBody text={summary} accentColor={P.amber} />}
         </div>
       )}
+    </SectionCard>
+  )
+}
+
+// ─── Symbol / corporate lifecycle history card ───────────────────────────────
+
+function SymbolHistoryRow({ ev, last }: { ev: SymbolHistoryEvent; last: boolean }) {
+  const [summary, setSummary] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error,   setError]   = useState<string | null>(null)
+  const [open,    setOpen]    = useState(false)
+
+  const pdfUrl = ev.pdf_url || null
+  const seqId  = ev.seq_id || ''
+  const label  = ev.event_type.replace(/_/g, ' ')
+  const color  = ev.event_type.includes('DELIST') || ev.event_type.includes('ISIN') ? P.red
+    : ev.event_type.includes('MERGER') || ev.event_type.includes('TAKEOVER') ? P.amber
+    : P.blue
+
+  const handleSummarise = async () => {
+    if (!pdfUrl) return
+    if (summary) { setOpen(o => !o); return }
+    setOpen(true); setLoading(true); setError(null)
+    try {
+      const res = await fetchAnnouncementSummary(pdfUrl, seqId, ev.headline || ev.description || label, 'two_line')
+      setSummary(res.summary)
+    } catch (e: unknown) {
+      setError((e as { response?: { data?: { detail?: string } }; message?: string })?.response?.data?.detail ?? 'Failed')
+    } finally { setLoading(false) }
+  }
+
+  return (
+    <div style={{ padding: '9px 4px', borderBottom: !last ? `1px solid ${P.border}` : 'none' }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 76, flexShrink: 0 }}>
+          <div style={{ fontSize: FS.label, color: T.muted, fontFamily: 'monospace', marginBottom: 4 }}>{ev.date}</div>
+          <span style={{ fontSize: FS.caption, fontWeight: FW.bold, padding: '1px 6px', borderRadius: 3, background: color + '18', color, border: `1px solid ${color}33` }}>
+            {label}
+          </span>
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {(ev.old_symbol || ev.new_symbol) && (
+            <div style={{ fontSize: FS.caption, color: P.text, fontFamily: 'monospace', fontWeight: FW.bold, marginBottom: 4 }}>
+              {ev.old_symbol || '—'} → {ev.new_symbol || '—'}
+            </div>
+          )}
+          <div style={{ fontSize: FS.body, color: P.text, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' } as React.CSSProperties}>
+            {ev.headline || ev.description}
+          </div>
+        </div>
+        <div style={{ flexShrink: 0, alignSelf: 'center', display: 'flex', gap: 6 }}>
+          {pdfUrl && (
+            <button onClick={handleSummarise} title={summary ? (open ? 'Hide summary' : 'Show 2-line summary') : 'Read filing & summarise in 2 lines'}
+              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${P.amber}50`, background: open ? P.amber + '22' : P.amber + '10', color: P.amber, fontSize: 10, fontWeight: 700 }}>
+              {loading ? <span style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>⟳</span> : <span>AI</span>}
+            </button>
+          )}
+          {pdfUrl && (
+            <a href={pdfUrl} target="_blank" rel="noopener noreferrer" title="Open NSE evidence filing"
+              style={{ display: 'flex', alignItems: 'center', padding: '5px 8px', borderRadius: 4, background: P.blue + '18', color: P.blue, border: `1px solid ${P.blue}40`, textDecoration: 'none' }}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1v8M4 6l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </a>
+          )}
+        </div>
+      </div>
+      {open && (
+        <div style={{ marginTop: 8, marginLeft: 86, padding: '10px 12px', borderRadius: 6, background: P.amber + '0C', border: `1px solid ${P.amber}28`, fontSize: FS.body, color: P.text, lineHeight: 1.55 }}>
+          {loading && <span style={{ color: P.dim }}>Reading filing and generating 2-line summary...</span>}
+          {error && <span style={{ color: P.red }}>Error: {error}</span>}
+          {summary && !loading && <div style={{ whiteSpace: 'pre-line' }}>{summary}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SymbolHistoryCard({ events }: { events: SymbolHistoryEvent[] }) {
+  if (!events.length) return null
+  return (
+    <SectionCard title={`Symbol & Corporate History (${events.length})`} accentColor={P.blue}>
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
+        {events.map((ev, i) => (
+          <SymbolHistoryRow key={`${ev.seq_id || i}-${ev.date}`} ev={ev} last={i === events.length - 1} />
+        ))}
+      </div>
     </SectionCard>
   )
 }
@@ -1887,6 +1973,11 @@ export function StocksPage() {
               {Object.keys(agm).length > 0 && agm.governance_risk && (
                 <div style={{ flex: '1 1 280px' }}>
                   <GovernanceCard agm={agm} />
+                </div>
+              )}
+              {Array.isArray(detail?.symbol_history) && detail.symbol_history.length > 0 && (
+                <div style={{ flex: '1 1 340px' }}>
+                  <SymbolHistoryCard events={detail.symbol_history} />
                 </div>
               )}
               {Object.keys(news).length > 0 && news.news_count_7d != null && +news.news_count_7d > 0 && (

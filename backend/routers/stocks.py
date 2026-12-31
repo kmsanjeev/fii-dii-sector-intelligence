@@ -8,7 +8,9 @@ GET /api/stocks                       — all 2441 symbols (paginated)
 
 import json
 import math
+import re
 import threading
+import time
 
 from pathlib import Path
 
@@ -714,12 +716,14 @@ def get_announcement_summary(
     pdf_url: str = Query(..., description="Full NSE archive PDF URL"),
     seq_id:  str = Query("", description="Announcement seq_id for caching"),
     title:   str = Query("", description="Announcement title for context"),
+    mode:    str = Query("", description="Optional style: 'two_line' for a 2-line symbol/lifecycle summary"),
 ):
     """
     Fetch an NSE announcement PDF, extract text, and return an AI-generated
-    crux summary. Results are cached by seq_id to avoid repeated LLM calls.
+    crux summary. Results are cached by seq_id/mode to avoid repeated LLM calls.
     """
-    cache_key = seq_id.strip() or pdf_url
+    two_line = str(mode or "").strip().lower() == "two_line"
+    cache_key = (seq_id.strip() or pdf_url) + ("|two_line" if two_line else "")
 
     # Serve from cache if available
     with _summary_lock:
@@ -767,15 +771,25 @@ def get_announcement_summary(
     except ImportError:
         raise HTTPException(status_code=503, detail="LLM client not available")
 
-    system_prompt = (
-        "You summarise NSE corporate announcements for retail investors aged 15 and above who understand basic concepts "
-        "like profit, shares, and debt but are not finance professionals. "
-        "Given the text of an NSE filing, respond with exactly three labelled points — no intro line, no outro: "
-        "**What happened:** One or two sentences. State the specific event with key numbers, dates, or counterparty names from the document. "
-        "**What this means for the company:** One or two sentences. Explain the business or financial impact in plain terms — revenue, costs, debt, leadership, growth, etc. "
-        "**Why you should care:** One or two sentences. Tell a shareholder what changed in the outlook, or whether this is good, bad, or neutral news and what to watch. "
-        "Use clear, direct language. Avoid dense jargon but do not over-simplify. No filler phrases."
-    )
+    if two_line:
+        system_prompt = (
+            "You summarise an NSE corporate filing about a stock's symbol, name, ISIN or corporate lifecycle change "
+            "(renaming, merger, demerger, takeover, delisting, etc.) for a retail investor. "
+            "Respond in EXACTLY TWO short lines and nothing else. No intro, no heading labels, no outro:\n"
+            "Line 1: What changed - old symbol/name to new symbol/name, event type and effective date if stated in the filing.\n"
+            "Line 2: Why it matters - one sentence on the impact for shareholders or how it helps trace this stock's history.\n"
+            "Use plain language, be factual, do not invent details that are not in the filing."
+        )
+    else:
+        system_prompt = (
+            "You summarise NSE corporate announcements for retail investors aged 15 and above who understand basic concepts "
+            "like profit, shares, and debt but are not finance professionals. "
+            "Given the text of an NSE filing, respond with exactly three labelled points — no intro line, no outro: "
+            "**What happened:** One or two sentences. State the specific event with key numbers, dates, or counterparty names from the document. "
+            "**What this means for the company:** One or two sentences. Explain the business or financial impact in plain terms — revenue, costs, debt, leadership, growth, etc. "
+            "**Why you should care:** One or two sentences. Tell a shareholder what changed in the outlook, or whether this is good, bad, or neutral news and what to watch. "
+            "Use clear, direct language. Avoid dense jargon but do not over-simplify. No filler phrases."
+        )
     user_prompt = f"Announcement title: {title}\n\nPDF content:\n{text_chunk}"
 
     summary = call_llm(system=system_prompt, user=user_prompt, max_tokens=300, temperature=0.1)
@@ -946,6 +960,184 @@ def _trust_out_of_scope_detail(sym: str) -> str | None:
             "for the equity stock page (N/A)."
         )
     return None
+
+
+# ─── Symbol / corporate lifecycle history derived from announcements ──────────
+# Same source and evidence chain as the Governance Signal card: company
+# announcements (already ingested) -> matching NSE filing PDF -> optional AI
+# 2-line summary.  Nothing is downloaded or stored locally for this card.
+
+_LIFECYCLE_SCAN_RE = re.compile(
+    r"(?:symbol|trading\s+symbol).{0,120}(?:chang|renam)"
+    r"|(?:chang|renam).{0,120}(?:symbol|trading\s+symbol)"
+    r"|\bchange\s+of\s+name\b|\bchange\s+in\s+(?:the\s+)?name\b"
+    r"|\bname\s+(?:of\s+the\s+company|and\s+symbol|has\s+been\s+changed|will\s+be\s+changed|shall\s+be\s+changed)\b"
+    r"|\bcompany\s+name\b.{0,60}\bchang"
+    r"|\bnew\s+isin\b|\bisin\b.{0,100}\b(?:chang|replac)"
+    r"|\bdelist\w*\b|\bremoval\s+from\s+trading\b"
+    r"|\bmerger\b|\bamalgamat\w*\b|\bdemerger\b|\bscheme\s+of\s+arrangement\b|\bspin[- ]?off\b"
+    r"|\bopen\s+offer\b|\btakeover\s+offer\b|\bcompulsory\s+acquisition\b",
+    re.I,
+)
+_LIFECYCLE_SYMBOL_RE = re.compile(
+    r"\b(?:symbol|trading\s+symbol)\b.{0,120}\b(?:chang\w*|renam\w*)\b"
+    r"|\b(?:chang\w*|renam\w*)\b.{0,120}\b(?:symbol|trading\s+symbol)\b"
+    r"|\bsymbol\s+of\b.{0,120}\b(?:will\s+be\s+|be\s+)?changed\b",
+    re.I,
+)
+_LIFECYCLE_NAME_RE = re.compile(
+    r"\bname\s+of\s+the\s+company\b|\bname\s+and\s+symbol\b"
+    r"|\bchange\s+of\s+name\b|\bchange\s+in\s+(?:the\s+)?name\b"
+    r"|\bname\s+(?:has\s+been|will\s+be|shall\s+be|is)\s+changed\b"
+    r"|\bcompany\s+name\b.{0,60}\bchang",
+    re.I,
+)
+_LIFECYCLE_ISIN_RE = re.compile(r"\bnew\s+isin\b|\bisin\b.{0,100}\b(?:chang\w*|replac\w*)\b", re.I)
+_LIFECYCLE_DELIST_RE = re.compile(r"\bdelist\w*\b|\bremoval\s+from\s+trading\b", re.I)
+_LIFECYCLE_MERGER_RE = re.compile(r"\bmerger\b|\bamalgamat\w*\b|\bdemerger\b|\bscheme\s+of\s+arrangement\b|\bspin[- ]?off\b", re.I)
+_LIFECYCLE_TAKEOVER_RE = re.compile(r"\bopen\s+offer\b|\btakeover\s+offer\b|\bcompulsory\s+acquisition\b", re.I)
+_SYMBOL_PAIR_RE = re.compile(r"\bfrom\s+([A-Z0-9][A-Z0-9&\-]{1,24})\s+to\s+([A-Z0-9][A-Z0-9&\-]{1,24})\b", re.I)
+
+_LIFECYCLE_CAND_CACHE: dict = {"ts": 0.0, "df": None}
+_SYMBOL_HISTORY_RESULT_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_SYMBOL_HISTORY_LOCK = threading.Lock()
+
+
+def _classify_lifecycle_event(text: str) -> str | None:
+    blob = str(text or "")
+    if _LIFECYCLE_ISIN_RE.search(blob):
+        return "ISIN_CHANGE"
+    if _LIFECYCLE_DELIST_RE.search(blob):
+        return "DELISTING"
+    if _LIFECYCLE_MERGER_RE.search(blob):
+        return "MERGER_DEMERGER"
+    if _LIFECYCLE_TAKEOVER_RE.search(blob):
+        return "TAKEOVER"
+    sym = bool(_LIFECYCLE_SYMBOL_RE.search(blob))
+    name = bool(_LIFECYCLE_NAME_RE.search(blob))
+    if sym and name:
+        return "NAME_SYMBOL_CHANGE"
+    if sym:
+        return "SYMBOL_CHANGE"
+    if name:
+        return "NAME_CHANGE"
+    return None
+
+
+def _extract_symbol_pair(text: str) -> tuple[str | None, str | None]:
+    for m in _SYMBOL_PAIR_RE.finditer(str(text or "")):
+        old, new = m.group(1).upper(), m.group(2).upper()
+        if old != new:
+            return old, new
+    return None, None
+
+
+def _build_symbol_history_from_df(ann: pd.DataFrame | None, symbol: str, limit: int = 10) -> list[dict]:
+    """Derive symbol/name/ISIN/lifecycle history for ``symbol`` from announcements."""
+    sym = str(symbol or "").strip().upper()
+    if ann is None or getattr(ann, "empty", True) or not sym:
+        return []
+    df = ann.copy()
+    for col in ("symbol", "date", "announcement_type", "title_snippet", "desc_raw", "seq_id", "pdf_url"):
+        if col not in df.columns:
+            df[col] = ""
+    sym_s = df["symbol"].fillna("").astype(str).str.strip().str.upper()
+    title = df["title_snippet"].fillna("").astype(str)
+    desc = df["desc_raw"].fillna("").astype(str)
+    text = title + " | " + desc
+
+    # Own-symbol filings or filings that mention this symbol (covers a new
+    # symbol referenced in an announcement filed under the old symbol).
+    sym_re = rf"(?<![A-Z0-9]){re.escape(sym)}(?![A-Z0-9])"
+    own = sym_s == sym
+    mention = text.str.contains(sym_re, case=False, regex=True, na=False)
+    rows = df[own | mention].copy()
+    if rows.empty:
+        return []
+
+    # Keep only rows whose text is a lifecycle/symbol/name change filing.
+    mask = text[rows.index].str.contains(_LIFECYCLE_SCAN_RE, case=False, regex=True, na=False)
+    rows = rows[mask].copy()
+    if rows.empty:
+        return []
+
+    # Deduplicate by seq_id (NSE feeds repeat rows); fall back to date/url/text.
+    seq_key = rows["seq_id"].astype(str).str.strip()
+    pdf_key = rows["pdf_url"].fillna("").astype(str).str.strip()
+    date_key = rows["date"].fillna("").astype(str).str.strip().str[:10]
+    title_key = rows["title_snippet"].fillna("").astype(str).str.strip().str[:160]
+    rows["_k"] = seq_key.where(~seq_key.isin(["", "nan", "None"]),
+                               date_key + "|" + pdf_key + "|" + title_key)
+    rows = rows.sort_values("date", ascending=False).drop_duplicates("_k", keep="first")
+
+    events: list[dict] = []
+    for _, r in rows.head(limit).iterrows():
+        t_clean = _clean_ann_text(str(r.get("title_snippet", "")))
+        d_clean = _clean_ann_text(str(r.get("desc_raw", "")))
+        blob = f"{d_clean} | {t_clean}"
+        event_type = _classify_lifecycle_event(blob)
+        if not event_type:
+            continue
+        headline, description = (t_clean, d_clean) if len(t_clean) >= len(d_clean) else (d_clean, t_clean)
+        old_sym, new_sym = _extract_symbol_pair(blob)
+        pdf_url = str(r.get("pdf_url", "") or "").strip()
+        if pdf_url in ("", "nan", "None"):
+            pdf_url = ""
+        events.append({
+            "date": str(r.get("date", ""))[:10],
+            "event_type": event_type,
+            "old_symbol": old_sym,
+            "new_symbol": new_sym,
+            "headline": headline[:300],
+            "description": description[:300],
+            "announcement_type": str(r.get("announcement_type", "") or ""),
+            "seq_id": str(r.get("seq_id", "") or ""),
+            "pdf_url": pdf_url or None,
+            "source": "NSE announcement",
+        })
+    return events
+
+
+def _lifecycle_announcements() -> pd.DataFrame | None:
+    """Small cached subset of announcements that look like lifecycle filings."""
+    global _LIFECYCLE_CAND_CACHE
+    now = time.time()
+    if _LIFECYCLE_CAND_CACHE["df"] is not None and now - _LIFECYCLE_CAND_CACHE["ts"] < 300:
+        return _LIFECYCLE_CAND_CACHE["df"]
+    ann = data_loader.get("announcements")
+    if ann is None or getattr(ann, "empty", True):
+        # Fallback for standalone/test processes where DataLoader has not been
+        # initialised yet; the backend runtime normally serves this from cache.
+        try:
+            from engines.common import config as _cfg
+            p = Path(_cfg.INTELLIGENCE_DIR) / "company_announcements.csv"
+            if p.exists():
+                ann = pd.read_csv(p, low_memory=False)
+        except Exception:
+            ann = None
+    if ann is None or getattr(ann, "empty", True):
+        return None
+    title = ann.get("title_snippet", pd.Series("", index=ann.index)).fillna("").astype(str)
+    desc = ann.get("desc_raw", pd.Series("", index=ann.index)).fillna("").astype(str)
+    text = title + " | " + desc
+    cand = ann[text.str.contains(_LIFECYCLE_SCAN_RE, case=False, regex=True, na=False)].copy()
+    _LIFECYCLE_CAND_CACHE = {"ts": now, "df": cand}
+    return cand
+
+
+def _build_symbol_history(symbol: str) -> list[dict]:
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return []
+    now = time.time()
+    with _SYMBOL_HISTORY_LOCK:
+        cached = _SYMBOL_HISTORY_RESULT_CACHE.get(sym)
+        if cached and now - cached[0] < 300:
+            return cached[1]
+    events = _build_symbol_history_from_df(_lifecycle_announcements(), sym)
+    with _SYMBOL_HISTORY_LOCK:
+        _SYMBOL_HISTORY_RESULT_CACHE[sym] = (now, events)
+    return events
 
 
 @router.get("/{symbol}")
@@ -1436,6 +1628,10 @@ def get_stock_detail(symbol: str):
                     agm_signal["pdf_url"] = str(match.iloc[0]["pdf_url"])
                     agm_signal["seq_id"]  = str(match.iloc[0].get("seq_id", ""))
 
+    # Symbol/name/ISIN lifecycle history derived from existing announcements
+    # (same evidence + AI flow as Governance Signal; no local download/store).
+    symbol_history = _build_symbol_history(sym)
+
     # ── Structured thesis (visual card data) ─────────────────────────────────
     structured_thesis = _build_structured_thesis(
         sym, row, fundamentals, technical, shareholding, holding_trends,
@@ -1609,6 +1805,7 @@ def get_stock_detail(symbol: str):
         "insider": insider_signal,
         "concall": concall_signal,
         "agm":     agm_signal,
+        "symbol_history": symbol_history,
         # Phase G consensus
         "consensus": consensus,
         "stock_intelligence": stock_intelligence,

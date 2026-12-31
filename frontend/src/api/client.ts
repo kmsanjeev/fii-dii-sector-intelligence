@@ -372,6 +372,7 @@ export type Stock = {
   insider?: Record<string, string | number | null>
   concall?: Record<string, string | number | null>
   agm?:     Record<string, string | number | null>
+  symbol_history?: SymbolHistoryEvent[]
   // Phase G consensus
   consensus?: Record<string, string | number | null>
   // Phase AF AstroFinance
@@ -460,9 +461,9 @@ export const fetchStockAnnouncements = (symbol: string, limit = 20) =>
     `/stocks/${symbol}/announcements?limit=${limit}`
   ).then(r => r.data)
 
-export const fetchAnnouncementSummary = (pdf_url: string, seq_id: string, title: string) =>
+export const fetchAnnouncementSummary = (pdf_url: string, seq_id: string, title: string, mode = '') =>
   api.get<{ summary: string; cached: boolean }>(
-    `/stocks/announcement-summary?pdf_url=${encodeURIComponent(pdf_url)}&seq_id=${encodeURIComponent(seq_id)}&title=${encodeURIComponent(title)}`
+    `/stocks/announcement-summary?pdf_url=${encodeURIComponent(pdf_url)}&seq_id=${encodeURIComponent(seq_id)}&title=${encodeURIComponent(title)}${mode ? `&mode=${encodeURIComponent(mode)}` : ''}`
   ).then(r => r.data)
 
 export const fetchNewsArticleSummary = (url: string, article_id: string, headline: string, themes = '') =>
@@ -478,6 +479,19 @@ export interface NewsArticle {
   link:       string
   article_id: string
   themes:     string
+}
+
+export interface SymbolHistoryEvent {
+  date:               string
+  event_type:         string
+  old_symbol?:        string | null
+  new_symbol?:        string | null
+  headline:           string
+  description?:       string
+  announcement_type?: string
+  seq_id?:            string
+  pdf_url?:           string | null
+  source?:            string
 }
 
 export interface Announcement {
@@ -825,10 +839,13 @@ export type ReplaySummary = {
   short_trades: number
 }
 
+export type ReplayStore = 'proxy' | 'real_futures'
+
 export type PlaybookReplayResponse = {
   contract_version: string
   generated_at: string
   interval: string
+  store?: ReplayStore
   available: boolean
   qty_mode?: string
   qty_per_trade?: number | null
@@ -851,14 +868,15 @@ export type PlaybookReplayResponse = {
 
 export type ReplayStatusResponse = {
   contract_version: string
+  store?: ReplayStore
   coverage: ReplayCoverageRow[]
   available_bars: number
   last_replay: PlaybookReplayResponse | null
   updated_at: string
 }
 
-export const fetchReplayStatus = () =>
-  api.get<ReplayStatusResponse>('/futures-playbook/replay').then(r => r.data)
+export const fetchReplayStatus = (store: ReplayStore = 'proxy') =>
+  api.get<ReplayStatusResponse>('/futures-playbook/replay', { params: { store } }).then(r => r.data)
 
 export const runPlaybookReplay = (payload: {
   interval: string
@@ -869,6 +887,7 @@ export const runPlaybookReplay = (payload: {
   slippage_bps?: number
   fee_bps?: number
   vwap_exit?: boolean
+  store?: ReplayStore
 }) => api.post<PlaybookReplayResponse>('/futures-playbook/replay', payload, { timeout: 300000 }).then(r => r.data)
 
 export type ReplayJobResponse = {
@@ -889,6 +908,7 @@ export const startPlaybookReplay = (payload: {
   slippage_bps?: number
   fee_bps?: number
   vwap_exit?: boolean
+  store?: ReplayStore
 }) => api.post<ReplayJobResponse>('/futures-playbook/replay/start', payload).then(r => r.data)
 
 export const fetchReplayJob = (jobId: string) =>
