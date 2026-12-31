@@ -215,7 +215,9 @@ async def _get_news() -> list[dict]:
             unique.append(it)
 
     _cache_data = [asdict(it) for it in unique[:_MAX]]
-    _cache_ts   = time.time()
+    # Cache a successful result for the full TTL; retry an empty result after
+    # 2 minutes instead of hiding feed outages for 30 minutes.
+    _cache_ts = time.time() if _cache_data else time.time() - _TTL + 120
     return _cache_data
 
 
@@ -223,6 +225,18 @@ async def _get_news() -> list[dict]:
 
 @router.get("")
 async def get_news():
-    """Latest market news from global RSS feeds (30-min cache)."""
+    """Latest market news from global RSS feeds (30-min cache).
+
+    ``state`` is explicit: OK when items are available, NO_NEWS when every
+    configured feed failed or returned no entries (never silently look like a
+    successful empty list).
+    """
     items = await _get_news()
-    return {"items": items, "cached_at": int(_cache_ts), "count": len(items)}
+    state = "OK" if items else "NO_NEWS"
+    return {
+        "items": items,
+        "cached_at": int(_cache_ts),
+        "count": len(items),
+        "state": state,
+        "message": None if items else "No market news available from configured feeds right now.",
+    }
