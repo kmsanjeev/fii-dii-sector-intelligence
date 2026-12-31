@@ -24,6 +24,19 @@ This document acts as the authoritative reference for platform development plann
 
 ---
 
+# Recent Module Updates (2026-12-30)
+
+| Module | Change | Completion | Evidence |
+|---|---|---|---|
+| Corporate Actions Acquisition / Derived adjustment | Legacy SPLT/FRM split wording parsed; 13 missed splits fixed | 100% | `engines/acquisition/nse_corporate_actions_acquisition_engine.py`; 70 tests passed |
+| Price Adjustment / Stock History cache | Adjusted bhavcopy 1995-2017 rebuilt; 13 symbols repaired; incremental refresh to 2026-12-29 | 100% | `scripts/repair_missing_split_adjustments.py`; `data/execution/split_adjustment_repair_report.json` |
+| Weekly RSI Portfolio Validation (new) | Rs 10L walk-forward validator for weekly RSI big-move champion rule | 100% (validator); strategy FAIL economic hurdle | `engines/backtest/weekly_rsi_portfolio.py`; `data/execution/weekly_rsi_portfolio_validation/summary.json` |
+| Ops / Backup | `backup.ps1` off removed `F:` with free-space preflight | 100% | `backup.ps1` |
+| News API | Explicit OK / NO_NEWS state + shorter empty-feed retry | 100% | `backend/routers/news.py`; `tests/test_news_no_news_state.py` |
+| Test Baseline | Freshness fixture deterministic; API contract baseline refreshed | 100% | `tests/test_market_freshness_contract.py`, `tests/test_api_contract_baseline.py`, fixture 210 paths/226 ops |
+
+---
+
 # Module Classification Framework
 
 ---

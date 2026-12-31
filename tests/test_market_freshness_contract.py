@@ -48,6 +48,10 @@ def test_scheduled_future_dates_are_not_misclassified_as_quality_warnings(
         source,
         pd.DataFrame({"event_date": ["2026-08-31"], "value": [1]}),
         now=pd.Timestamp("2026-08-21"),
+        # Deterministic file timestamp: without this the tmp file's real mtime
+        # (today) is in the future relative to the injected `now` and freshness
+        # becomes UNKNOWN on any later calendar date.
+        updated_override="2026-08-21T18:00:00+00:00",
     )
 
     assert metadata["freshness"] in {"EOD", "DELAYED", "STALE"}

@@ -1,12 +1,17 @@
 # MASTER CHECKLIST
-## Capital Flow Intelligence Platform | Updated 2026-12-29
+## Capital Flow Intelligence Platform | Updated 2026-12-30
 
 Legend:  [x] Completed  [-] In Progress  [ ] Not Started
 
 ---
 
-# CURRENT CHECKLIST SNAPSHOT - 2026-12-29 (LATEST FIRST)
+# CURRENT CHECKLIST SNAPSHOT - 2026-12-30 (LATEST FIRST)
 
+[x] Corporate-action adjustment fix (2026-12-30): legacy `SPLT`/`FRM` split wording parsed (13 splits incl. JSWSTEEL, KARURVYSYA, SOLARINDS); derived CA refreshed; adjusted bhavcopy 1995-2017 rebuilt; 13 stock_history symbols repaired and PG-synced; `test_corporate_actions_refresh.py` 70 passed
+[x] Data freshness (2026-12-30): stock_history incremental refresh processed pending 2026-12-28/29 sessions (manifest advanced from 2026-12-24)
+[x] Weekly RSI big-move rule portfolio walk-forward (2026-12-30): `weekly_rsi_portfolio.py` Rs 10L rules; full +13.77% / 1.00% CAGR / PF 1.34, OOS +0.37% / 0.07% CAGR vs NIFTY 11.57% / 7.29% CAGR -> **FAIL economic hurdle**, no paper/live wiring
+[x] Ops debt (2026-12-30): `backup.ps1` moved off removed `F:` with `FII_DII_BACKUP_TARGET` and free-space preflight; known tests fixed (freshness deterministic fixture; API baseline 210 paths/226 ops); news `/api/news` explicit `OK`/`NO_NEWS` state
+[ ] Broker verification remains deferred per user instruction
 [x] PostgreSQL source-of-truth + pipeline: `veda-postgres` `:5433`, pipeline `20261227_211645` 56/56, classification v5, sector rotation 27/27, REIT/InvIT fixed
 [x] Multi-account brokers + Portfolio: 8 official MCP + 3 Open API providers, live Dhan PD/SKHUF + HDFC Sky MAIN, Dashboard/books/unified holdings/F&O card, Settings/Broker UX
 [x] Global Brokers section + Delta Exchange India (2026-12-29): separate extensible Settings  GLOBAL BROKERS card; official Delta REST API signed read-only GET integration (wallet balances + margined positions), encrypted credentials, provider fabric `delta-exchange`; tests backend + frontend green; hosted MCP app registration/allowlist remains separate operator step

@@ -15,15 +15,22 @@
 # WHAT IS NOT (rebuildable by engines, or secrets):
 #   data\intelligence, data\cache, data\backtest, data\aggregated, logs, .env
 #
-# Usage:   .\backup.ps1                     (default target F:\Projects\fii-dii-backup)
+# Usage:   .\backup.ps1                     (default: FII_DII_BACKUP_TARGET env var,
+#                                             else D:\Projects\fii-dii-backups)
 #          .\backup.ps1 -Target "G:\bak"
 # Schedule: registered as weekly Windows Scheduled Task (Sunday 08:00 IST,
 #           outside market hours per G-A-04). See CHANGELOG v4.31.0.
 #
-# Exit codes: 0 = success + verified, 1 = robocopy failure or verify mismatch.
+# Target storage: the full NSE archive is ~30 GB, so a local fixed disk may not
+# have enough free space. Point FII_DII_BACKUP_TARGET or -Target at an attached
+# external/USB drive and the preflight below will refuse to start unless the
+# target has room for the complete mirror plus 5% headroom.
+#
+# Exit codes: 0 = success + verified, 1 = robocopy failure or verify mismatch,
+#             2 = precondition failure (bad target / insufficient space).
 
 param(
-    [string]$Target = "F:\Projects\fii-dii-backup"
+    [string]$Target = $(if ($env:FII_DII_BACKUP_TARGET) { $env:FII_DII_BACKUP_TARGET } else { "D:\Projects\fii-dii-backups" })
 )
 
 $ErrorActionPreference = "Continue"
@@ -55,8 +62,26 @@ function Write-Log([string]$msg) {
 
 $targetDrive = Split-Path -Qualifier $Target
 if (-not (Test-Path $targetDrive)) {
-    Write-Log "FATAL: backup drive $targetDrive not available -- is the external drive plugged in?"
-    exit 1
+    Write-Log "FATAL: backup drive $targetDrive not available -- attach the drive or set FII_DII_BACKUP_TARGET."
+    exit 2
+}
+$driveName = $targetDrive.TrimEnd(':', '\')
+$driveInfo = Get-PSDrive -Name $driveName -ErrorAction SilentlyContinue
+if ($null -eq $driveInfo -or $null -eq $driveInfo.Free) {
+    Write-Log "FATAL: cannot determine free space for backup drive $targetDrive."
+    exit 2
+}
+$requiredBytes = [long]0
+foreach ($d in $Dirs) {
+    $srcCheck = Join-Path $DataRoot $d
+    if (Test-Path $srcCheck) {
+        $requiredBytes += [long](Get-ChildItem $srcCheck -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    }
+}
+$needBytes = [long]($requiredBytes * 1.05)
+if ([long]$driveInfo.Free -lt $needBytes) {
+    Write-Log ("FATAL: insufficient space on {0} need {1:N2} GB, free {2:N2} GB. Attach a larger drive or set FII_DII_BACKUP_TARGET." -f $targetDrive, ($needBytes / 1GB), ([long]$driveInfo.Free / 1GB))
+    exit 2
 }
 if (-not (Test-Path $Target)) { New-Item -ItemType Directory -Force $Target | Out-Null }
 
