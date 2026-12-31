@@ -82,6 +82,12 @@ def _price_on_or_before(series: pd.Series, date: pd.Timestamp) -> Optional[float
     return float(series[mask].iloc[-1])
 
 
+def _next_session_date(series: pd.Series, signal_date: pd.Timestamp) -> Optional[pd.Timestamp]:
+    """First trading date strictly after signal_date (next-bar entry, no same-bar fill)."""
+    future = series.index[series.index > signal_date]
+    return future[0] if len(future) else None
+
+
 def _trade_row(symbol: str, sector: str, entry_date: pd.Timestamp,
                series: pd.Series, strategy: str,
                label: str = "", score: float = 0.0,
@@ -97,14 +103,20 @@ def _trade_row(symbol: str, sector: str, entry_date: pd.Timestamp,
         "bull_run_score": round(score, 1),
         "strategy":     strategy,
     }
+    last_data_date = series.index.max() if len(series) else None
     for h in HORIZONS:
-        if ep and ep > 0:
-            exit_dt    = entry_date + pd.Timedelta(days=h)
+        exit_dt = entry_date + pd.Timedelta(days=h)
+        if (
+            ep and ep > 0
+            and last_data_date is not None
+            and last_data_date >= exit_dt
+        ):
             exit_price = _price_on_or_before(series, exit_dt)
             row[f"ret_{h}d"] = (
                 round((exit_price - ep) / ep * 100, 2) if exit_price else None
             )
         else:
+            # Horizon not elapsed (or no data): never reuse a stale close.
             row[f"ret_{h}d"] = None
     return row
 
@@ -135,43 +147,19 @@ def run_label_screen(label: str = "EMERGING", lookback_days: int = 180) -> dict:
     EMERGING actually rising over the last N days?
     """
     logger.info("[Backtest/Label] label=%s lookback=%dd", label, lookback_days)
-    BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
-
-    universe = _load_bull_universe()
-    subset   = universe[universe["label"] == label].reset_index(drop=True)
-    if subset.empty:
-        return {"error": f"No symbols found with label={label}"}
-
-    today      = pd.Timestamp.now().normalize()
-    entry_date = today - pd.Timedelta(days=lookback_days)
-    trades: list[dict] = []
-
-    for _, row in subset.iterrows():
-        series = _load_price_series(str(row["symbol"]))
-        if series is None or len(series) < 5:
-            continue
-        t = _trade_row(
-            symbol     = str(row["symbol"]),
-            sector     = str(row.get("sector") or ""),
-            entry_date = entry_date,
-            series     = series,
-            strategy   = f"LABEL_SCREEN_{label}",
-            label      = label,
-            score      = float(row.get("bull_run_score") or 0),
+    # Look-ahead bias: current labels cannot be projected onto past entry dates
+    # without point-in-time label snapshots. Disabled rather than fabricating
+    # a retrospective "backtest".
+    return {
+        "error": (
+            "LABEL_SCREEN_DISABLED: look-ahead bias -- current labels cannot be "
+            "applied to historical entry dates without point-in-time label snapshots."
         )
-        if t["entry_price"]:
-            trades.append(t)
+    }
 
-    if not trades:
-        return {"error": "No price data available for any symbol in this label"}
-
-    # Use the closest HORIZONS column to lookback_days as the primary metric
-    primary = min(HORIZONS, key=lambda h: abs(h - lookback_days))
-    metrics  = compute_metrics(trades, ret_col=f"ret_{primary}d")
-    _save(trades, {"strategy": f"LABEL_SCREEN_{label}",
-                   "params": {"label": label, "lookback_days": lookback_days}, **metrics})
-    logger.info("[Backtest/Label] %d trades, hit_rate=%.1f%%", len(trades), metrics["hit_rate"])
-    return {"trades": trades, "metrics": metrics, "strategy": f"LABEL_SCREEN_{label}"}
+    # Original retrospective implementation removed: it used current labels for
+    # historical entry dates (look-ahead bias). Re-enable only with point-in-time
+    # label snapshots.
 
 
 # ── Strategy 2: Momentum Screen ───────────────────────────────────────────────
@@ -218,14 +206,18 @@ def _scan_symbol_momentum(row: pd.Series, start_dt: pd.Timestamp, end_dt: pd.Tim
         if (ed - last_entry).days < 45:
             continue
         last_entry = ed
+        entry_dt = _next_session_date(series, ed)
+        if entry_dt is None:
+            continue
         t = _trade_row(
-            symbol     = str(row["symbol"]),
-            sector     = str(row.get("sector") or ""),
-            entry_date = ed,
-            series     = series,
-            strategy   = "MOMENTUM_SCREEN",
-            label      = str(row.get("label") or ""),
-            score      = float(row.get("bull_run_score") or 0),
+            symbol      = str(row["symbol"]),
+            sector      = str(row.get("sector") or ""),
+            entry_date  = entry_dt,
+            series      = series,
+            strategy    = "MOMENTUM_SCREEN",
+            label       = str(row.get("label") or ""),
+            score       = float(row.get("bull_run_score") or 0),
+            entry_price = float(series.loc[entry_dt]),
         )
         if t["entry_price"]:
             trades.append(t)

@@ -16,7 +16,7 @@ from typing import Any
 
 from engines.common.repository_inventory import iter_inventory_files
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_PATH = ROOT / "docs" / "current-state" / "p024" / "m001_inventory.json"
 
 SEARCH_PATTERNS: dict[str, re.Pattern[str]] = {

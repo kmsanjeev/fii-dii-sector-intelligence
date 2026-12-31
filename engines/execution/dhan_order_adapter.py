@@ -47,8 +47,13 @@ class DhanOrderAdapter:
     """
 
     def __init__(self, client_id: str, access_token: str):
-        from dhanhq import dhanhq as DhanHQ
-        self._client = DhanHQ(str(client_id), str(access_token))
+        from engines.execution.order_manager import live_trading_gate
+
+        gate = live_trading_gate()
+        if not gate["allowed"]:
+            raise RuntimeError(f"Live trading is locked: {gate['reason']}")
+        from dhanhq import DhanContext, dhanhq as DhanHQ
+        self._client = DhanHQ(DhanContext(str(client_id), str(access_token)))
         logger.info("[DhanOrder] Adapter ready for client %s", client_id[:4] + "****")
 
     # ── Order placement ────────────────────────────────────────────────────────
@@ -68,9 +73,23 @@ class DhanOrderAdapter:
         Place an order via Dhan API.
         Returns (broker_order_id, error_str). error_str is "" on success.
         """
-        segment  = _ORDER_EXCHANGE.get(exchange.upper(), "NSE_EQ")
-        otype    = _ORDER_TYPE.get(order_type.upper(), "MARKET")
-        txn_type = action.upper()
+        segment = _ORDER_EXCHANGE.get(str(exchange or "").upper())
+        if not segment:
+            return ("", f"Unsupported exchange: {exchange}")
+        otype = _ORDER_TYPE.get(str(order_type or "").upper())
+        if otype not in {"MARKET", "LIMIT"}:
+            return ("", f"Unsupported order type for this adapter: {order_type}")
+        txn_type = str(action or "").upper()
+        if txn_type not in {"BUY", "SELL"}:
+            return ("", f"Invalid action: {action}")
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+            return ("", "Quantity must be a positive integer")
+        if not str(security_id or "").strip():
+            return ("", "security_id is required")
+        if otype == "LIMIT" and float(price or 0.0) <= 0:
+            return ("", "LIMIT order requires a positive price")
+        if product_type not in {"CNC", "MIS", "NRML", "MTF"}:
+            return ("", f"Unsupported product type: {product_type}")
 
         try:
             r = self._client.place_order(
@@ -131,10 +150,15 @@ class DhanOrderAdapter:
                 return None
             data = r.get("data") or {}
             raw  = str(data.get("orderStatus", "")).upper()
+            filled_raw = data.get("filledQty", data.get("tradedQuantity", 0))
+            avg_raw = data.get(
+                "avgTradedPrice",
+                data.get("averagePrice", data.get("avgPrice", data.get("tradedPrice", 0.0))),
+            )
             return {
                 "status":     _STATUS_MAP.get(raw, raw),
-                "filled_qty": int(data.get("filledQty", 0)),
-                "avg_price":  float(data.get("price", 0.0)),
+                "filled_qty": int(float(filled_raw or 0)),
+                "avg_price":  float(avg_raw or 0.0),
             }
         except Exception as exc:
             logger.warning("[DhanOrder] get_order_status error: %s", exc)

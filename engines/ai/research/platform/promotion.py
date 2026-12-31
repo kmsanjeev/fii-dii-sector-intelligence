@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -369,17 +371,26 @@ class VedicAstrologyPromotionMaterializer:
 
     def _write_transaction(self, writes: dict[Path, str]) -> dict[str, str | None]:
         snapshot: dict[str, str | None] = {}
-        applied: list[Path] = []
+        staged: list[tuple[Path, Path]] = []
         try:
             for path, content in writes.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 key = str(path)
                 if key not in snapshot:
                     snapshot[key] = path.read_text(encoding="utf-8") if path.exists() else None
-                path.write_text(content, encoding="utf-8")
-                applied.append(path)
+                tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+                tmp.write_text(content, encoding="utf-8")
+                staged.append((tmp, path))
+            for tmp, path in staged:
+                os.replace(tmp, path)
             return snapshot
         except Exception:
+            for tmp, _ in staged:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
             self._restore_transaction(snapshot)
             raise
 
@@ -391,7 +402,9 @@ class VedicAstrologyPromotionMaterializer:
                     path.unlink()
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(original, encoding="utf-8")
+            tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp.write_text(original, encoding="utf-8")
+            os.replace(tmp, path)
 
     def _load_models(self, directory: Path, model_cls) -> list[Any]:
         if not directory.exists():

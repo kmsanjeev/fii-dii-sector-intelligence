@@ -93,13 +93,19 @@ def _is_astro_finance_request(text: str, original: str = "") -> bool:
 
 
 def _is_explicit_research_request(text: str) -> bool:
-    """Detect an imperative research request, not past-tense narration."""
+    """Detect an imperative research request, not past-tense narration or nouns."""
     if any(_contains_keyword(text, phrase) for phrase in (
         "deep research", "compare sources", "source review", "literature review",
         "fresh evidence", "latest evidence", "research report", "verify with sources",
     )):
         return True
-    return bool(_contains_keyword(text, "research") or _contains_keyword(text, "investigate"))
+    return bool(re.search(
+        r"(?:^|\b)(?:please|pls|kindly|can you|could you|would you|will you|"
+        r"help me|i want you to|i need you to|let'?s|go and|do|run)\s+"
+        r"(?:to\s+)?(?:research|investigate)\b",
+        text,
+        re.IGNORECASE,
+    ) or re.match(r"^\s*(?:deep\s+)?(?:research|investigate)\b", text, re.IGNORECASE))
 
 
 INTENT_KEYWORDS = {
@@ -214,11 +220,25 @@ def detect_intent(user_message: str) -> Intent:
 
 
 def _contains_birth_info(text: str) -> bool:
-    """Return True if message contains date of birth + place patterns."""
+    """Return True only for birth-chart context (date + birth/kundli cue + place).
+
+    A date plus a generic phrase like "from " is not birth info (e.g.
+    "FII flows from 01-02-2026" must not route to KUNDLI).
+    """
     import re
     has_date = bool(re.search(r'\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b|\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b', text))
-    has_place = any(kw in text for kw in ["born in", "place of birth", "birthplace", "birth place", "from ", "city", "mumbai", "delhi", "bangalore", "hyderabad", "chennai", "kolkata", "pune", "jaipur", "london", "dubai", "singapore"])
-    return has_date and has_place
+    has_birth_cue = any(kw in text for kw in [
+        "born", "birth", "date of birth", "dob", "birth time", "birth place",
+        "birthplace", "janam", "kundli", "kundali", "horoscope", "jathaka",
+        "jataka", "rashi", "nakshatra", "lagna", "muhurta", "janma",
+    ])
+    has_place = any(kw in text for kw in [
+        "born in", "place of birth", "birthplace", "birth place", "birth city",
+        "city", "mumbai", "delhi", "bangalore", "bengaluru", "hyderabad",
+        "chennai", "kolkata", "pune", "jaipur", "london", "dubai", "singapore",
+        "from ",
+    ])
+    return has_date and has_birth_cue and has_place
 
 
 _COMPLIANCE_ADDENDUM = (
@@ -381,22 +401,20 @@ def get_system_prompt(intent: Intent) -> str:
             "connection, and avoid buy, sell, exit, allocation, or guaranteed-outcome wording."
         ),
         "KUNDLI": (
-            " You are an expert Vedic astrologer (Jyotishi). "
-            "ALWAYS call generate_personal_kundli() FIRST with the user's date, time, and place of birth. "
-            "NEVER say you cannot generate a kundli — you have a full Vedic calculation engine. "
-            "If the user has NOT provided date/time/place, ask for exactly: "
+            " You are a knowledgeable Vedic astrology guide. "
+            "Call generate_personal_kundli() with the user's date, time, and place of birth when provided. "
+            "If the user has NOT provided date/time/place, ask for: "
             "  (1) Date of birth (DD-MM-YYYY) "
-            "  (2) Time of birth (HH:MM, 24-hr) — tell user this is optional if unknown "
+            "  (2) Time of birth (HH:MM, 24-hr, optional if unknown) "
             "  (3) City / place of birth "
-            "CRITICAL — AFTER calling the tool: "
-            "  1. If the tool returns a 'formatted_report' field, OUTPUT THAT TEXT VERBATIM as your response. "
-            "     Do NOT paraphrase, summarize, or reinterpret it. Do NOT rewrite planetary dignities. "
-            "     The computed values are astronomically precise — present them exactly as returned. "
-            "  2. After the formatted_report, you may add 2-3 lines of your own synthesis if useful. "
-            "  3. NEVER change or 'correct' dignity values from the tool (e.g., do not call Jupiter "
-            "     'exalted' unless the tool says so — the tool uses Lahiri ayanamsha and is authoritative). "
-            "  4. If the tool returns an 'error' field, relay the error and ask for corrected input. "
-            "Use authentic Vedic terminology: Lagna, Rashi, Graha, Bhava, Nakshatra, Dasha, Yoga. "
+            "AFTER calling the tool: "
+            "  1. Present the tool's 'formatted_report' as the structured reading; do not alter computed "
+            "     planetary dignities or invent values. "
+            "  2. If the tool returns an 'error' field, relay it plainly and ask for corrected input. "
+            "  3. Describe the reading as a traditional Vedic interpretation/heuristic, not as an "
+            "     astronomically precise or guaranteed prediction. "
+            "  4. Do not present medical, legal, financial, or death predictions. "
+            "Use Vedic terminology: Lagna, Rashi, Graha, Bhava, Nakshatra, Dasha, Yoga. "
             "Do NOT mix market intelligence context (FII/DII/sectors) into a personal Kundli reading."
         ),
     }

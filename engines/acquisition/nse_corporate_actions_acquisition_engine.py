@@ -20,7 +20,9 @@ Derived:
         nse_corporate_actions_derived.parquet
 """
 
+import os
 import sys
+import time
 from datetime import date
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +39,7 @@ from engines.common.config import (
     CORPORATE_ACTION_START_YEAR,
     CORPORATE_ACTIONS_DIR,
     EQUITY_MASTER_DIR,
+    REPORTS_DIR,
     WRITE_CSV,
     WRITE_PARQUET,
 )
@@ -114,6 +117,40 @@ EXPECTED_COLUMNS = [
 # HELPERS
 # ============================================================
 
+CORPORATE_ACTION_RATE_LIMIT_S = 1.0
+
+
+def _atomic_write_csv(df: pd.DataFrame, path: Path) -> None:
+    """Write CSV via temp + os.replace; leaves no partial output."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            df.to_csv(fh, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _atomic_write_parquet(df: pd.DataFrame, path: Path) -> None:
+    """Write parquet via temp + os.replace; leaves no partial output."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        df.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
 def ensure_storage():
 
     CORPORATE_ACTIONS_DIR.mkdir(
@@ -122,6 +159,11 @@ def ensure_storage():
     )
 
     EQUITY_MASTER_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    REPORTS_DIR.mkdir(
         parents=True,
         exist_ok=True
     )
@@ -461,17 +503,11 @@ def refresh_master():
 
     if WRITE_CSV:
 
-        master.to_csv(
-            MASTER_CSV,
-            index=False
-        )
+        _atomic_write_csv(master, MASTER_CSV)
 
     if WRITE_PARQUET:
 
-        master.to_parquet(
-            MASTER_PARQUET,
-            index=False
-        )
+        _atomic_write_parquet(master, MASTER_PARQUET)
 
     logger.info(
         f"Master refreshed: "
@@ -503,6 +539,10 @@ def parse_adjustment_factor(
         .upper()
         .strip()
     )
+    # Legacy NSE wording uses SPLT / FRM (e.g. "Fv Splt Frm Rs 10 To Re 1").
+    # Normalise these before matching so face-value splits are never skipped.
+    text = re.sub(r"\bSPLT\b", "SPLIT", text)
+    text = re.sub(r"\bFRM\b", "FROM", text)
 
     # Bonus NCRPS / preference shares / debentures are not equity bonuses and
     # do not change the equity price. Never back-adjust equity/futures prices
@@ -796,17 +836,11 @@ def refresh_derived():
 
     if WRITE_CSV:
 
-        derived.to_csv(
-            DERIVED_CSV,
-            index=False
-        )
+        _atomic_write_csv(derived, DERIVED_CSV)
 
     if WRITE_PARQUET:
 
-        derived.to_parquet(
-            DERIVED_PARQUET,
-            index=False
-        )
+        _atomic_write_parquet(derived, DERIVED_PARQUET)
 
     logger.info(
         f"Derived refreshed: "
@@ -821,7 +855,8 @@ def refresh_derived():
 # ============================================================
 
 ACQUISITION_LOG = (
-    CORPORATE_ACTIONS_DIR /
+    REPORTS_DIR /
+    "corporate_actions" /
     "corporate_actions_acquisition_log.csv"
 )
 
@@ -862,14 +897,19 @@ def log_acquisition_run(
             ignore_index=True
         )
 
-    row.to_csv(
-        ACQUISITION_LOG,
-        index=False
-    )
+    _atomic_write_csv(row, ACQUISITION_LOG)
     
 # ============================================================
 # DOWNLOAD YEAR
 # ============================================================
+
+def _record_keys(df: pd.DataFrame) -> set:
+    cols = [c for c in ("symbol", "subject", "exDate", "isin") if c in df.columns]
+    if not cols or df.empty:
+        return set()
+    normalized = df[cols].fillna("").astype(str).apply(lambda col: col.str.strip())
+    return set(normalized.itertuples(index=False, name=None))
+
 
 def download_year(
     year: int
@@ -882,11 +922,20 @@ def download_year(
         f"Download: {year}"
     )
 
+    csv_file = year_csv_file(year)
+    existing_keys: set = set()
+    if csv_file.exists():
+        try:
+            existing_keys = _record_keys(pd.read_csv(csv_file))
+        except Exception as exc:
+            logger.warning(f"Could not read existing {year} corporate actions: {exc}")
+
     df = fetch_year(
         year
     )
 
-    before_count = len(df)
+    fetched = len(df)
+    new_records = len(_record_keys(df) - existing_keys) if fetched else 0
 
     save_year(
         year,
@@ -904,9 +953,9 @@ def download_year(
 
     log_acquisition_run(
 
-        fetched=before_count,
+        fetched=fetched,
 
-        new_records=before_count,
+        new_records=new_records,
 
         total_master=(
             len(master)
@@ -922,7 +971,8 @@ def download_year(
     return {
 
         "year": year,
-        "fetched": before_count,
+        "fetched": fetched,
+        "new_records": new_records,
         "master": (
             len(master)
             if isinstance(
@@ -963,10 +1013,10 @@ def download_range(
 
     )
 
-    for year in progress(
+    for idx, year in enumerate(progress(
         years,
         desc="Corporate Actions"
-    ):
+    )):
 
         result = (
             download_year(
@@ -977,6 +1027,10 @@ def download_range(
         results.append(
             result
         )
+
+        # Gentle rate limit between yearly NSE requests.
+        if idx < len(years) - 1 and CORPORATE_ACTION_RATE_LIMIT_S > 0:
+            time.sleep(CORPORATE_ACTION_RATE_LIMIT_S)
 
     return results
 

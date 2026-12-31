@@ -15,6 +15,9 @@ Guardrails: G-A-01 (rate limit), G-A-02 (retry+backoff), G-A-03 (recovery queue)
             G-D-02 (atomic writes), G-D-03 (no empty writes)
 """
 
+import math
+import os
+import re
 import shutil
 import time
 from datetime import datetime, timedelta
@@ -36,10 +39,23 @@ logger = get_logger("participant_acquisition")
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-HISTORICAL_DIR = ROOT / "data" / "historical" / "institutional"
+HISTORICAL_DIR = cfg.DATA_DIR / "historical" / "institutional"
 FNO_HISTORY = HISTORICAL_DIR / "institutional_positioning_history.csv"
 CASH_HISTORY = HISTORICAL_DIR / "cash_market_flows_history.csv"
 RECOVERY_QUEUE = HISTORICAL_DIR / "participant_recovery_queue.csv"
+_UNAVAILABLE_ERROR_PATTERNS = re.compile(
+    r"(no data|not found|\b404\b|data not available|no record|holiday)",
+    re.IGNORECASE,
+)
+
+
+def _is_unavailable_error(exc: Exception) -> bool:
+    """Only explicit no-data/404/holiday messages count as unavailable days.
+
+    Broad substrings like "nse" or bare "available" masked transient/API errors
+    as holidays and skipped recovery-queue logging.
+    """
+    return bool(_UNAVAILABLE_ERROR_PATTERNS.search(str(exc) or ""))
 
 # Pre-2016 F&O participant data is not available (ADR-016 guardrail)
 FNO_MIN_DATE = "2016-01-01"
@@ -81,14 +97,23 @@ CASH_CATEGORY_MAP = {
 
 
 def _safe_float(value) -> float:
+    """Parse numeric strings; missing/invalid values become NaN (never silently 0)."""
+    if value is None:
+        return float("nan")
+    text = str(value).replace(",", "").strip()
+    if not text or text.lower() in {"nan", "none", "-", "na", "n/a"}:
+        return float("nan")
     try:
-        return float(str(value).replace(",", "").strip())
+        parsed = float(text)
     except Exception:
-        return 0.0
+        return float("nan")
+    return parsed if math.isfinite(parsed) else float("nan")
 
 
 def _net_futures(row: pd.Series) -> float:
     """Futures-only net long = (Index Long + Stock Long) - (Index Short + Stock Short)."""
+    if row is None or getattr(row, "empty", True):
+        return float("nan")
     row.index = row.index.astype(str).str.strip()
     return (
         _safe_float(row.get("Future Index Long", 0))
@@ -108,6 +133,8 @@ def _institutional_score(fii_oi, dii_oi, pro_oi, fii_vol, dii_vol, pro_vol, fii_
 
 
 def _regime(score: float) -> str:
+    if not math.isfinite(score):
+        return "UNKNOWN"
     if score > 0:
         return "ACCUMULATION"
     if score < 0:
@@ -201,7 +228,7 @@ class ParticipantAcquisitionEngine:
         updated = pd.concat([existing, new_df], ignore_index=True)
         updated = updated.drop_duplicates(subset=["Date"]).sort_values("Date").reset_index(drop=True)
         self._save_atomic(updated, FNO_HISTORY)
-        logger.info("[5A] F&O history updated: +%d rows → %d total", len(new_rows), len(updated))
+        logger.info("[5A] F&O history updated: +%d rows -> %d total", len(new_rows), len(updated))
         return len(new_rows)
 
     def _fetch_fno_day(self, derivatives, date_str: str, nse_fmt: str) -> dict | None:
@@ -213,15 +240,17 @@ class ParticipantAcquisitionEngine:
                 fii_deriv_df = derivatives.fii_derivatives_statistics(trade_date=nse_fmt)
                 break
             except Exception as exc:
-                msg = str(exc).lower()
-                if any(kw in msg for kw in ["no data", "not found", "nse", "404"]):
-                    return None  # holiday or data not yet available
+                if _is_unavailable_error(exc):
+                    return None  # explicit holiday/no-data/404 only
                 if attempt < cfg.MAX_RETRIES:
                     time.sleep(cfg.RETRY_DELAY * attempt)
                 else:
                     logger.warning("[5A] F&O %s failed after %d attempts: %s", date_str, attempt, exc)
                     self.failed_dates.append({"date": date_str, "source": "fno", "error": str(exc)})
                     return None
+
+        if any(df is None or df.empty for df in (oi_df, vol_df, fii_deriv_df)):
+            return None  # no rows published (non-trading/unavailable day)
 
         # Strip column names (nselib returns some with trailing spaces)
         for df in (oi_df, vol_df, fii_deriv_df):
@@ -316,12 +345,12 @@ class ParticipantAcquisitionEngine:
         new_df = pd.DataFrame(new_rows)
         for col in CASH_SCHEMA:
             if col not in new_df.columns:
-                new_df[col] = 0.0
+                new_df[col] = float("nan")
 
         updated = pd.concat([existing, new_df[CASH_SCHEMA]], ignore_index=True)
         updated = updated.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
         self._save_atomic(updated, CASH_HISTORY)
-        logger.info("[5A] Cash history updated: +%d rows → %d total", len(new_rows), len(updated))
+        logger.info("[5A] Cash history updated: +%d rows -> %d total", len(new_rows), len(updated))
         return len(new_rows)
 
     def _fetch_cash_day(self, capital_market, date_str: str, nse_fmt: str) -> dict | None:
@@ -332,8 +361,7 @@ class ParticipantAcquisitionEngine:
                     return None
                 break
             except Exception as exc:
-                msg = str(exc).lower()
-                if any(kw in msg for kw in ["no data", "not found", "404", "available"]):
+                if _is_unavailable_error(exc):
                     return None
                 if attempt < cfg.MAX_RETRIES:
                     time.sleep(cfg.RETRY_DELAY * attempt)
@@ -380,17 +408,29 @@ class ParticipantAcquisitionEngine:
         shutil.move(str(tmp), str(path))
 
     def _save_recovery_queue(self):
-        df = pd.DataFrame(self.failed_dates)
-        df["flagged_date"] = datetime.now().strftime("%Y-%m-%d")
+        new_df = pd.DataFrame(self.failed_dates)
+        new_df["flagged_date"] = datetime.now().strftime("%Y-%m-%d")
+        if RECOVERY_QUEUE.exists():
+            try:
+                existing = pd.read_csv(RECOVERY_QUEUE, dtype=str).fillna("")
+                combined = pd.concat([existing, new_df.astype(str)], ignore_index=True)
+                key_cols = [c for c in ("date", "source") if c in combined.columns]
+                if key_cols:
+                    combined = combined.drop_duplicates(subset=key_cols, keep="last")
+            except Exception as exc:
+                logger.warning("[5A] Could not read existing recovery queue: %s", exc)
+                combined = new_df
+        else:
+            combined = new_df
         tmp = RECOVERY_QUEUE.with_suffix(".tmp")
-        df.to_csv(tmp, index=False)
-        shutil.move(str(tmp), str(RECOVERY_QUEUE))
-        logger.warning("[5A] Recovery queue: %d entries → %s", len(df), RECOVERY_QUEUE)
+        combined.to_csv(tmp, index=False)
+        os.replace(tmp, RECOVERY_QUEUE)
+        logger.warning("[5A] Recovery queue: %d entries -> %s", len(combined), RECOVERY_QUEUE)
 
     def _print_summary(self, fno_added: int, cash_added: int):
         print()
         print("=" * 60)
-        print("PARTICIPANT ACQUISITION ENGINE — PHASE 5A COMPLETE")
+        print("PARTICIPANT ACQUISITION ENGINE - PHASE 5A COMPLETE")
         print("=" * 60)
         print(f"F&O rows added    : {fno_added}")
         print(f"Cash rows added   : {cash_added}")

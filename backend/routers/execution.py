@@ -20,6 +20,7 @@ from engines.execution.order_manager import (
     cancel_order as _cancel,
     get_blotter,
     get_order_status as _get_status,
+    live_trading_gate,
 )
 from engines.execution.signal_recommender import recommend
 
@@ -62,7 +63,12 @@ class OrderRequest(BaseModel):
 
 @router.get("/config")
 def get_config():
-    return load_config()
+    data = load_config()
+    gate = live_trading_gate()
+    if not gate["allowed"]:
+        data["paper_mode"] = True
+    data["live_trading_allowed"] = bool(gate["allowed"])
+    return data
 
 
 @router.put("/config")
@@ -70,6 +76,13 @@ def update_config(req: ConfigUpdate):
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
+    if updates.get("paper_mode") is False:
+        gate = live_trading_gate()
+        if not gate["allowed"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Live trading is locked: {gate['reason']}",
+            )
     return save_config(updates)
 
 

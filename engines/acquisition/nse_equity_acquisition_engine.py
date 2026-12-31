@@ -23,6 +23,7 @@ integrity_report.csv
 import argparse
 import asyncio
 import json
+import uuid
 from datetime import date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -42,6 +43,8 @@ if str(_ROOT) not in sys.path:
 from engines.common.config import (
     NSE_EQUITY_BHAVCOPY_DIR,
     BHAVCOPY_DIR,
+    CACHE_DIR,
+    REPORTS_DIR,
     NSE_EQUITY_VALIDATION_YEARS,
     EQUITY_MASTER_DIR,
     MIN_CONCURRENCY,
@@ -59,8 +62,32 @@ from engines.common.holiday_engine import (
 
 logger = get_logger("nse_equity_acquisition")
 
-EQUITY_VALIDATION_CACHE_FILE = NSE_EQUITY_BHAVCOPY_DIR / "_equity_validation_cache.json"
+# Derived reports and caches live outside the raw bhavcopy tree (raw immutable).
+EQUITY_REPORTS_DIR = REPORTS_DIR / "equity_acquisition"
+REGISTRY_FILE = EQUITY_REPORTS_DIR / "bhavcopy_registry.csv"
+COVERAGE_FILE = EQUITY_REPORTS_DIR / "bhavcopy_coverage_report.csv"
+AVAILABLE_YEARS_FILE = EQUITY_REPORTS_DIR / "available_years.csv"
+INTEGRITY_FILE = EQUITY_REPORTS_DIR / "integrity_report.csv"
+MISSING_DATES_FILE = EQUITY_REPORTS_DIR / "missing_dates_report.csv"
+EQUITY_VALIDATION_CACHE_FILE = CACHE_DIR / "equity_validation_cache.json"
+ISIN_OVERLAY_DIR = CACHE_DIR / "equity_isin_overlay"
+DOWNLOAD_TMP_DIR = CACHE_DIR / "equity_download_tmp"
 _EQUITY_VALIDATION_CACHE: dict[str, list[int]] | None = None
+
+
+def _atomic_write_csv(df: pd.DataFrame, path: Path) -> None:
+    """Write CSV via temp file + atomic replace; never leaves partial output."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        df.to_csv(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 BASE_URL = (
@@ -267,6 +294,7 @@ def _save_equity_validation_cache() -> None:
     if _EQUITY_VALIDATION_CACHE is None:
         return
     try:
+        EQUITY_VALIDATION_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = EQUITY_VALIDATION_CACHE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(_EQUITY_VALIDATION_CACHE, separators=(",", ":")), encoding="utf-8")
         tmp.replace(EQUITY_VALIDATION_CACHE_FILE)
@@ -544,22 +572,28 @@ async def process_day(
         csv_file = year_dir / f"{base_name}.csv"
         parquet_file = year_dir / f"{base_name}.parquet"
 
-        # VALID FILE EXISTS
-        if not force and csv_file.exists() and is_valid_bhavcopy(csv_file):
+        # VALID FILE EXISTS -- raw files are immutable; never rewrite them.
+        if csv_file.exists() and is_valid_bhavcopy(csv_file):
             if not parquet_file.exists():
                 try:
-                    pd.read_csv(csv_file).to_parquet(parquet_file, index=False)
+                    tmp_pq = DOWNLOAD_TMP_DIR / f"{base_name}.{uuid.uuid4().hex[:8]}.tmp.parquet"
+                    DOWNLOAD_TMP_DIR.mkdir(parents=True, exist_ok=True)
+                    pd.read_csv(csv_file).to_parquet(tmp_pq, index=False)
+                    if not parquet_file.exists():
+                        os.replace(tmp_pq, parquet_file)
+                    if tmp_pq.exists():
+                        tmp_pq.unlink()
                 except Exception:
                     pass
             return "SKIPPED"
 
-        # CORRUPT / FORCE-REFRESH FILE
-        for stale in (csv_file, parquet_file):
-            if stale.exists():
-                try:
-                    stale.unlink()
-                except Exception:
-                    pass
+        # EXISTING BUT CORRUPT/INVALID RAW FILE -- never delete or overwrite raw.
+        if csv_file.exists() or parquet_file.exists():
+            logger.warning(
+                "Raw file exists but is invalid; leaving untouched (manual quarantine required): %s",
+                csv_file.name,
+            )
+            return "FAILED"
 
         try:
             df = None
@@ -586,13 +620,36 @@ async def process_day(
                 return "FAILED"
 
             logger.info(f"{trade_date} | {source}")
-            df.to_csv(csv_file, index=False)
+            # Stage in a cache temp dir, then place only if no raw file appeared.
+            DOWNLOAD_TMP_DIR.mkdir(parents=True, exist_ok=True)
+            token = uuid.uuid4().hex[:8]
+            tmp_csv = DOWNLOAD_TMP_DIR / f"{base_name}.{token}.tmp.csv"
+            tmp_pq = DOWNLOAD_TMP_DIR / f"{base_name}.{token}.tmp.parquet"
             try:
-                df.to_parquet(parquet_file, index=False)
-            except Exception:
-                logger.exception("Parquet Write Failed")
+                df.to_csv(tmp_csv, index=False)
+                try:
+                    df.to_parquet(tmp_pq, index=False)
+                except Exception:
+                    logger.exception("Parquet Write Failed")
+                    if tmp_pq.exists():
+                        tmp_pq.unlink()
+                if csv_file.exists() or parquet_file.exists():
+                    logger.warning("Raw target appeared during download; leaving existing raw untouched: %s", csv_file.name)
+                    return "FAILED"
+                year_dir.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp_csv, csv_file)
+                if tmp_pq.exists():
+                    os.replace(tmp_pq, parquet_file)
+            finally:
+                for leftover in (tmp_csv, tmp_pq):
+                    if leftover.exists():
+                        try:
+                            leftover.unlink()
+                        except OSError:
+                            pass
             return "DOWNLOADED"
         except Exception:
+            logger.exception("Equity download failed for %s", trade_date)
             return "FAILED"
 
 
@@ -673,12 +730,13 @@ def download_year(year, force: bool = False):
 
 
 def fill_missing_isin_in_year(year: int) -> dict:
-    """Fill missing ISIN in raw bhavcopy files of ``year`` from sibling UDiFF dates.
+    """Build ISIN-filled overlay copies for raw bhavcopy files of ``year``.
 
-    A handful of dates (e.g. 2026-01-15, 2026-01-26) have no UDiFF archive zip on
-    NSE, so the merged legacy frame cannot carry ISIN.  ISIN is a static security
-    identifier, so filling it from any other raw date in the same year (plus the
-    official NSE master) is safe.  Rewrites CSV and parquet only when changed.
+    Raw bhavcopy files are immutable: this function never rewrites them. Missing
+    ISIN values are filled from sibling raw dates in the same year plus the
+    official NSE masters, and the enriched copies are written to
+    ``ISIN_OVERLAY_DIR / YYYY`` (cache/derived area). Unchanged overlays are not
+    rewritten, so repeated runs are idempotent.
     """
     year_dir = NSE_EQUITY_BHAVCOPY_DIR / str(year)
     if not year_dir.exists():
@@ -706,6 +764,7 @@ def fill_missing_isin_in_year(year: int) -> dict:
     for sym, isin in _isin_lookup().items():
         mapping.setdefault(sym, isin)
 
+    overlay_dir = ISIN_OVERLAY_DIR / str(year)
     files_fixed = 0
     rows_filled = 0
     for path, df in frames.items():
@@ -723,22 +782,46 @@ def fill_missing_isin_in_year(year: int) -> dict:
         if n == 0 and "ISIN" in before_cols:
             continue
         df.loc[blank, "ISIN"] = filled.loc[blank]
-        df.to_csv(path, index=False)
+
+        overlay_dir.mkdir(parents=True, exist_ok=True)
+        overlay_csv = overlay_dir / path.name
+        overlay_pq = overlay_dir / path.with_suffix(".parquet").name
+        token = uuid.uuid4().hex[:8]
+        tmp_csv = overlay_dir / f".{path.name}.{token}.tmp"
+        tmp_pq = overlay_dir / f".{path.with_suffix('.parquet').name}.{token}.tmp"
         try:
-            df.to_parquet(path.with_suffix(".parquet"), index=False)
-        except Exception:
-            logger.exception("Parquet write failed after ISIN fill: %s", path.name)
-        files_fixed += 1
-        rows_filled += n
-    print(f"ISIN fill {year}: {files_fixed} files, {rows_filled} rows", flush=True)
+            df.to_csv(tmp_csv, index=False)
+            unchanged = (
+                overlay_csv.exists()
+                and overlay_pq.exists()
+                and overlay_csv.read_bytes() == tmp_csv.read_bytes()
+            )
+            if unchanged:
+                continue
+            os.replace(tmp_csv, overlay_csv)
+            try:
+                df.to_parquet(tmp_pq, index=False)
+                os.replace(tmp_pq, overlay_pq)
+            except Exception:
+                logger.exception("Parquet overlay write failed after ISIN fill: %s", path.name)
+            files_fixed += 1
+            rows_filled += n
+        finally:
+            for leftover in (tmp_csv, tmp_pq):
+                if leftover.exists():
+                    try:
+                        leftover.unlink()
+                    except OSError:
+                        pass
+    print(f"ISIN overlay {year}: {files_fixed} files, {rows_filled} rows", flush=True)
     return {"files_fixed": files_fixed, "rows_filled": rows_filled}
 
 
 def refresh_full_schema(year: int) -> dict:
-    """Re-download every existing raw bhavcopy date of ``year`` with the full schema.
+    """Backfill missing raw bhavcopy dates of ``year`` with the full schema.
 
-    Used to upgrade compact 8-column archive files (2026) to include
-    PREV_CLOSE, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER and ISIN.
+    Existing raw files are immutable and are never overwritten or deleted; the
+    ISIN fill step writes derived overlay copies into the cache area.
     """
     year_dir = NSE_EQUITY_BHAVCOPY_DIR / str(year)
     dates: list[date] = []
@@ -928,18 +1011,7 @@ def refresh_registry():
         rows
     )
 
-    registry_file = (
-
-        BHAVCOPY_DIR /
-        "bhavcopy_registry.csv"
-
-    )
-
-    registry_df.to_csv(
-        registry_file,
-        index=False
-    )
-
+    _atomic_write_csv(registry_df, REGISTRY_FILE)
     return registry_df
 
 
@@ -1044,24 +1116,8 @@ def refresh_coverage():
         available_years
     )
 
-    coverage_df.to_csv(
-
-        BHAVCOPY_DIR /
-        "bhavcopy_coverage_report.csv",
-
-        index=False
-
-    )
-
-    available_df.to_csv(
-
-        BHAVCOPY_DIR /
-        "available_years.csv",
-
-        index=False
-
-    )
-
+    _atomic_write_csv(coverage_df, COVERAGE_FILE)
+    _atomic_write_csv(available_df, AVAILABLE_YEARS_FILE)
     return coverage_df
 
 
@@ -1075,10 +1131,7 @@ def build_integrity_report(registry: pd.DataFrame | None = None):
         integrity_df = registry[
             ["FILE_NAME", "YEAR", "STATUS"]
         ].copy()
-        integrity_df.to_csv(
-            BHAVCOPY_DIR / "integrity_report.csv",
-            index=False
-        )
+        _atomic_write_csv(integrity_df, INTEGRITY_FILE)
         return integrity_df
 
     rows = []
@@ -1140,15 +1193,7 @@ def build_integrity_report(registry: pd.DataFrame | None = None):
         rows
     )
 
-    integrity_df.to_csv(
-
-        BHAVCOPY_DIR /
-        "integrity_report.csv",
-
-        index=False
-
-    )
-
+    _atomic_write_csv(integrity_df, INTEGRITY_FILE)
     return integrity_df
     
     
@@ -1202,15 +1247,7 @@ def refresh_missing_dates(registry: pd.DataFrame | None = None):
 
     })
 
-    missing_df.to_csv(
-
-        BHAVCOPY_DIR /
-        "missing_dates_report.csv",
-
-        index=False
-
-    )
-
+    _atomic_write_csv(missing_df, MISSING_DATES_FILE)
     return missing_df
 
 
@@ -1258,7 +1295,7 @@ def incremental_update():
 
 def backfill_missing_dates():
 
-    missing_file = BHAVCOPY_DIR / "missing_dates_report.csv"
+    missing_file = MISSING_DATES_FILE
 
     if not missing_file.exists():
         refresh_missing_dates()
@@ -1304,12 +1341,7 @@ def backfill_missing_dates():
 
 def print_summary():
 
-    registry_file = (
-
-        BHAVCOPY_DIR /
-        "bhavcopy_registry.csv"
-
-    )
+    registry_file = REGISTRY_FILE
 
     if not registry_file.exists():
         return
@@ -1383,14 +1415,14 @@ def main():
         type=int,
         default=None,
         metavar="YEAR",
-        help="Re-download raw bhavcopy for YEAR with the full schema (prev close, turnover, trades, delivery, ISIN).",
+        help="Download missing raw bhavcopy dates of YEAR with the full schema; existing raw files are never overwritten.",
     )
     parser.add_argument(
         "--fill-isin",
         type=int,
         default=None,
         metavar="YEAR",
-        help="Fill missing ISIN in raw bhavcopy files of YEAR from sibling dates and NSE masters.",
+        help="Write ISIN-filled overlay copies for YEAR into cache area (raw bhavcopy files untouched).",
     )
     args = parser.parse_args()
 

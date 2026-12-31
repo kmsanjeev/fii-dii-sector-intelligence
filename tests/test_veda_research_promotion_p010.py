@@ -288,3 +288,52 @@ def test_p010_astrology_conditional_promotion_materializes_governed_artifacts_an
     assert rolled_back_candidate.promotion_state == PromotionState.PROMOTION_READY
     assert promoted_core is not None
     assert promoted_core.version_state == CoreVersionState.WITHDRAWN
+
+
+def test_p010_promotion_failure_restores_core_db_and_files(tmp_dir, monkeypatch):
+    service = _synthetic_service(tmp_dir, monkeypatch)
+    candidates = _seed_synthetic_initial(service)["candidates"]
+    candidate = candidates["Synthetic alpha improves evidence durability"]
+    service.decide_candidate(
+        candidate.candidate_id,
+        action=AdminAction.APPROVE,
+        actor_id="admin@example.com",
+        reason="Exercise DB+filesystem rollback on failed promotion.",
+    )
+    docs_path = Path(cfg.VEDA_APPROVED_CORE_KNOWLEDGE_DOCS)
+    cores_before = service.store.list_all_core_knowledge()
+    docs_before = docs_path.read_text(encoding="utf-8") if docs_path.exists() else None
+
+    def _fail_sync(**kwargs):
+        raise RuntimeError("simulated index sync failure")
+
+    monkeypatch.setattr(service, "_sync_promoted_core_index", _fail_sync)
+    with pytest.raises(RuntimeError, match="simulated index sync failure"):
+        service.promote_candidate(candidate.candidate_id, actor_id="admin@example.com")
+
+    cores_after = service.store.list_all_core_knowledge()
+    docs_after = docs_path.read_text(encoding="utf-8") if docs_path.exists() else None
+    assert [c.model_dump(mode="json") for c in cores_after] == [c.model_dump(mode="json") for c in cores_before]
+    assert docs_after == docs_before
+    failed_candidate = service.get_candidate(candidate.candidate_id)
+    assert failed_candidate is not None
+    assert failed_candidate.promotion_state == PromotionState.BLOCKED
+
+
+def test_p010_prompt_injection_flagged_source_blocks_promotion(tmp_dir, monkeypatch):
+    service = _synthetic_service(tmp_dir, monkeypatch)
+    candidates = _seed_synthetic_initial(service)["candidates"]
+    candidate = candidates["Synthetic beta decreases evidence durability"]
+    service.decide_candidate(
+        candidate.candidate_id,
+        action=AdminAction.APPROVE,
+        actor_id="admin@example.com",
+        reason="Attempt to promote a candidate backed by a prompt-injection-flagged source.",
+    )
+
+    preflight = service.run_promotion_preflight(candidate.candidate_id, actor_id="admin@example.com")
+
+    assert preflight.status.value == "BLOCKED"
+    assert any("prompt-injection" in reason.lower() for reason in preflight.blocking_reasons)
+    p13 = next(check for check in preflight.checks if check["code"] == "P13")
+    assert p13["status"] == "BLOCKED"

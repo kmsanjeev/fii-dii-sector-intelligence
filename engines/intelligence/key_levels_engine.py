@@ -256,10 +256,18 @@ def _period_ohlc(df: pd.DataFrame, period: str) -> Optional[dict]:
         close=("close", "last"),
         volume=("volume", "sum"),
     ).dropna(subset=["close"])
-    # Drop the last incomplete period; use the second-to-last complete one
-    if len(agg) < 2:
+    if agg.empty:
         return None
-    prev = agg.iloc[-2]
+    # Use the last bucket only when data reaches that bucket's period end
+    # (current period has completed); otherwise use the previous complete one.
+    last_obs = tmp.index.max()
+    last_end = agg.index[-1]
+    if last_end <= last_obs:
+        prev = agg.iloc[-1]
+    else:
+        if len(agg) < 2:
+            return None
+        prev = agg.iloc[-2]
     return {"h": float(prev["high"]), "l": float(prev["low"]), "c": float(prev["close"])}
 
 
@@ -356,9 +364,11 @@ def _compute_symbol(symbol: str, tech_row: Optional[pd.Series]) -> Optional[dict
         as_of = str(df["date"].iloc[-1])[:10]
 
         # ── ATR(14) ───────────────────────────────────────────────────────────
+        # Fail closed: never synthesise a percentage ATR fallback for levels/stops.
         atr = _atr(df)
-        if atr is None:
-            atr = close * 0.02  # fallback: 2% of price
+        if atr is None or not pd.notna(atr) or atr <= 0:
+            logger.warning("[KeyLevels] %s: ATR unavailable; skipping symbol", symbol)
+            return None
 
         # ── Monthly Pivot ──────────────────────────────────────────────────────
         mo = _period_ohlc(df, "ME")

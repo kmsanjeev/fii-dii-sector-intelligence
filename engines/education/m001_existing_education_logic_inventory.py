@@ -16,7 +16,7 @@ from typing import Any
 
 from engines.common import config as cfg
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass
@@ -297,7 +297,7 @@ class EducationLogicInventory:
 def main():
     """Execute M001 inventory."""
     print("\n" + "="*80)
-    print("VEDA-P023-M001 — EXISTING EDUCATION LOGIC INVENTORY")
+    print("VEDA-P023-M001 - EXISTING EDUCATION LOGIC INVENTORY")
     print("="*80 + "\n")
 
     inventory = EducationLogicInventory()
@@ -313,7 +313,7 @@ def main():
     print(f"[OK] Inventory complete: {results['summary']['total_records']} records")
     print(f"\nKey Findings:")
     for finding in results["key_findings"]:
-        print(f"  • {finding}")
+        print(f"  - {finding}")
 
     print(f"\nRecommendations:")
     for rec in results["recommendations"]:

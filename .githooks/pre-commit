@@ -1,3 +1,6 @@
 #!/bin/sh
 # G-SYS-02: block committing data files under data/ (explicit governed exceptions apply).
-exec py -3.11 "$(git rev-parse --show-toplevel)/scripts/check_data_git_guardrail.py"
+ROOT="$(git rev-parse --show-toplevel)"
+py -3.11 "$ROOT/scripts/check_data_git_guardrail.py" || exit 1
+# Migration guardrails: single-engine scope, secrets, raw writes, safety ack, ledger gates.
+py -3.11 -B "$ROOT/scripts/check_migration_guardrails.py" --staged || exit 1

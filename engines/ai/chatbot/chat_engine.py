@@ -908,23 +908,15 @@ class ChatEngine:
 
             if result["status"] == "ok":
                 reply = _clean_reply(result["reply"])
-                if result.get("verbatim"):
-                    # Kundli formatted_report -- user wants this honest and
-                    # unaltered, no exceptions. Explicitly skip the safety
-                    # scan rather than trust it won't false-positive.
-                    self.last_flag = {"flagged": False, "reason": None}
-                else:
-                    # Output-side check (safety.py): flags a refusal for
-                    # audit visibility (the refusal text itself is left
-                    # untouched -- it's already the correct, safe thing to
-                    # show) and replaces a leaked-system-prompt reply
-                    # before it reaches the user.
-                    reply, self.last_flag = sanitize_reply(reply)
-                    if self.last_flag["flagged"]:
-                        logger.warning(
-                            "[ChatEngine] Reply flagged: %s (provider=%s)",
-                            self.last_flag["reason"], provider["name"],
-                        )
+                # Output-side check (safety.py) always runs, including the
+                # personal-Kundli formatted report: flags refusals for audit
+                # visibility and replaces leaked-system-prompt replies.
+                reply, self.last_flag = sanitize_reply(reply)
+                if self.last_flag["flagged"]:
+                    logger.warning(
+                        "[ChatEngine] Reply flagged: %s (provider=%s)",
+                        self.last_flag["reason"], provider["name"],
+                    )
                 self.history.append({"role": "assistant", "content": reply})
                 self.history = self._bounded_history()
                 self.last_telemetry = {
@@ -1057,16 +1049,13 @@ class ChatEngine:
                     self.last_symbols.append(sym_arg.strip().upper())
                 result = self._call_tool(tc.function.name, args)
 
-                # Direct bypass for kundli: return formatted_report WITHOUT sending to LLM.
-                # This avoids MAX_TOKENS truncation of the comprehensive multi-section report.
-                # verbatim=True tells chat() to skip sanitize_reply() (safety.py) entirely --
-                # the user explicitly wants the Kundli report honest and unaltered, and this
-                # makes that a hard guarantee rather than relying on the safety regexes simply
-                # not happening to match real astrological text.
+                # Direct return for kundli: return formatted_report WITHOUT sending to LLM
+                # (avoids MAX_TOKENS truncation of the multi-section report). Output still
+                # passes through sanitize_reply() in chat() -- no verbatim bypass.
                 if tc.function.name == "generate_personal_kundli":
                     report = result.get("formatted_report", "")
                     if report:
-                        return {"status": "ok", "reply": report, "verbatim": True}
+                        return {"status": "ok", "reply": report}
                     elif result.get("error"):
                         return {"status": "ok", "reply": f"Kundli computation failed: {result['error']}"}
 

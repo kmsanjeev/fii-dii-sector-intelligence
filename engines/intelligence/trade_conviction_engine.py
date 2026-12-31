@@ -77,18 +77,19 @@ def _score_row(r: pd.Series) -> tuple[float, str]:
     elif oi_signal == "LONG_UNWINDING":
         score -= 10
 
-    # 3. Sector rotation
-    s_rot = r.get("sector_rotation_signal")
+    # 3. Sector rotation (current producer labels + legacy aliases)
+    s_rot = str(r.get("sector_rotation_signal") or "").strip().upper()
     if s_rot == "EARLY_ROTATION":
         score += 14
-    elif s_rot == "LEADING":
+    elif s_rot in {"LEADING", "STRONG_ACCUMULATION"}:
         score += 10
-    elif s_rot == "MOMENTUM":
+    elif s_rot in {"MOMENTUM", "PRICE_LED"}:
         score += 7
-    elif s_rot == "DECLINING":
+    elif s_rot in {"DECLINING", "DISTRIBUTION"}:
         score -= 12
     elif s_rot == "LAGGING":
         score -= 5
+    # NEUTRAL: no adjustment
 
     # 4. FII / DII / Promoter shareholding trends
     fii_d = r.get("fii_delta")
@@ -106,16 +107,22 @@ def _score_row(r: pd.Series) -> tuple[float, str]:
     if pd.notna(pro_d) and pro_d < -3:
         score -= 9
 
-    if r.get("conviction_signal") == "STRONG_ACCUMULATION":
+    conv_label = str(r.get("conviction_signal") or "").strip().upper()
+    if conv_label in {
+        "STRONG_ACCUMULATION", "STRONG_PROMOTER_FII_BUY", "STRONG_PROMOTER_BUY",
+        "FII_DII_ACCUMULATION", "FII_ACCUMULATION", "DII_ACCUMULATION",
+    }:
         score += 6
+    elif conv_label == "PROMOTER_SELLING":
+        score -= 6
 
-    # 5. Fundamentals
-    val_label = r.get("valuation_label")
+    # 5. Fundamentals (current producer labels + legacy aliases)
+    val_label = str(r.get("valuation_label") or "").strip().upper()
     if val_label == "CHEAP_QUALITY":
         score += 10
     elif val_label == "FAIR_VALUE":
         score += 5
-    elif val_label == "EXPENSIVE":
+    elif val_label in {"EXPENSIVE", "EXPENSIVE_OR_WEAK"}:
         score -= 8
 
     yoy_p = r.get("yoy_profit_pct")
@@ -144,7 +151,7 @@ def _score_row(r: pd.Series) -> tuple[float, str]:
             score += 6
         elif mgmt_score < 35:
             score -= 6
-    if r.get("management_label") == "DECLINING":
+    if str(r.get("management_label") or "").strip().upper() in {"DECLINING", "WEAK"}:
         score -= 4
 
     # 7. ML model
@@ -213,14 +220,24 @@ def run() -> dict:
     if FNO_INTEL.exists():
         fno = pd.read_csv(FNO_INTEL, usecols=["symbol", "oi_signal", "oi_1d"])
         fno["symbol"] = fno["symbol"].str.strip().str.upper()
+        fno = fno.drop_duplicates(subset=["symbol"], keep="last")
         df = df.merge(fno, on="symbol", how="left")
     else:
         logger.warning("[TradeConviction] fno_intelligence.csv missing")
 
     if SECTOR_ROTATION.exists():
-        rot = pd.read_csv(SECTOR_ROTATION, usecols=["sector", "rotation_signal"])
-        rot = rot.rename(columns={"rotation_signal": "sector_rotation_signal"})
-        df = df.merge(rot, on="sector", how="left")
+        rot = pd.read_csv(SECTOR_ROTATION)
+        required = {"sector", "rotation_signal"}
+        if required.issubset(rot.columns):
+            if "date" in rot.columns:
+                rot["date"] = pd.to_datetime(rot["date"], errors="coerce")
+                rot = rot.sort_values("date").drop_duplicates(subset=["sector"], keep="last")
+            else:
+                rot = rot.drop_duplicates(subset=["sector"], keep="last")
+            rot = rot.rename(columns={"rotation_signal": "sector_rotation_signal"})
+            df = df.merge(rot[["sector", "sector_rotation_signal"]], on="sector", how="left")
+        else:
+            logger.warning("[TradeConviction] sector_rotation_intelligence.csv missing columns")
     else:
         logger.warning("[TradeConviction] sector_rotation_intelligence.csv missing")
 
@@ -291,6 +308,8 @@ def run() -> dict:
         "entry_low", "entry_high", "stop_loss", "as_of_date",
     ]
     df_out = df[[c for c in out_cols if c in df.columns]]
+    if df_out.empty:
+        return {"status": "ERROR", "error": "No conviction rows produced"}
 
     cfg.INTELLIGENCE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = OUTPUT.with_suffix(".tmp.csv")

@@ -4,7 +4,7 @@ Pre-trade risk checks applied to every order before execution.
 
 Rules (all configurable via data/execution/execution_config.json):
   paper_mode          : simulated fills, no real orders (default True)
-  portfolio_value     : total INR portfolio value used for sizing (default 0 = skip % checks)
+  portfolio_value     : total INR portfolio value used for sizing (default 0 = fail closed)
   max_position_pct    : single position <= N% of portfolio (default 10)
   max_sector_pct      : sector total <= N% of portfolio (default 25)
   min_cash_pct        : cash >= N% of portfolio (default 10)
@@ -79,23 +79,40 @@ def check_order(
 ) -> RiskResult:
     """
     Run all pre-trade risk checks. Returns on first failure.
-    If portfolio_value == 0, size/sector/cash checks are skipped.
+    Fail closed: missing/invalid inputs (portfolio value, holdings, pending
+    orders, order value) reject the order instead of skipping checks.
     """
+    if not str(symbol or "").strip():
+        return RiskResult(False, "Symbol is required")
+    try:
+        order_value = float(order_value)
+    except (TypeError, ValueError):
+        return RiskResult(False, "Order value must be numeric")
+    if order_value <= 0:
+        return RiskResult(False, "Order value must be positive")
+    if not isinstance(pending_symbols, (list, tuple, set)):
+        return RiskResult(False, "Pending orders unavailable -- duplicate check cannot run")
+    if not isinstance(holdings_by_sector, dict):
+        return RiskResult(False, "Holdings data unavailable -- sector checks cannot run")
+
     risk_cfg = load_config()
 
     # 1. Duplicate order guard
     if not risk_cfg.get("allow_duplicate_orders", False):
-        if symbol.upper() in [s.upper() for s in pending_symbols]:
+        if symbol.upper() in [str(s).upper() for s in pending_symbols]:
             return RiskResult(False, f"Duplicate: pending order already exists for {symbol}")
 
-    # Skip % checks when portfolio value is not configured
+    try:
+        portfolio_value = float(portfolio_value)
+    except (TypeError, ValueError):
+        return RiskResult(False, "Portfolio value invalid -- risk checks fail closed")
     if portfolio_value <= 0:
-        return RiskResult(True, "Portfolio value not set -- size checks skipped")
+        return RiskResult(False, "Portfolio value not configured -- risk checks fail closed")
 
     # 2. Position size
     max_pos = risk_cfg.get("max_position_pct", 10.0) / 100.0
-    if order_value / portfolio_value > max_pos:
-        allowed = round(max_pos * portfolio_value, 2)
+    if max_pos <= 0 or order_value / portfolio_value > max_pos:
+        allowed = round(max(max_pos, 0.0) * portfolio_value, 2)
         return RiskResult(
             False,
             f"Position size {order_value:,.0f} exceeds {max_pos*100:.0f}% cap "
@@ -104,19 +121,33 @@ def check_order(
 
     # 3. Sector concentration
     max_sec = risk_cfg.get("max_sector_pct", 25.0) / 100.0
-    current_sec = holdings_by_sector.get(sector, 0.0)
-    if (current_sec + order_value) / portfolio_value > max_sec:
-        headroom = max(0.0, round(max_sec * portfolio_value - current_sec, 2))
+    sector_key = str(sector or "").strip().upper() or "UNKNOWN"
+    raw_current = holdings_by_sector.get(sector_key, holdings_by_sector.get(sector, 0.0))
+    try:
+        current_sec = float(raw_current or 0.0)
+    except (TypeError, ValueError):
+        return RiskResult(False, "Sector holdings invalid -- risk checks fail closed")
+    if current_sec < 0:
+        return RiskResult(False, "Sector holdings invalid -- risk checks fail closed")
+    if max_sec <= 0 or (current_sec + order_value) / portfolio_value > max_sec:
+        headroom = max(0.0, round(max(max_sec, 0.0) * portfolio_value - current_sec, 2))
         return RiskResult(
             False,
-            f"Sector {sector} would exceed {max_sec*100:.0f}% cap "
+            f"Sector {sector_key} would exceed {max_sec*100:.0f}% cap "
             f"({headroom:,.0f} INR headroom)"
         )
 
     # 4. Cash reserve floor
     min_cash = risk_cfg.get("min_cash_pct", 10.0) / 100.0
-    if cash_available > 0 and (cash_available - order_value) / portfolio_value < min_cash:
-        floor = round(min_cash * portfolio_value, 2)
+    try:
+        cash_available = float(cash_available)
+    except (TypeError, ValueError):
+        return RiskResult(False, "Cash balance invalid -- risk checks fail closed")
+    if cash_available < 0:
+        return RiskResult(False, "Cash balance invalid -- risk checks fail closed")
+    post_cash = cash_available - order_value
+    if min_cash < 0 or post_cash / portfolio_value < min_cash:
+        floor = round(max(min_cash, 0.0) * portfolio_value, 2)
         return RiskResult(
             False,
             f"Order would breach {min_cash*100:.0f}% cash floor "

@@ -96,6 +96,27 @@ FEATURE_COLS = [
 ]
 
 
+MIN_TRAINING_DATES = 10
+
+
+def validate_training_panel(df: pd.DataFrame) -> str | None:
+    """Return an error message unless df has a multi-date point-in-time panel.
+
+    A single cross-sectional snapshot cannot support leakage-free TimeSeriesSplit
+    validation or out-of-sample scoring; training must fail closed.
+    """
+    date_col = next((c for c in ("as_of_date", "date", "snapshot_date", "ref_date") if c in df.columns), None)
+    if date_col is None:
+        return "missing date/as_of_date column (snapshot matrix cannot be temporally validated)"
+    dates = pd.to_datetime(df[date_col], errors="coerce").dropna().dt.normalize().nunique()
+    if dates < MIN_TRAINING_DATES:
+        return (
+            f"only {dates} unique date(s) in training panel; need >= {MIN_TRAINING_DATES} "
+            "point-in-time dates for leakage-free TimeSeriesSplit"
+        )
+    return None
+
+
 class AccumulationModel:
     """
     XGBoost binary classifier for accumulation detection.
@@ -122,9 +143,17 @@ class AccumulationModel:
             raise FileNotFoundError(f"Run feature_engineering.py first: {FEATURE_MATRIX}")
 
         df = pd.read_parquet(FEATURE_MATRIX)
+        panel_error = validate_training_panel(df)
+        if panel_error:
+            logger.error("[AccumulationModel] Training refused: %s", panel_error)
+            return False
+        date_col = next(c for c in ("as_of_date", "date", "snapshot_date", "ref_date") if c in df.columns)
+        df = df.assign(_panel_date=pd.to_datetime(df[date_col], errors="coerce")).sort_values(
+            ["_panel_date", "symbol"] if "symbol" in df.columns else ["_panel_date"]
+        ).reset_index(drop=True)
         X, y, symbols = self._prepare(df)
 
-        # TimeSeriesSplit CV (sorted by bull_run_score as proxy for time ordering)
+        # TimeSeriesSplit CV over chronological order of the multi-date panel
         tscv = TimeSeriesSplit(n_splits=5)
         model = xgb.XGBClassifier(
             n_estimators=200,

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from html import unescape
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -190,7 +191,7 @@ class DDGSPlatformSearchProvider(BasePlatformResearchProvider):
         normalized_claim = str(metadata.get("normalized_claim") or claim_hint).strip().lower()
         return [
             ProviderEvidenceHint(
-                passage=snippet,
+                passage=sanitize_external_text(snippet),
                 claim_hint=claim_hint,
                 normalized_text=sanitize_external_text(normalized_claim),
                 confidence=0.35,
@@ -241,39 +242,85 @@ class RequestsDirectRetrievalProvider(BasePlatformResearchProvider):
         safe, unsafe_reason = is_safe_uri(document.source_uri, allowed_schemes={"http", "https"})
         if not safe:
             raise ResearchProviderTemporaryError(unsafe_reason or "unsafe_uri")
-        session = requests.Session()
-        session.max_redirects = cfg.VEDA_RESEARCH_FETCH_MAX_REDIRECTS
-        try:
-            response = session.get(
-                document.source_uri,
-                timeout=cfg.VEDA_RESEARCH_FETCH_TIMEOUT_S,
-                allow_redirects=True,
-                headers={"User-Agent": "VEDA-Research/2026-08-11"},
-            )
-        except requests.TooManyRedirects as exc:
-            raise ResearchProviderTemporaryError("redirect_limit_exceeded") from exc
-        except requests.RequestException as exc:
-            raise ResearchProviderTemporaryError(f"http_fetch_failed:{exc}") from exc
-        if response.status_code in {401, 403}:
-            raise ResearchProviderAuthError(f"http_auth_failed:{response.status_code}")
-        if response.status_code >= 500:
-            raise ResearchProviderTemporaryError(f"http_server_error:{response.status_code}")
-        if response.status_code >= 400:
-            raise ResearchProviderTemporaryError(f"http_client_error:{response.status_code}")
 
-        body = response.content[: cfg.VEDA_RESEARCH_FETCH_MAX_BYTES + 1]
-        if len(body) > cfg.VEDA_RESEARCH_FETCH_MAX_BYTES:
-            raise ResearchProviderTemporaryError("response_too_large")
-        content_type = str(response.headers.get("content-type") or "").lower()
+        max_redirects = max(int(cfg.VEDA_RESEARCH_FETCH_MAX_REDIRECTS), 0)
+        max_bytes = int(cfg.VEDA_RESEARCH_FETCH_MAX_BYTES)
+        session = requests.Session()
+        url = document.source_uri
+        redirect_count = 0
+        response = None
+        try:
+            while True:
+                safe, unsafe_reason = is_safe_uri(url, allowed_schemes={"http", "https"})
+                if not safe:
+                    raise ResearchProviderTemporaryError(unsafe_reason or "unsafe_uri")
+                try:
+                    response = session.get(
+                        url,
+                        timeout=cfg.VEDA_RESEARCH_FETCH_TIMEOUT_S,
+                        allow_redirects=False,
+                        stream=True,
+                        headers={"User-Agent": "VEDA-Research/2026-08-11"},
+                    )
+                except requests.RequestException as exc:
+                    raise ResearchProviderTemporaryError(f"http_fetch_failed:{exc}") from exc
+
+                status = int(getattr(response, "status_code", 0) or 0)
+                if status in {301, 302, 303, 307, 308}:
+                    location = str((getattr(response, "headers", {}) or {}).get("location") or "").strip()
+                    try:
+                        response.close()
+                    except Exception:
+                        pass
+                    response = None
+                    if not location:
+                        raise ResearchProviderTemporaryError("redirect_missing_location")
+                    redirect_count += 1
+                    if redirect_count > max_redirects:
+                        raise ResearchProviderTemporaryError("redirect_limit_exceeded")
+                    url = urljoin(url, location)
+                    continue
+                break
+
+            if status in {401, 403}:
+                raise ResearchProviderAuthError(f"http_auth_failed:{status}")
+            if status >= 500:
+                raise ResearchProviderTemporaryError(f"http_server_error:{status}")
+            if status >= 400:
+                raise ResearchProviderTemporaryError(f"http_client_error:{status}")
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_content(chunk_size=8192):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ResearchProviderTemporaryError("response_too_large")
+                chunks.append(chunk)
+            body = b"".join(chunks)
+            content_type = str((getattr(response, "headers", {}) or {}).get("content-type") or "").lower()
+            final_status = status
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:
+                    pass
+            try:
+                session.close()
+            except Exception:
+                pass
+
         text = self._extract_text(body, content_type)
         text = text[: cfg.VEDA_RESEARCH_FETCH_MAX_TEXT_CHARS]
         document.metadata.update(
             {
-                "http_status": response.status_code,
+                "http_status": final_status,
                 "content_type": content_type,
-                "content_length": len(response.content),
-                "final_url": response.url,
-                "redirect_count": len(response.history),
+                "content_length": len(body),
+                "final_url": url,
+                "redirect_count": redirect_count,
                 "retrieved_at": _utc_now(),
                 "original_text": text[:1800],
             }

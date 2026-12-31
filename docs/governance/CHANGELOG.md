@@ -1,5 +1,185 @@
 # CHANGELOG
 
+## 2026-12-31 - ENGINE MIGRATION PHASES 1-6 (46 ENGINES VERIFIED; PHASES 3-5 COMPLETE)
+
+- **Phase 5 completed (8 engines VERIFIED):** added `research/platform/store.py`
+  (atomic `next_id` upsert+RETURNING, PostgreSQL advisory lease lock,
+  `delete_core_knowledge`), `knowledge/review_service.py` (per-path approval lock +
+  unique-temp atomic replace), `research/platform/promotion.py` (staged atomic file
+  transaction + atomic rollback), and extended `research/platform/service.py`
+  (prompt-injection-flagged supporting sources block promotion via preflight P13 while
+  ingestion flags and sanitizes content as data; failed promotion restores DB core rows
+  and docs). Tests: 36 targeted passed plus Veda security/integration/P009/P010 24
+  passed; all 4 post-gates clean.
+
+- **Phase 4 completed (8 engines VERIFIED):** added `accumulation_model` (refuses
+  snapshot training; multi-date panel guard; chronological sort), `bull_run_model`
+  (same guard; 6-class probability alignment by `classes_`), `forward_return_model`
+  (sort labels by `ref_date` before TimeSeriesSplit), `insider_trade_engine` (truthful
+  30-day and 90-day windows; *_30d columns no longer 90-day aliases). Tests:
+  `test_phase4_models_insider.py` 5 passed; all 4 post-gates clean.
+
+- **Phase 3 completed (19 engines VERIFIED):**
+  - Added verification gates for `price_momentum_engine`, `bull_run_probability_engine`,
+    `fno_engine`, `sector_flow_score_engine` (ASCII logger/print cleanup),
+    `sector_rotation_intelligence_engine` (existing contract suite).
+  - Added verification gates for all 8 risk engines: `factor_model_engine`,
+    `monte_carlo_engine`, `multi_factor_risk_adapter`, `multi_factor_risk_engine`,
+    `portfolio_risk_engine`, `risk_engine_mode`, `risk_reconciliation`,
+    `stress_test_engine` (no logic changes required; contracts locked).
+  - New tests: `tests/test_phase3_remaining_contracts.py` 6 passed; existing
+    `tests/test_sector_rotation_contract.py` 7 passed; existing
+    `tests/test_multi_factor_risk_engine.py` and `test_risk_engine_mode_gate.py` passed.
+  - All 13 new post-gates passed with zero errors/warnings; evidence in
+    `docs/governance/migration_evidence/phase3_remaining_*_verification.md`.
+
+- **Phase 5 chat safety (VERIFIED):** `ai/chatbot/chat_engine.py`: removed the personal
+  Kundli `verbatim=True` path that skipped `sanitize_reply()`; all successful replies now
+  pass the output safety scan (prompt leak -> safe fallback). Tests:
+  `test_chat_engine_kundli_safety.py` (3) + existing chat engine suite = 12 passed.
+
+- **Phase 5 intent router (VERIFIED):** `ai/chatbot/intent_router.py`: `_contains_birth_info`
+  now requires a birth/kundli cue (no dated-market KUNDLI misroutes); research intent
+  requires explicit phrase/imperative (no past-tense triggers); KUNDLI prompt softened
+  (removed "astronomically precise"/"NEVER say you cannot generate" claims, added
+  heuristic/non-medical-legal-financial boundary). Tests: `test_intent_router_migration.py`
+  (4) + existing conversational access suite passed.
+
+- **Phase 6 cleanup (VERIFIED):**
+  - `education/m001_existing_education_logic_inventory.py` and
+    `marriage/m001_existing_marriage_logic_inventory.py`: `ROOT` fixed from `parents[3]`
+    (one level above repo) to `parents[2]`; default inventory now scans repo root and
+    writes under repo `docs/current-state/`; education print lines ASCII-only.
+    Tests: `tests/test_inventory_root_fix.py` (2) + existing marriage suite (6) = 8 passed.
+
+- **Phase 4 additional engines (VERIFIED):**
+  - `trade_conviction_engine.py`: sector/valuation/management/conviction scoring aligned
+    to current producer labels; latest sector snapshot; F&O symbol dedupe; empty guard.
+    Tests: `test_trade_conviction_migration.py` 4 passed.
+  - `backtest_engine.py`: unelapsed horizons return None (no stale close); label screen
+    disabled with explicit look-ahead error; momentum enters next session. Tests:
+    `test_backtest_engine_migration.py` 5 passed.
+
+- **Additional Phase 3 / Phase 5 engines (VERIFIED):**
+  - `sector_capital_flow_engine.py`: absent platform sectors now get NaN attributed flows
+    when the F&O row is missing (0.0 only when F&O values exist), consistent with present
+    sectors; ASCII output.
+  - `ai/research/platform/service.py`: runtime budget uses monotonic elapsed time (no
+    static start clock); promotion preflight P1 rejects BLOCKED candidates; P9/P10/P12 are
+    computed checks instead of hardcoded True. New test `test_research_platform_budget_guard.py`
+    plus existing promotion/runtime suites: 18 passed.
+
+- **Phase 3 additional engines (VERIFIED):**
+  - `key_levels_engine.py`: `_period_ohlc` uses current bucket when data reaches period end
+    (weekly/monthly pivots no longer one period stale); missing ATR fails closed (symbol
+    skipped, no 2% price fallback).
+  - `participant_acquisition_engine.py`: cfg-derived paths; `_safe_float` NaN for
+    missing/invalid values; narrow unavailable-error classifier (no more "nse"/"available"
+    holiday masking); recovery queue merges/dedupes existing entries; ASCII logs.
+  - `participant_flow_engine.py` / `participant_intelligence_engine.py`: cfg-derived
+    paths, ASCII-safe logger/print output.
+- **Tests for new engines:** key_levels 4, participant acquisition 7, participant flow 2,
+  participant intelligence 2; ledger now 18 VERIFIED rows.
+
+- **Phase 2 remaining engines (VERIFIED):**
+  - `stock_history_builder.py`: CA lookup refreshed per run; non-standard files and
+    mtime fallback removed; manifest advances on empty pending; full rebuild replaces
+    stale rows per symbol (no pre-delete) and removes obsolete symbols after writes.
+  - `nse_fno_acquisition_engine.py`: raw never deleted/overwritten (valid skipped even
+    with force, corrupt left untouched); recovery queue written atomically; reports and
+    validation cache moved to `reports/fno_acquisition` and cache dir.
+  - `nse_corporate_actions_acquisition_engine.py`: atomic master/derived/acquisition-log
+    writes; true new-record counts (key diff vs previous year file); 1s inter-year rate
+    limit; log moved to `reports/corporate_actions`; legacy SPLT/FRM parser fix preserved.
+- **Phase 3 (VERIFIED):** `technical_engine.py`: per-symbol `data_as_of_date` +
+  `is_stale` columns; RSI zero-loss=100/flat=50; uses `cfg.ADJUSTED_EQUITY_DIR`.
+- **Phase 4 (VERIFIED):** `feature_engineering.py`: label maps aligned to live producer
+  values (FNO OI, rotation, valuation, trend), latest sector snapshot only, FNO dedupe.
+  `backtest/metrics.py`: per-trade Sharpe/Sortino (no fake annualisation), PF None when
+  no losses, max drawdown None when overlapping/undated, total/dropped trade counts.
+- **Phase 5 (VERIFIED):** `ai/attachments/service.py`: server-only hydration; client
+  excerpt never enters prompt; missing key warns re-upload.
+  `ai/research/platform/external_providers.py` + `security.py`: DNS resolution SSRF
+  check, manual redirect loop revalidating each hop, bounded streamed fetch, sanitized
+  DDGS passage.
+- **Consolidated tests:** 167 passed across guardrails + 14 engine migration suites.
+  Ledger: 14 VERIFIED rows in `docs/governance/MIGRATION_LEDGER.csv`.
+
+## 2026-12-31 - ENGINE MIGRATION PHASE 1-2 (SAFETY CONTAINMENT + RAW IMMUTABILITY)
+
+- **Migration guardrails added:** `docs/governance/MIGRATION_GUARDRAILS.md`,
+  `scripts/check_migration_guardrails.py`, `docs/governance/MIGRATION_LEDGER.csv`,
+  `docs/governance/MIGRATION_CARD_TEMPLATE.md`,
+  `tests/guardrails/test_migration_guardrails.py` (9 tests), wired into
+  `.githooks/pre-commit`. Guardrail audit report: `docs/audits/ENGINE_AUDIT_2026-12-30.md`.
+- **Phase 1 safety containment (VERIFIED):**
+  - `engines/execution/order_manager.py` (+ `backend/routers/execution.py`): live order
+    routing locked behind `VEDA_LIVE_TRADING_ENABLED=1` + governed
+    `data/execution/live_trading_gate.json` (PASSED, validated_on, evidence, all
+    strategies PASS); API config returns effective paper_mode and HTTP 409 for live toggle.
+  - `engines/execution/risk_engine.py`: pre-trade checks fail closed on missing
+    portfolio value/holdings/cash/pending data; position, sector, cash caps always enforced;
+    `order_manager` reads real sector exposure/cash from `portfolio_intelligence.csv`,
+    validates order inputs, rejects paper MARKET orders without LTP.
+  - `engines/execution/dhan_order_adapter.py`: fixed constructor to
+    `dhanhq(DhanContext(...))`; constructor requires open live gate; validation before
+    client call; status uses traded average price; tests with fake client.
+  - `engines/ops/backup_runner.py`: explicit backup target must be absolute, match
+    `FII_DII_BACKUP_TARGET`, and be outside the repo; invalid target exits 2 without spawn.
+- **Phase 2 data foundation (VERIFIED):**
+  - `engines/acquisition/nse_equity_acquisition_engine.py`: raw bhavcopy is immutable
+    (existing valid skipped even with force; corrupt files never deleted; new downloads
+    staged in cache then atomic replace); ISIN fill writes cache overlay
+    (`CACHE_DIR/equity_isin_overlay/YYYY`) only; validation cache and reports moved to
+    cache/reports dirs with atomic CSV writes.
+  - `engines/analytics/price_adjustment_engine.py`: adjusted CSV/parquet, sanity and
+    validation report writes are atomic; `--full` recomputes in place without deleting
+    `adjusted_equity/` (no rmtree).
+- **Tests:** execution suites 25 passed (`tests/test_execution_live_gate.py`,
+  `test_risk_engine_fail_closed.py`, `test_dhan_order_adapter.py`), backup runner 7,
+  acquisition schema + raw guard 10, price adjustment atomic 3. All six engine gates
+  recorded VERIFIED in `docs/governance/MIGRATION_LEDGER.csv` with evidence under
+  `docs/governance/migration_evidence/`.
+- **Committed:** engine migration changes committed for user review; no live trading
+  enabled, all strategies remain `UNCALIBRATED / PAPER ONLY`.
+
+## 2026-12-30 - CORE DATA INTEGRITY + WEEKLY RSI PORTFOLIO VALIDATION + OPS DEBT
+
+- **Corporate-action parser fix (legacy SPLT/FRM wording):**
+  `parse_adjustment_factor` now normalises `SPLT` -> `SPLIT` and `FRM` -> `FROM`
+  before matching, so 13 legacy face-value-split subjects (JSWSTEEL 2017,
+  KARURVYSYA / SOLARINDS 2016, etc.) now produce `adjustment_type=SPLIT` and
+  exact factors instead of NaN. `nse_corporate_actions_derived.csv/.parquet`
+  refreshed. Tests: `tests/test_corporate_actions_refresh.py` 70 passed.
+- **Repaired split discontinuities in historical data:** rebuilt adjusted
+  bhavcopy for 1995-2017 through `price_adjustment_engine` and repaired 13
+  `stock_history` symbols via `scripts/repair_missing_split_adjustments.py`
+  (pre-ex-date OHLC multiplied by factor, volume inverse-adjusted; PG mirror
+  synced). Verified report in `data/execution/split_adjustment_repair_report.json`.
+- **Data freshness:** `scripts/stock_history_builder.py` incremental refresh
+  applied the pending 2026-12-28/29 adjusted bhavcopy sessions to the cache
+  (manifest updated from 2026-12-24).
+- **Strategy validation (new engine):** `engines/backtest/weekly_rsi_portfolio.py`
+  + `scripts/validate_weekly_rsi_portfolio.py` validate the champion weekly RSI
+  big-move rule at Rs 10L portfolio level (0.5% risk/trade, max 3 positions,
+  20% notional cap, 11 bps round-trip, next-week-open execution, 2016-2026).
+  Result: **FAIL** economic hurdle - full period +13.77% total / 1.00% CAGR /
+  -11.08% max DD / PF 1.34 / 117 trades; OOS 2022-2026 +0.37% (0.07% CAGR,
+  PF 1.09) vs NIFTY +232.5% full (11.57% CAGR) and +41.89% OOS (7.29% CAGR).
+  Research only; no paper/live wiring.
+- **Backup ops fix:** `backup.ps1` default target no longer points at removed
+  `F:`; uses `$env:FII_DII_BACKUP_TARGET` or `D:\Projects\fii-dii-backups` and
+  now preflights free space (fails closed if the full ~30 GB NSE archive does
+  not fit; local fixed disks currently have ~11-12 GB free).
+- **Known test debt cleared:** `test_market_freshness_contract.py` now uses a
+  deterministic `updated_override`; API contract baseline regenerated
+  (210 paths / 226 operations) and `test_api_contract_baseline.py` updated;
+  both suites 8 passed.
+- **News surface:** `/api/news` now returns explicit `state` (`OK` / `NO_NEWS`)
+  and `message`, with a shorter 2-minute retry cache for empty feed results;
+  tests `tests/test_news_no_news_state.py` 2 passed.
+- **New portfolio tests:** `tests/test_weekly_rsi_portfolio.py` 2 passed.
+
 ## 2026-12-29 - GLOBAL-BROKERS-SECTION-AND-DELTA-EXCHANGE-CONNECT
 
 - **Settings  Broker Integration  Global Brokers:** added a separate, extensible

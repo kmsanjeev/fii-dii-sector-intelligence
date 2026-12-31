@@ -21,8 +21,9 @@ Features:
 """
 
 import argparse
-import shutil
+import os
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -77,6 +78,36 @@ SANITY_DIR.mkdir(
     parents=True,
     exist_ok=True
 )
+
+
+def _atomic_write_csv(df: pd.DataFrame, path: Path) -> None:
+    """Write CSV via temp file in the same directory + atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        df.to_csv(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _atomic_write_parquet(df: pd.DataFrame, path: Path) -> None:
+    """Write parquet via temp file in the same directory + atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        df.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 # ============================================================
 # PRICE COLUMNS
@@ -472,13 +503,7 @@ def run_sanity_checks(
 
         )
 
-        sanity_df.to_csv(
-
-            sanity_file,
-
-            index=False
-
-        )
+        _atomic_write_csv(sanity_df, sanity_file)
 
 
 # ============================================================
@@ -551,7 +576,8 @@ def recompute_vwap(
 
 def adjust_bhavcopy_file(
     raw_file: Path,
-    adjustment_lookup: pd.DataFrame
+    adjustment_lookup: pd.DataFrame,
+    force: bool = False,
 ):
 
     output_file = (
@@ -560,7 +586,7 @@ def adjust_bhavcopy_file(
         )
     )
 
-    if should_skip_file(
+    if not force and should_skip_file(
         raw_file,
         output_file
     ):
@@ -898,10 +924,7 @@ def adjust_bhavcopy_file(
 
     if WRITE_CSV:
 
-        df.to_csv(
-            output_file,
-            index=False
-        )
+        _atomic_write_csv(df, output_file)
 
     if WRITE_PARQUET:
 
@@ -912,10 +935,7 @@ def adjust_bhavcopy_file(
             )
         )
 
-        df.to_parquet(
-            parquet_file,
-            index=False
-        )
+        _atomic_write_parquet(df, parquet_file)
 
     return "adjusted"
     
@@ -1000,11 +1020,7 @@ def validate_adjusted_storage():
 
     )
 
-    report.to_csv(
-        report_file,
-        index=False
-    )
-
+    _atomic_write_csv(report, report_file)
     return report
 
 
@@ -1016,6 +1032,7 @@ def adjust_year(
     year: int,
     lookup: pd.DataFrame,
     workers: int = MAX_CONCURRENCY,
+    force: bool = False,
 ):
     files = get_year_files(year)
 
@@ -1029,7 +1046,7 @@ def adjust_year(
 
     with progress(total=len(files), desc=f"Adjust {year}") as pbar:
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = {ex.submit(adjust_bhavcopy_file, f, lookup): f for f in files}
+            futures = {ex.submit(adjust_bhavcopy_file, f, lookup, force): f for f in files}
             for fut in as_completed(futures):
                 result = fut.result()
                 if result == "adjusted":
@@ -1054,11 +1071,10 @@ def adjust_all(full_rebuild: bool = False):
         if p.is_dir() and p.name.isdigit()
     )
 
-    if full_rebuild and ADJUSTED_EQUITY_DIR.exists():
-        shutil.rmtree(ADJUSTED_EQUITY_DIR)
-        print("Full rebuild: cleared adjusted_equity/", flush=True)
     ADJUSTED_EQUITY_DIR.mkdir(parents=True, exist_ok=True)
     SANITY_DIR.mkdir(parents=True, exist_ok=True)
+    if full_rebuild:
+        print("Full rebuild: recomputing all adjusted files atomically (no deletion)", flush=True)
 
     # Build lookup once — shared across all years
     lookup = build_adjustment_lookup()
@@ -1066,7 +1082,7 @@ def adjust_all(full_rebuild: bool = False):
 
     results = []
     for year in years:
-        r = adjust_year(year, lookup)
+        r = adjust_year(year, lookup, force=full_rebuild)
         results.append(r)
         print(f"  {year}: adjusted={r['adjusted']} skipped={r['skipped']} errors={r['errors']}", flush=True)
 
@@ -1190,7 +1206,7 @@ def print_summary():
 def main():
     parser = argparse.ArgumentParser(description="Price Adjustment Engine")
     parser.add_argument("--full", action="store_true",
-                        help="Full rebuild: clear adjusted_equity/ and reprocess all years")
+                        help="Full rebuild: recompute all adjusted files atomically without deleting directories")
     args = parser.parse_args()
 
     print()

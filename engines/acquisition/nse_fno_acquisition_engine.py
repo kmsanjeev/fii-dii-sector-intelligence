@@ -47,14 +47,31 @@ logger = get_logger("nse_fno_acquisition")
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 FNO_ROOT      = cfg.NSE_FNO_BHAVCOPY_DIR
-REGISTRY_FILE = FNO_ROOT / "fno_registry.csv"
-COVERAGE_FILE = FNO_ROOT / "fno_coverage_report.csv"
-RECOVERY_FILE = FNO_ROOT / "fno_recovery_queue.csv"
-UNAVAILABLE_FILE = FNO_ROOT / "fno_unavailable_dates.csv"
-VALIDATION_CACHE_FILE = FNO_ROOT / "_fno_validation_cache.json"
+FNO_REPORTS_DIR = cfg.REPORTS_DIR / "fno_acquisition"
+REGISTRY_FILE = FNO_REPORTS_DIR / "fno_registry.csv"
+COVERAGE_FILE = FNO_REPORTS_DIR / "fno_coverage_report.csv"
+RECOVERY_FILE = FNO_REPORTS_DIR / "fno_recovery_queue.csv"
+UNAVAILABLE_FILE = FNO_REPORTS_DIR / "fno_unavailable_dates.csv"
+VALIDATION_CACHE_FILE = cfg.CACHE_DIR / "fno_validation_cache.json"
 _VALIDATION_CACHE: dict[str, list[int]] | None = None
 
 FNO_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+def _atomic_write_csv(df: pd.DataFrame, path: Path) -> None:
+    """Write CSV via temp file + atomic replace; never leaves partial output."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            df.to_csv(fh, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 # NSE derivative bhavcopy archive starts on 2000-06-12; dates before this are
 # not missing data and must not be probed on every run.
@@ -138,6 +155,7 @@ def _save_validation_cache() -> None:
     if _VALIDATION_CACHE is None:
         return
     try:
+        VALIDATION_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = VALIDATION_CACHE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(_VALIDATION_CACHE, separators=(",", ":")), encoding="utf-8")
         tmp.replace(VALIDATION_CACHE_FILE)
@@ -188,9 +206,23 @@ def _save_unavailable_dates(mapping: dict[date, date]) -> None:
         {"DATE": d.isoformat(), "LAST_ATTEMPT": last.isoformat()}
         for d, last in sorted(mapping.items())
     ]
+    UNAVAILABLE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = UNAVAILABLE_FILE.with_suffix(".tmp.csv")
-    pd.DataFrame(rows, columns=["DATE", "LAST_ATTEMPT"]).to_csv(tmp, index=False)
-    tmp.replace(UNAVAILABLE_FILE)
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        pd.DataFrame(rows, columns=["DATE", "LAST_ATTEMPT"]).to_csv(fh, index=False)
+    os.replace(tmp, UNAVAILABLE_FILE)
+
+
+def _write_recovery_queue(failed_dates: list[date]) -> None:
+    """Persist failed download dates to the derived recovery queue (G-A-03)."""
+    rows = [
+        {"TRADE_DATE": d.isoformat(), "YEAR": d.year, "STATUS": "FAILED"}
+        for d in sorted(set(failed_dates))
+    ]
+    _atomic_write_csv(
+        pd.DataFrame(rows, columns=["TRADE_DATE", "YEAR", "STATUS"]),
+        RECOVERY_FILE,
+    )
 
 
 def fetch_from_nselib(trade_date: date) -> pd.DataFrame:
@@ -252,14 +284,13 @@ async def process_day(
     async with semaphore:
         out = output_path(trade_date)
         if out.exists():
-            if not force and _is_valid_cached(out):
+            if _is_valid_cached(out):
                 return "SKIPPED"
-            if not force:
-                logger.warning("[FNO] Corrupt existing file %s — re-downloading", out.name)
-                try:
-                    out.unlink()
-                except OSError:
-                    pass
+            logger.warning(
+                "[FNO] Corrupt existing raw file %s -- leaving untouched (manual quarantine required)",
+                out.name,
+            )
+            return "FAILED"
 
         if not force and unavailable:
             last_attempt = unavailable.get(trade_date)
@@ -288,6 +319,13 @@ async def process_day(
             # Explicit with-open ensures the file handle is closed before rename.
             # asyncio.to_thread keeps the CSV write off the event loop.
             await asyncio.to_thread(_write_csv, df, tmp)
+            if out.exists():
+                # Raw file appeared during download: never overwrite it.
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return "SKIPPED" if _is_valid_cached(out) else "FAILED"
 
             # Path.replace() is atomic on Windows; retry for antivirus lock window.
             for attempt in range(3):
@@ -411,16 +449,17 @@ def download_year_range(start_year: int, end_year: int, force: bool = False) -> 
     unavailable = {} if force else _load_unavailable_dates()
     today = date.today()
 
+    all_failed_dates: list[date] = []
     for idx, year in enumerate(range(start_year, end_year + 1), start=1):
         print(f"Year {year} ({idx}/{total_years}) ...", flush=True)
         result = download_year(year, force=force, unavailable=unavailable)
-        for d in result.pop("downloaded_dates", []):
+        for d in result.pop("downloaded_dates", []) or []:
             unavailable.pop(d, None)
+        failed_dates = result.pop("failed_dates", []) or []
+        all_failed_dates.extend(failed_dates)
         if not force:
-            for d in result.pop("failed_dates", []):
+            for d in failed_dates:
                 unavailable[d] = today
-        else:
-            result.pop("failed_dates", None)
         total_downloaded += result["downloaded"]
         total_skipped    += result["skipped"]
         total_failed     += result["failed"]
@@ -435,6 +474,7 @@ def download_year_range(start_year: int, end_year: int, force: bool = False) -> 
             f"F:{result['failed']}"
         )
     _save_validation_cache()
+    _write_recovery_queue(all_failed_dates)
 
     if not force:
         _save_unavailable_dates(unavailable)
@@ -472,7 +512,7 @@ def _build_registry() -> pd.DataFrame:
         except Exception:
             pass
     registry = pd.DataFrame(rows)
-    registry.to_csv(REGISTRY_FILE, index=False)
+    _atomic_write_csv(registry, REGISTRY_FILE)
     return registry
 
 
@@ -488,7 +528,7 @@ def _build_coverage(registry: pd.DataFrame):
             "FIRST_DATE":  grp["TRADE_DATE"].min(),
             "LAST_DATE":   grp["TRADE_DATE"].max(),
         })
-    pd.DataFrame(rows).to_csv(COVERAGE_FILE, index=False)
+    _atomic_write_csv(pd.DataFrame(rows), COVERAGE_FILE)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

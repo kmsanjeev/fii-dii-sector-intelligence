@@ -95,7 +95,7 @@ class SectorCapitalFlowEngine:
 
         bhavcopy_files = self._collect_bhavcopy_files(start_date)
         if not bhavcopy_files:
-            logger.info("[6A] Already current — no new bhavcopy files to process")
+            logger.info("[6A] Already current - no new bhavcopy files to process")
             return True
 
         logger.info("[6A] Processing %d bhavcopy files (from %s)", len(bhavcopy_files),
@@ -161,7 +161,7 @@ class SectorCapitalFlowEngine:
         for col in FNO_FLOW_COLS:
             df[col] = pd.to_numeric(df.get(col, np.nan), errors="coerce")
         self.fno = df.set_index("date")
-        logger.info("[6A] F&O history: %d rows (%s → %s)",
+        logger.info("[6A] F&O history: %d rows (%s -> %s)",
                     len(self.fno), self.fno.index.min(), self.fno.index.max())
 
     def _load_existing(self) -> pd.DataFrame:
@@ -307,7 +307,10 @@ class SectorCapitalFlowEngine:
                     "symbol_count": 0,
                 }
                 for col in FNO_FLOW_COLS:
-                    entry[f"{col}_attr"] = 0.0
+                    # Match present-sector semantics: zero only when the F&O
+                    # value exists; NaN when F&O flow for the date is missing.
+                    val = fno_row.get(col, np.nan)
+                    entry[f"{col}_attr"] = 0.0 if pd.notna(val) else np.nan
                 rows.append(entry)
 
         return rows
@@ -328,7 +331,7 @@ class SectorCapitalFlowEngine:
         unique_sectors = df["sector"].nunique()
         print()
         print("=" * 65)
-        print("SECTOR CAPITAL FLOW ENGINE — PHASE 6A COMPLETE")
+        print("SECTOR CAPITAL FLOW ENGINE - PHASE 6A COMPLETE")
         print("=" * 65)
         print(f"Date range       : {df['date'].min()} to {df['date'].max()}")
         print(f"Unique dates     : {unique_dates}")

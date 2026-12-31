@@ -31,7 +31,7 @@ from engines.common.logger import get_logger
 logger = get_logger(__name__)
 
 OUTPUT  = cfg.INTELLIGENCE_DIR / "technical_indicators.csv"
-ADJ_DIR = cfg.DATA_DIR / "NSE" / "adjusted_equity"
+ADJ_DIR = cfg.ADJUSTED_EQUITY_DIR
 EQUITY_MASTER_FILE = cfg.EQUITY_MASTER_DIR / "equity_master.csv"
 LOOKBACK = 252  # trading sessions ~ 1 year
 
@@ -106,9 +106,14 @@ def _rsi(close: pd.Series, period: int = 14) -> float | None:
     # Wilder's smoothing: alpha = 1/period
     avg_gain = gain.ewm(alpha=1 / period, min_periods=period).mean()
     avg_loss = loss.ewm(alpha=1 / period, min_periods=period).mean()
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    rsi_series = 100 - (100 / (1 + rs))
-    val = rsi_series.iloc[-1]
+    last_gain = avg_gain.iloc[-1]
+    last_loss = avg_loss.iloc[-1]
+    if pd.isna(last_gain) or pd.isna(last_loss):
+        return None
+    if last_loss == 0:
+        return 100.0 if last_gain > 0 else 50.0
+    rs = last_gain / last_loss
+    val = 100 - (100 / (1 + rs))
     return round(float(val), 2) if pd.notna(val) else None
 
 
@@ -366,6 +371,8 @@ def run() -> dict:
         if len(cl) < 5:
             continue
 
+        symbol_as_of = str(cl.index[-1].date())
+        is_stale = symbol_as_of != as_of_date
         close_now = float(cl.iloc[-1])
         high_52w  = float(hi.max()) if len(hi) > 0 else close_now
         low_52w   = float(lo.min()) if len(lo) > 0 else close_now
@@ -444,6 +451,8 @@ def run() -> dict:
             "adx_strength":  adx_d.get("adx_strength", ""),
             "adx_direction": adx_d.get("adx_direction", ""),
             "as_of_date":    as_of_date,
+            "data_as_of_date": symbol_as_of,
+            "is_stale":      is_stale,
         }
         records.append(rec)
 

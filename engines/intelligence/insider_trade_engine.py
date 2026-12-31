@@ -41,6 +41,7 @@ CACHE_DIR    = cfg.NSE_DIR / "nsecache" / "insider_pit"
 
 LOOKBACK_DAYS  = 90
 SIGNAL_DAYS    = 90   # generate signals from full lookback window
+SHORT_SIGNAL_DAYS = 30  # truthful 30-day window for *_30d columns
 REFRESH_OVERLAP_DAYS = 7
 REQUEST_TIMEOUT_S = 8
 MAX_CONSECUTIVE_FAILURES = 5
@@ -119,6 +120,55 @@ def _merge_trade_rows(existing: list[dict], new: list[dict], cutoff: str) -> lis
             continue
         merged[_trade_key(row)] = row
     return sorted(merged.values(), key=lambda r: (str(r.get("symbol") or ""), str(r.get("date") or "")))
+
+
+def _aggregate_signals(trades_df: pd.DataFrame, today: date | None = None) -> pd.DataFrame:
+    """Build per-symbol insider signals with truthful 90D and 30D windows."""
+    if trades_df.empty:
+        return pd.DataFrame()
+    today = today or date.today()
+    df = trades_df.copy()
+    df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    cutoff_90 = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
+    cutoff_30 = (today - timedelta(days=SHORT_SIGNAL_DAYS)).strftime("%Y-%m-%d")
+    recent_90 = df[df["date"] >= cutoff_90]
+    if recent_90.empty:
+        return pd.DataFrame()
+    recent_30 = df[df["date"] >= cutoff_30]
+
+    signals = (
+        recent_90.groupby("symbol")
+        .agg(
+            buy_value_90d_cr=("buy_value_cr", "sum"),
+            sell_value_90d_cr=("sell_value_cr", "sum"),
+            buy_count_90d=("buy_qty", lambda x: (x > 0).sum()),
+            sell_count_90d=("sell_qty", lambda x: (x > 0).sum()),
+            latest_date=("date", "max"),
+            acquirers=("acq_name", lambda x: "|".join(x.unique()[:3])),
+        )
+        .reset_index()
+    )
+    signals["net_value_90d_cr"] = signals["buy_value_90d_cr"] - signals["sell_value_90d_cr"]
+
+    if recent_30.empty:
+        agg30 = pd.DataFrame(columns=["symbol", "buy_value_30d_cr", "sell_value_30d_cr",
+                                      "buy_count_30d", "sell_count_30d"])
+    else:
+        agg30 = (
+            recent_30.groupby("symbol")
+            .agg(
+                buy_value_30d_cr=("buy_value_cr", "sum"),
+                sell_value_30d_cr=("sell_value_cr", "sum"),
+                buy_count_30d=("buy_qty", lambda x: (x > 0).sum()),
+                sell_count_30d=("sell_qty", lambda x: (x > 0).sum()),
+            )
+            .reset_index()
+        )
+    signals = signals.merge(agg30, on="symbol", how="left")
+    for col in ("buy_value_30d_cr", "sell_value_30d_cr", "buy_count_30d", "sell_count_30d"):
+        signals[col] = pd.to_numeric(signals[col], errors="coerce").fillna(0.0)
+    signals["net_value_30d_cr"] = signals["buy_value_30d_cr"] - signals["sell_value_30d_cr"]
+    return signals
 
 
 class InsiderTradeEngine:
@@ -363,32 +413,11 @@ class InsiderTradeEngine:
             len(trades_df), TRADES_PATH, fetched_count, cache_only, failed_count,
         )
 
-        # ── 30D conviction signals ──────────────────────────────────────────────
-        cutoff_30d = (date.today() - timedelta(days=SIGNAL_DAYS)).strftime("%Y-%m-%d")
-        recent = trades_df[trades_df["date"] >= cutoff_30d].copy()
-
-        if recent.empty:
-            logger.warning("[InsiderTrade] No trades in last 30 days for signals")
+        # ── 90D conviction signals with truthful 30D subset ─────────────────────
+        signals = _aggregate_signals(trades_df)
+        if signals.empty:
+            logger.warning("[InsiderTrade] No trades in last %d days for signals", LOOKBACK_DAYS)
             return trades_df
-
-        signals = (
-            recent.groupby("symbol")
-            .agg(
-                buy_value_90d_cr  = ("buy_value_cr",  "sum"),
-                sell_value_90d_cr = ("sell_value_cr", "sum"),
-                buy_count_90d     = ("buy_qty",        lambda x: (x > 0).sum()),
-                sell_count_90d    = ("sell_qty",       lambda x: (x > 0).sum()),
-                latest_date       = ("date",            "max"),
-                acquirers         = ("acq_name",       lambda x: "|".join(x.unique()[:3])),
-            )
-            .reset_index()
-        )
-
-        signals["net_value_90d_cr"] = signals["buy_value_90d_cr"] - signals["sell_value_90d_cr"]
-        # Keep 30d alias for downstream compatibility
-        signals["buy_value_30d_cr"]  = signals["buy_value_90d_cr"]
-        signals["sell_value_30d_cr"] = signals["sell_value_90d_cr"]
-        signals["net_value_30d_cr"]  = signals["net_value_90d_cr"]
 
         def _conviction(row) -> str:
             net = row["net_value_90d_cr"]

@@ -261,6 +261,11 @@ class TestLegacySplitAndComboParsing:
             ("Fv Split Rs.10/- To Rs.2/Rd Date Revised", 0.2),
             ("Split-Rs.10tors.2/Div-60%Purpose Revised", 0.2),
             ("Face Value Split From Rs.10 To Re.1", 0.1),
+            # Legacy SPLT/FRM wording (JSWSTEEL 2017, KARURVYSYA/SOLARINDS 2016).
+            ("Fv Splt Frm Rs 10 To Re 1", 0.1),
+            ("Fv Splt Frm Rs 10 To Rs 2", 0.2),
+            (" Fv Splt Frm Rs 2 To Re 1", 0.5),
+            ("Fv Splt Frm Rs 5 To Re 1", 0.2),
             ("Fv Split Rs.4/- To Re.1/-", 0.25),
             ("Fv Split Rs.6/- To Re.1/", 1 / 6),
             (

@@ -69,7 +69,7 @@ class SectorFlowScoreEngine:
 
         df = self._load_capital_flows()
         if df.empty:
-            logger.error("[6B] sector_capital_flows.csv is empty — run Phase 6A first")
+            logger.error("[6B] sector_capital_flows.csv is empty - run Phase 6A first")
             return False
 
         result = self._compute(df)
@@ -82,12 +82,12 @@ class SectorFlowScoreEngine:
     # ------------------------------------------------------------------
     def _load_capital_flows(self) -> pd.DataFrame:
         if not INPUT_FILE.exists():
-            logger.warning("[6B] %s not found — run sector_capital_flow_engine.py first", INPUT_FILE)
+            logger.warning("[6B] %s not found - run sector_capital_flow_engine.py first", INPUT_FILE)
             return pd.DataFrame()
         df = pd.read_csv(INPUT_FILE)
         df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
         df = df.sort_values(["date", "sector"]).reset_index(drop=True)
-        logger.info("[6B] Capital flows: %d rows, %s → %s",
+        logger.info("[6B] Capital flows: %d rows, %s - %s",
                     len(df), df["date"].min(), df["date"].max())
         return df
 
@@ -160,7 +160,7 @@ class SectorFlowScoreEngine:
         latest = df[df["date"] == latest_date].sort_values("FII_flow_score", ascending=False)
         print()
         print("=" * 65)
-        print("SECTOR FLOW SCORE ENGINE — PHASE 6B COMPLETE")
+        print("SECTOR FLOW SCORE ENGINE - PHASE 6B COMPLETE")
         print("=" * 65)
         print(f"Date range   : {df['date'].min()} to {latest_date}")
         print(f"Total rows   : {len(df)}")

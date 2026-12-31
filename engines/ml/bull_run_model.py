@@ -94,6 +94,41 @@ FEATURE_COLS = [
 # Ordinal weights for weighted score:
 # MARKDOWN=0, NEUTRAL=20, ACCUMULATION=40, WATCHLIST=60, EMERGING=80, BULL_RUN=100
 LABEL_WEIGHTS = np.array([0, 20, 40, 60, 80, 100])
+LABEL_NAMES = np.array(["MARKDOWN", "NEUTRAL", "ACCUMULATION", "WATCHLIST", "EMERGING", "BULL_RUN"])
+MIN_TRAINING_DATES = 10
+
+
+def validate_training_panel(df: pd.DataFrame) -> str | None:
+    """Require a multi-date point-in-time panel before any temporal training."""
+    date_col = next((c for c in ("as_of_date", "date", "snapshot_date", "ref_date") if c in df.columns), None)
+    if date_col is None:
+        return "missing date/as_of_date column (snapshot matrix cannot be temporally validated)"
+    dates = pd.to_datetime(df[date_col], errors="coerce").dropna().dt.normalize().nunique()
+    if dates < MIN_TRAINING_DATES:
+        return (
+            f"only {dates} unique date(s) in training panel; need >= {MIN_TRAINING_DATES} "
+            "point-in-time dates for leakage-free TimeSeriesSplit"
+        )
+    return None
+
+
+def _align_multiclass_proba(proba: np.ndarray, classes, n_classes: int = 6) -> np.ndarray:
+    """Place a model's probability columns into fixed class-index order 0..n-1."""
+    proba = np.asarray(proba, dtype=float)
+    aligned = np.zeros((proba.shape[0], n_classes), dtype=float)
+    if proba.ndim == 1:
+        proba = proba.reshape(1, -1)
+    for j, cls in enumerate(list(classes)):
+        try:
+            idx = int(cls)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= idx < n_classes and j < proba.shape[1]:
+            aligned[:, idx] = proba[:, j]
+    return aligned
+
+
+
 
 
 class BullRunMLModel:
@@ -123,8 +158,16 @@ class BullRunMLModel:
             raise FileNotFoundError(f"Run feature_engineering.py first: {FEATURE_MATRIX}")
 
         df = pd.read_parquet(FEATURE_MATRIX)
+        panel_error = validate_training_panel(df)
+        if panel_error:
+            logger.error("[BullRunML] Training refused: %s", panel_error)
+            return False
+        date_col = next(c for c in ("as_of_date", "date", "snapshot_date", "ref_date") if c in df.columns)
+        df = df.assign(_panel_date=pd.to_datetime(df[date_col], errors="coerce")).sort_values(
+            ["_panel_date", "symbol"] if "symbol" in df.columns else ["_panel_date"]
+        ).reset_index(drop=True)
         X, y, symbols = self._prepare(df)
-        n_classes = len(np.unique(y))
+        n_classes = 6
 
         # LightGBM
         lgbm_model = lgb.LGBMClassifier(
@@ -156,22 +199,14 @@ class BullRunMLModel:
 
         self._save_models(lgbm_model, xgb_model, X.columns.tolist(), n_classes)
 
-        # Ensemble scoring
-        lgbm_proba = lgbm_model.predict_proba(X)
-        xgb_proba  = xgb_model.predict_proba(X)
-
-        # Handle class count mismatch
-        if lgbm_proba.shape[1] > len(LABEL_WEIGHTS):
-            weights = LABEL_WEIGHTS[:lgbm_proba.shape[1]]
-        else:
-            weights = LABEL_WEIGHTS[:lgbm_proba.shape[1]]
-
+        # Ensemble scoring with class-index alignment (models may see a class subset)
+        lgbm_proba = _align_multiclass_proba(lgbm_model.predict_proba(X), getattr(lgbm_model, "classes_", range(6)))
+        xgb_proba  = _align_multiclass_proba(xgb_model.predict_proba(X), getattr(xgb_model, "classes_", range(6)))
+        weights = LABEL_WEIGHTS
         ensemble_proba = 0.6 * lgbm_proba + 0.4 * xgb_proba
         ml_score = (ensemble_proba * weights).sum(axis=1)
 
-        predicted_label = np.array(["MARKDOWN", "NEUTRAL", "ACCUMULATION", "WATCHLIST", "EMERGING", "BULL_RUN"])[
-            ensemble_proba.argmax(axis=1)
-        ]
+        predicted_label = LABEL_NAMES[ensemble_proba.argmax(axis=1)]
 
         scores_df = pd.DataFrame({
             "symbol":          symbols,

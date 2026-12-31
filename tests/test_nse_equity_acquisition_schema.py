@@ -138,20 +138,31 @@ def test_fill_missing_isin_in_year_uses_sibling_dates_and_master(tmp_path, monke
         "symbol": ["AAA", "CCC"], "isin": ["INE000A01000", "INE000C01000"],
     }).to_csv(master / "company_fundamentals_master.csv", index=False)
 
+    overlay = tmp_path / "overlay"
+    before_raw = (raw / "2026" / "bhavcopy_20260115.csv").read_bytes()
+
     monkeypatch.setattr(acq, "NSE_EQUITY_BHAVCOPY_DIR", raw)
     monkeypatch.setattr(acq, "EQUITY_MASTER_DIR", master)
+    monkeypatch.setattr(acq, "ISIN_OVERLAY_DIR", overlay)
     monkeypatch.setattr(acq, "_ISIN_LOOKUP_CACHE", {"mtime": None, "map": {}})
 
     result = acq.fill_missing_isin_in_year(2026)
     assert result == {"files_fixed": 1, "rows_filled": 2}
 
-    fixed = pd.read_csv(raw / "2026" / "bhavcopy_20260115.csv", dtype={"ISIN": str})
+    # Raw bhavcopy is immutable: unchanged bytes and still no ISIN column.
+    assert (raw / "2026" / "bhavcopy_20260115.csv").read_bytes() == before_raw
+    raw_df = pd.read_csv(raw / "2026" / "bhavcopy_20260115.csv")
+    assert "ISIN" not in raw_df.columns
+    assert not (raw / "2026" / "bhavcopy_20260115.parquet").exists()
+
+    # Enriched copy lives in the derived overlay area.
+    fixed = pd.read_csv(overlay / "2026" / "bhavcopy_20260115.csv", dtype={"ISIN": str})
     assert fixed.set_index("SYMBOL")["ISIN"].to_dict() == {
         "AAA": "INE000A01000", "CCC": "INE000C01000",
     }
-    pq = pd.read_parquet(raw / "2026" / "bhavcopy_20260115.parquet")
+    pq = pd.read_parquet(overlay / "2026" / "bhavcopy_20260115.parquet")
     assert pq.set_index("SYMBOL")["ISIN"].to_dict() == {
         "AAA": "INE000A01000", "CCC": "INE000C01000",
     }
-    # Second pass is idempotent (no remaining gaps -> no rewrites).
+    # Second pass is idempotent (identical overlay -> no rewrites).
     assert acq.fill_missing_isin_in_year(2026) == {"files_fixed": 0, "rows_filled": 0}

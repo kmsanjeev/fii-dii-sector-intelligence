@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -76,6 +79,9 @@ from engines.ai.research.platform.store import ResearchPlatformStore
 from engines.ai.research.platform.synthetic import SyntheticResearchDomainPlugin
 from engines.ai.research.domains.vedic_astrology import VedicAstrologyCorpusProvider, VedicAstrologyResearchDomain
 from engines.common import config as cfg
+from engines.common.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 def utc_now() -> str:
@@ -450,6 +456,7 @@ class ResearchPlatformService:
         search_providers, retrieval_provider = self._resolve_provider_chain(mission, domain)
         prior_runs = self.store.list_runs_for_mission(mission.mission_id)
         now = as_of or utc_now()
+        run_clock_started = time.monotonic()
 
         run = ResearchRunRecord(
             run_id=self.store.next_id("run", "VEDA-RUN-"),
@@ -521,7 +528,9 @@ class ResearchPlatformService:
                 run.errors.append("budget_exhausted")
             accepted_any = False
             for document in documents[: mission.research_budget.max_sources]:
-                if self._run_budget_exhausted(run, mission):
+                if self._run_budget_exhausted(
+                    run, mission, elapsed_seconds=time.monotonic() - run_clock_started
+                ):
                     run.errors.append("budget_exhausted")
                     break
                 try:
@@ -1366,6 +1375,7 @@ class ResearchPlatformService:
 
         materialization_result: PromotionMaterializationResult | None = None
         generic_docs_snapshot = self._read_text_if_exists(cfg.VEDA_APPROVED_CORE_KNOWLEDGE_DOCS)
+        core_db_snapshot: dict[str, ResearchCoreKnowledgeRecord | None] = {}
         try:
             if candidate.domain_id == self.vedic_astrology_plugin.domain_id:
                 materialization_result = self._astrology_promotion_materializer.materialize(
@@ -1398,6 +1408,10 @@ class ResearchPlatformService:
                     new_core_record=core_records[0],
                     existing_core_matches=context["existing_core_matches"],
                 )
+
+            for record_to_store in [*context["existing_core_matches"], *core_records]:
+                if record_to_store.core_id not in core_db_snapshot:
+                    core_db_snapshot[record_to_store.core_id] = self.store.get_core_knowledge(record_to_store.core_id)
 
             for previous in context["existing_core_matches"]:
                 updated_previous = previous.model_copy(
@@ -1482,6 +1496,15 @@ class ResearchPlatformService:
                 self._astrology_promotion_materializer.rollback(materialization_result)
             else:
                 self._restore_text(cfg.VEDA_APPROVED_CORE_KNOWLEDGE_DOCS, generic_docs_snapshot)
+            # Restore DB core rows to match the rolled-back filesystem artifacts.
+            try:
+                for core_id, original in core_db_snapshot.items():
+                    if original is None:
+                        self.store.delete_core_knowledge(core_id)
+                    else:
+                        self.store.upsert_core_knowledge(original)
+            except Exception:
+                logger.exception("Failed to restore core knowledge rows after promotion rollback")
             failed_candidate = candidate.model_copy(update={"promotion_state": PromotionState.BLOCKED, "updated_at": utc_now()})
             self.store.upsert_candidate(failed_candidate)
             failed_promotion = promotion.model_copy(
@@ -1686,7 +1709,7 @@ class ResearchPlatformService:
                 warnings.append(message)
             checks.append({"code": code, "status": check_status, "message": message})
 
-        eligible_state = candidate.promotion_state in {PromotionState.PROMOTION_READY, PromotionState.BLOCKED}
+        eligible_state = candidate.promotion_state == PromotionState.PROMOTION_READY
         add_check(
             "P1",
             candidate.approval_status in approved_states and eligible_state,
@@ -1761,17 +1784,19 @@ class ResearchPlatformService:
             blocking=conflict_blocking,
         )
 
+        p9_ok = all(item.domain_id == candidate.domain_id for item in existing_core_matches)
         add_check(
             "P9",
-            True,
+            p9_ok,
             "Existing core overlap evaluated for merge/version impact.",
-            conditional=bool(existing_core_matches),
+            conditional=bool(existing_core_matches) or not p9_ok,
         )
+        p10_ok = not any(item.superseded_by_core_id for item in existing_core_matches)
         add_check(
             "P10",
-            True,
+            p10_ok,
             "Version impact assessed for non-destructive supersession.",
-            conditional=bool(existing_core_matches),
+            conditional=bool(existing_core_matches) or not p10_ok,
         )
 
         add_check(
@@ -1780,7 +1805,21 @@ class ResearchPlatformService:
             "High-stakes promotions should remain conditional and preserve output safety limits.",
             conditional=high_stakes and approval.status != ApprovalStatus.APPROVED_WITH_CONDITIONS,
         )
-        add_check("P12", True, "Schema validation uses the existing governed platform and P002/P003 models.")
+        add_check(
+            "P12",
+            candidate.domain_id in self.domain_plugins and bool(str(candidate.claim or "").strip()),
+            "Schema validation uses the existing governed platform and P002/P003 models.",
+        )
+        prompt_injection_flagged = (
+            any(bool((item.trust_metadata or {}).get("prompt_injection_detected")) for item in observations)
+            or any(bool((item.domain_metadata or {}).get("prompt_injection_detected")) for item in evidence_rows)
+        )
+        add_check(
+            "P13",
+            not prompt_injection_flagged,
+            "Prompt-injection-flagged supporting sources block promotion until removed or re-sourced.",
+            blocking=prompt_injection_flagged,
+        )
 
         proposed_operation = "ADD_CORE_KNOWLEDGE"
         if existing_core_matches:
@@ -1931,9 +1970,11 @@ class ResearchPlatformService:
     def _write_jsonl_docs(self, path_like: Path | str, docs: list[dict[str, Any]]) -> None:
         path = Path(path_like)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+        with open(tmp, "w", encoding="utf-8") as handle:
             for item in docs:
                 handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
 
     def _core_doc_from_record(self, record: ResearchCoreKnowledgeRecord) -> dict[str, Any]:
         if record.domain_id == self.vedic_astrology_plugin.domain_id:
@@ -2038,7 +2079,9 @@ class ResearchPlatformService:
                 path.unlink()
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
 
     def _increment_semver(self, value: str | None) -> str:
         raw = str(value or "1.0.0").strip() or "1.0.0"
@@ -3071,19 +3114,28 @@ class ResearchPlatformService:
         )
         self.store.upsert_provider_state(provider_id, state, updated_at=now)
 
-    def _run_budget_exhausted(self, run: ResearchRunRecord, mission: ResearchMissionRecord) -> bool:
+    def _run_budget_exhausted(
+        self,
+        run: ResearchRunRecord,
+        mission: ResearchMissionRecord,
+        *,
+        elapsed_seconds: float | None = None,
+    ) -> bool:
         if run.queries_executed > mission.research_budget.max_queries:
             return True
         if run.sources_discovered >= mission.research_budget.max_sources:
             return True
         if run.provider_calls > mission.research_budget.max_provider_calls:
             return True
-        started = datetime.fromisoformat(run.started_at.replace("Z", "+00:00"))
-        reference_time = str(run.model_metadata.get("budget_clock_at") or utc_now())
-        elapsed = (
-            datetime.fromisoformat(reference_time.replace("Z", "+00:00")) - started
-        ).total_seconds()
-        return elapsed > mission.research_budget.max_runtime_seconds
+        if elapsed_seconds is None:
+            # Fallback for direct callers: measure against the real wall clock
+            # rather than the static budget_clock_at captured at run start.
+            started = datetime.fromisoformat(run.started_at.replace("Z", "+00:00"))
+            reference_time = utc_now()
+            elapsed_seconds = (
+                datetime.fromisoformat(reference_time.replace("Z", "+00:00")) - started
+            ).total_seconds()
+        return float(elapsed_seconds) > mission.research_budget.max_runtime_seconds
 
     def _trigger_for_schedule(self, schedule: ResearchScheduleRecord) -> TriggerType:
         mapping = {

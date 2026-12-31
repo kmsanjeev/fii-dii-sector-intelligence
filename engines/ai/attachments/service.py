@@ -135,21 +135,33 @@ class AttachmentService:
             raise ValueError(exc.detail) from exc
 
     def _hydrate_stub(self, attachment) -> PreparedAttachment:
-        storage_key = getattr(attachment, "storage_key", None)
+        """Hydrate only from server-stored attachment metadata.
+
+        Client-supplied excerpt/text fields are never trusted as extracted
+        content: a chat request can echo arbitrary client JSON. If the
+        storage_key is missing or unreadable, the stub carries no body and a
+        warning telling the user to re-upload.
+        """
+        storage_key = str(getattr(attachment, "storage_key", "") or "").strip()
+        warning = ""
         if storage_key:
             try:
                 return self.load(storage_key)
             except FileNotFoundError:
-                pass
+                warning = "Attachment file not found on server; re-upload required."
+            except Exception:
+                warning = "Attachment metadata unreadable; re-upload required."
+        else:
+            warning = "Attachment was not uploaded to the server; re-upload required."
         return PreparedAttachment(
-            storage_key=storage_key or "",
+            storage_key=storage_key,
             name=getattr(attachment, "name", "attachment"),
             mime_type=getattr(attachment, "mime_type", "") or "application/octet-stream",
             size_bytes=int(getattr(attachment, "size_bytes", 0) or 0),
-            excerpt=getattr(attachment, "excerpt", "") or "",
-            extracted_text=getattr(attachment, "excerpt", "") or "",
+            excerpt="",
+            extracted_text="",
             kind=getattr(attachment, "kind", None) or "unknown",
-            warning=getattr(attachment, "warning", None),
+            warning=warning,
         )
 
     def _extract_content(self, *, content: bytes, filename: str, mime_type: str, kind: str) -> tuple[str, str | None]:

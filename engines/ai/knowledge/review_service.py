@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, UTC
@@ -135,6 +137,29 @@ class KnowledgeReviewDraft:
         return payload
 
 
+_APPROVED_PATH_LOCKS: dict[str, threading.RLock] = {}
+_APPROVED_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _approved_lock_for(path: Path) -> threading.RLock:
+    key = str(Path(path).resolve())
+    with _APPROVED_PATH_LOCKS_GUARD:
+        lock = _APPROVED_PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _APPROVED_PATH_LOCKS[key] = lock
+        return lock
+
+
+def _serialized_approved_write(method):
+    """Serialize read-modify-write of the approved knowledge store per path."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with _approved_lock_for(self._approved_docs_path):
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class KnowledgeReviewService:
     def __init__(
         self,
@@ -199,6 +224,7 @@ class KnowledgeReviewService:
         self._write_json(self._draft_path(draft.draft_id), draft.to_dict())
         return draft
 
+    @_serialized_approved_write
     def approve(
         self,
         draft_id: str,
@@ -671,6 +697,7 @@ class KnowledgeReviewService:
             "Some saved memory is related, but this draft still looks different enough to save separately after your review.",
         )
 
+    @_serialized_approved_write
     def _approve_by_merge(
         self,
         *,
@@ -943,12 +970,13 @@ class KnowledgeReviewService:
     def _upsert_approved_doc(self, doc: dict[str, Any]) -> None:
         self._upsert_approved_docs([doc])
 
+    @_serialized_approved_write
     def _upsert_approved_docs(self, docs_to_write: list[dict[str, Any]]) -> None:
         docs = {existing.get("doc_id"): existing for existing in self._load_approved_docs() if existing.get("doc_id")}
         for doc in docs_to_write:
             docs[doc["doc_id"]] = doc
         ordered = sorted(docs.values(), key=lambda item: item.get("meta", {}).get("saved_at", ""))
-        tmp = self._approved_docs_path.with_suffix(".tmp")
+        tmp = self._approved_docs_path.with_name(f".{self._approved_docs_path.name}.{uuid.uuid4().hex[:8]}.tmp")
         with open(tmp, "w", encoding="utf-8") as handle:
             for item in ordered:
                 handle.write(json.dumps(item, ensure_ascii=False) + "\n")

@@ -334,15 +334,15 @@ class ResearchPlatformStore:
             )
 
     def next_id(self, kind: str, prefix: str) -> str:
+        # Single atomic upsert+RETURNING: concurrent writers cannot mint the same ID.
         with self._conn() as con:
-            row = con.execute("SELECT value FROM counters WHERE kind = ?", (kind,)).fetchone()
-            current = int(row["value"]) if row else 0
-            new_value = current + 1
-            con.execute(
-                "INSERT INTO counters (kind, value) VALUES (?, ?) "
-                "ON CONFLICT(kind) DO UPDATE SET value = excluded.value",
-                (kind, new_value),
-            )
+            row = con.execute(
+                "INSERT INTO counters (kind, value) VALUES (?, 1) "
+                "ON CONFLICT(kind) DO UPDATE SET value = counters.value + 1 "
+                "RETURNING value",
+                (kind,),
+            ).fetchone()
+            new_value = int(row["value"])
         return f"{prefix}{new_value:06d}"
 
     def recover_stale_runs(self) -> int:
@@ -430,6 +430,10 @@ class ResearchPlatformStore:
                 (core_id,),
             ).fetchone()
         return self._load(row, ResearchCoreKnowledgeRecord)
+
+    def delete_core_knowledge(self, core_id: str) -> None:
+        with self._conn() as con:
+            con.execute("DELETE FROM research_core_knowledge WHERE core_id = ?", (core_id,))
 
     def create_mission(self, record: ResearchMissionRecord) -> ResearchMissionRecord:
         with self._conn() as con:
@@ -1052,7 +1056,10 @@ class ResearchPlatformStore:
 
     def try_acquire_lease(self, state_key: str, *, owner_id: str, now: str, expires_at: str) -> bool:
         with self._conn() as con:
-            if not self._use_postgres:
+            if self._use_postgres:
+                # Serialize lease acquisition per state_key across Postgres workers.
+                con.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (state_key,))
+            else:
                 con.execute("BEGIN IMMEDIATE")
             row = con.execute(
                 "SELECT payload FROM research_runtime_state WHERE state_key = ?",

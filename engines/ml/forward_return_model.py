@@ -101,12 +101,16 @@ class ForwardReturnModel:
     # Training
     # ------------------------------------------------------------------
     def _prepare_training(self, labels: pd.DataFrame):
-        # Keep only rows where all 6 features AND the primary label are present
+        # Keep only rows where all 6 features AND the primary label are present.
+        # Sort chronologically by ref_date before TimeSeriesSplit: label files can be
+        # symbol-major, which would otherwise leak future dates into training folds.
         cols = FEATURE_COLS + [TARGET_COL]
+        if "ref_date" in labels.columns:
+            labels = labels.assign(
+                _ref_dt=pd.to_datetime(labels["ref_date"], errors="coerce")
+            ).sort_values("_ref_dt").drop(columns=["_ref_dt"])
         clean = labels[cols].dropna()
 
-        # Sort by date (already in temporal order from generator) to respect TimeSeriesSplit
-        # ref_date not in clean, so we rely on row order which is date-sorted from the generator
         X = clean[FEATURE_COLS]
         y = clean[TARGET_COL].astype(int)
 

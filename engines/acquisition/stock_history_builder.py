@@ -177,10 +177,14 @@ def _save_manifest(last_date: str, symbol_count: int):
     shutil.move(str(tmp), str(MANIFEST))
 
 
-def _write_symbol_parquet(symbol: str, new_df: pd.DataFrame):
-    """Append new_df to existing symbol parquet. New data is deduplicated by date."""
+def _write_symbol_parquet(symbol: str, new_df: pd.DataFrame, *, overwrite: bool = False):
+    """Append new_df to existing symbol parquet (or replace when overwrite=True).
+
+    New data is deduplicated by date and sorted. Corporate-action info is attached
+    from the current CA lookup at write time.
+    """
     path = OUTPUT_DIR / f"{symbol}.parquet"
-    if path.exists():
+    if not overwrite and path.exists():
         existing = pd.read_parquet(path)
         # Drop stale ca_info before concat so it gets recalculated cleanly
         existing = existing.drop(columns=["ca_info"], errors="ignore")
@@ -213,20 +217,24 @@ class StockHistoryBuilder:
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     def run(self) -> bool:
+        global CA_LOOKUP
         logger.info("[StockHistoryBuilder] Starting (full=%s)", self.full_rebuild)
 
-        # Only read year-partitioned adjusted files.  The sibling ``sanity/``
-        # folder holds anomaly extracts named ``bhavcopy_*_sanity.csv``; reading
-        # them here would let flagged raw rows override adjusted history rows
-        # (they have no parseable row date in the filename, so the incremental
-        # filter would also treat them as "new" via mtime).
+        # Refresh corporate-action lookup for every run so long-lived processes
+        # do not keep stale ca_info after CA refreshes.
+        CA_LOOKUP = _load_ca_lookup()
+
+        # Only read standard year-partitioned adjusted files (bhavcopy_YYYYMMDD).
+        # Non-standard names (e.g. sanity extracts) are ignored in all modes;
+        # mtime fallback is intentionally removed because it re-ingested them.
         all_files: list[Path] = []
         for year_dir in sorted(
             p for p in BHAVCOPY_DIR.iterdir()
             if p.is_dir() and p.name.isdigit()
         ):
-            all_files.extend(sorted(year_dir.rglob("*.csv")))
-            all_files.extend(sorted(year_dir.rglob("*.csv.gz")))
+            for f in (*sorted(year_dir.rglob("*.csv")), *sorted(year_dir.rglob("*.csv.gz"))):
+                if _date_from_filename(f) is not None:
+                    all_files.append(f)
         if not all_files:
             logger.error("[Builder] No bhavcopy files found in %s", BHAVCOPY_DIR)
             print("ERROR: No bhavcopy files found in", BHAVCOPY_DIR)
@@ -237,19 +245,10 @@ class StockHistoryBuilder:
 
         if last_date:
             # Filter by DATA DATE embedded in filename (bhavcopy_YYYYMMDD.csv).
-            # DO NOT use mtime — all files were downloaded recently so their mtime
-            # is always newer than any last_processed_date, causing every run to
-            # process all 1400+ files instead of only the new ones.
-            pending = []
-            for f in all_files:
-                file_date = _date_from_filename(f)
-                if file_date is not None:
-                    if file_date > last_date:
-                        pending.append(f)
-                else:
-                    # Non-standard filename: fall back to mtime as last resort
-                    if pd.Timestamp(f.stat().st_mtime, unit="s") > pd.Timestamp(last_date):
-                        pending.append(f)
+            pending = [
+                f for f in all_files
+                if (_date_from_filename(f) or "") > last_date
+            ]
 
             if not pending:
                 print(f"Stock history cache is up to date (last date: {last_date}).")
@@ -262,10 +261,8 @@ class StockHistoryBuilder:
             print(f"Incremental mode : {len(pending)} new files to process (after {last_date})", flush=True)
         else:
             pending = all_files
-            if self.full_rebuild and OUTPUT_DIR.exists():
-                for p in OUTPUT_DIR.glob("*.parquet"):
-                    p.unlink()
-                print("Full rebuild: cleared existing cache", flush=True)
+            if self.full_rebuild:
+                print("Full rebuild: recomputing all symbols (no pre-delete)", flush=True)
             print(f"Full build       : {len(pending)} bhavcopy files to process", flush=True)
 
         print(f"Workers          : {WORKERS}", flush=True)
@@ -325,18 +322,24 @@ class StockHistoryBuilder:
         _emit_read(total_batches, f"Batch {total_batches}/{total_batches}" if total_batches else None)
 
         if not symbol_frames:
+            # Advance the manifest past pending files that yielded no usable
+            # rows so they are not re-read on every incremental run.
+            pending_dates = [d for f in pending if (d := _date_from_filename(f))]
+            last_processed = max(pending_dates) if pending_dates else (last_date or "")
+            symbol_count = len(list(OUTPUT_DIR.glob("*.parquet")))
+            _save_manifest(last_processed, symbol_count)
             print("No new data found in pending files.", flush=True)
             return True
 
         # ── Phase 2: Write each symbol exactly once ───────────────────────────
         # Merge all batches into one DataFrame per symbol before writing.
-        # This is the key fix: old code wrote once per batch per symbol.
+        # Full rebuild replaces existing symbol files instead of merging stale rows.
 
         print(f"Writing {len(symbol_frames)} symbols (one pass) ...", flush=True)
 
         def _merge_and_write(sym: str, frames: list) -> None:
             new_df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
-            _write_symbol_parquet(sym, new_df)
+            _write_symbol_parquet(sym, new_df, overwrite=self.full_rebuild)
 
         items = list(symbol_frames.items())
         total_items = len(items)
@@ -359,6 +362,17 @@ class StockHistoryBuilder:
             done=total_items, total=total_items, unit="symbol", label=f"{total_items} symbols",
             detail="one pass per symbol",
         )
+
+        # Full rebuild: remove cache files for symbols absent from source only
+        # after all current symbols were written successfully.
+        if self.full_rebuild:
+            keep_symbols = {str(sym).upper() for sym in symbol_frames}
+            for cached in OUTPUT_DIR.glob("*.parquet"):
+                if cached.stem.upper() not in keep_symbols:
+                    try:
+                        cached.unlink()
+                    except OSError as exc:
+                        logger.warning("[Builder] Could not remove obsolete cache %s: %s", cached.name, exc)
 
         # ── Manifest ──────────────────────────────────────────────────────────
         symbol_count   = len(list(OUTPUT_DIR.glob("*.parquet")))

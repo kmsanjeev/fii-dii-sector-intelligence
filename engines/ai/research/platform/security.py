@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+import socket
 from urllib.parse import urlparse, urlunparse
 
 
@@ -26,6 +27,19 @@ def normalize_uri(uri: str) -> str:
     return urlunparse((scheme, netloc, path, "", parsed.query, ""))
 
 
+def _ip_is_unsafe(ip: ipaddress._BaseAddress) -> bool:
+    return any(
+        [
+            ip.is_private,
+            ip.is_loopback,
+            ip.is_link_local,
+            ip.is_reserved,
+            ip.is_multicast,
+            ip.is_unspecified,
+        ]
+    )
+
+
 def _is_private_host(hostname: str | None) -> bool:
     host = (hostname or "").strip().lower().rstrip(".")
     if not host:
@@ -37,17 +51,24 @@ def _is_private_host(hostname: str | None) -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        # Hostname: resolve all A/AAAA targets and fail closed if any resolves
+        # to a private/loopback/link-local/reserved address.
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return False
+        for info in infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                continue
+            try:
+                resolved = ipaddress.ip_address(str(sockaddr[0]).split("%")[0])
+            except ValueError:
+                continue
+            if _ip_is_unsafe(resolved):
+                return True
         return False
-    return any(
-        [
-            ip.is_private,
-            ip.is_loopback,
-            ip.is_link_local,
-            ip.is_reserved,
-            ip.is_multicast,
-            ip.is_unspecified,
-        ]
-    )
+    return _ip_is_unsafe(ip)
 
 
 def is_safe_uri(uri: str, *, allowed_schemes: set[str] | None = None) -> tuple[bool, str | None]:

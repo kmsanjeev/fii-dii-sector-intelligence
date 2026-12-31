@@ -124,12 +124,16 @@ LABEL_MAP = {
     "MARKDOWN":     0,
 }
 ROTATION_MAP = {
-    "EARLY_ROTATION": 5,
-    "LEADING":        4,
-    "MOMENTUM":       3,
-    "EMERGING":       2,
-    "LAGGING":        1,
-    "DECLINING":      0,
+    "EARLY_ROTATION":       5,
+    "LEADING":              4,
+    "STRONG_ACCUMULATION":  4,
+    "MOMENTUM":             3,
+    "PRICE_LED":            3,
+    "EMERGING":             2,
+    "NEUTRAL":              2,
+    "LAGGING":              1,
+    "DECLINING":            0,
+    "DISTRIBUTION":         0,
 }
 REGIME_MAP = {
     "STRONG_ACCUMULATION": 4,
@@ -145,21 +149,32 @@ MKTCAP_MAP = {
     "MICRO": 0,
 }
 VALUATION_MAP = {
-    "CHEAP_QUALITY": 3,
-    "FAIR_VALUE":    2,
-    "OVERVALUED":    1,
-    "EXPENSIVE":     1,
-    "LOSS":          0,
+    "CHEAP_QUALITY":     3,
+    "FAIR_VALUE":        2,
+    "MODERATE":          1,
+    "OVERVALUED":        1,
+    "EXPENSIVE":         1,
+    "UNRATED":           1,
+    "EXPENSIVE_OR_WEAK": 0,
+    "LOSS":              0,
 }
 TREND_MAP = {
-    "UPTREND":   2,
-    "NEUTRAL":   1,
-    "DOWNTREND": 0,
+    "STRONG_UPTREND":     3,
+    "UPTREND":            2,
+    "CONSOLIDATING":      1,
+    "NEUTRAL":            1,
+    "INSUFFICIENT_DATA":  1,
+    "DOWNTREND":          0,
 }
 FNO_OI_MAP = {
-    "BULLISH": 2,
-    "NEUTRAL": 1,
-    "BEARISH": 0,
+    "LONG_BUILDUP":  2,
+    "SHORT_COVERING": 2,
+    "BULLISH":       2,
+    "NEUTRAL":       1,
+    "FLAT":          1,
+    "SHORT_BUILDUP": 0,
+    "LONG_UNWINDING": 0,
+    "BEARISH":       0,
 }
 # Phase V-DATA -- ordinal, higher = stronger institutional/promoter accumulation
 CONVICTION_SIGNAL_MAP = {
@@ -345,9 +360,20 @@ class FeatureEngineeringEngine:
     def _add_sector_snapshot(self, df: pd.DataFrame) -> pd.DataFrame:
         if not SECTOR_ROT.exists():
             return df
-        sec = pd.read_csv(SECTOR_ROT, usecols=["sector", "combined_score", "rotation_signal"])
+        sec = pd.read_csv(SECTOR_ROT)
+        required = {"sector", "combined_score", "rotation_signal"}
+        if not required.issubset(sec.columns):
+            logger.warning("[FeatureEng] sector rotation snapshot missing columns -- skipping")
+            return df
+        if "date" in sec.columns:
+            sec["date"] = pd.to_datetime(sec["date"], errors="coerce")
+            sec = sec.sort_values("date").drop_duplicates(subset=["sector"], keep="last")
+        else:
+            sec = sec.drop_duplicates(subset=["sector"], keep="last")
         sec = sec.rename(columns={"combined_score": "sector_combined_score"})
-        sec["rotation_signal_enc"] = sec["rotation_signal"].map(ROTATION_MAP).fillna(2)
+        sec["rotation_signal_enc"] = (
+            sec["rotation_signal"].astype(str).str.strip().str.upper().map(ROTATION_MAP).fillna(2)
+        )
         df = df.merge(sec[["sector", "sector_combined_score", "rotation_signal_enc"]],
                       on="sector", how="left")
         return df
@@ -894,6 +920,7 @@ class FeatureEngineeringEngine:
         try:
             fi = pd.read_csv(FNO_INTEL, usecols=["symbol", "oi_signal"])
             fi["symbol"] = fi["symbol"].str.strip().str.upper()
+            fi = fi.drop_duplicates(subset=["symbol"], keep="last")
             fi["fno_oi_signal_enc"] = (
                 fi["oi_signal"].str.strip().str.upper().map(FNO_OI_MAP).fillna(1)
             )

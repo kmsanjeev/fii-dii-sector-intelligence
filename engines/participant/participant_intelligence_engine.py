@@ -45,7 +45,7 @@ from engines.common.logger import get_logger
 
 logger = get_logger("participant_intelligence")
 
-INTELLIGENCE_DIR = ROOT / "data" / "intelligence"
+INTELLIGENCE_DIR = cfg.INTELLIGENCE_DIR
 FLOW_SCORES_FILE = INTELLIGENCE_DIR / "participant_flow_scores.csv"
 OUTPUT_FILE      = INTELLIGENCE_DIR / "participant_intelligence.csv"
 
@@ -81,7 +81,7 @@ class ParticipantIntelligenceEngine:
 
         df = self._load_scores()
         if df.empty:
-            logger.error("[5C] participant_flow_scores.csv is empty — run Phase 5B first")
+            logger.error("[5C] participant_flow_scores.csv is empty - run Phase 5B first")
             return False
 
         result = self._compute(df)
@@ -94,13 +94,13 @@ class ParticipantIntelligenceEngine:
     # ------------------------------------------------------------------
     def _load_scores(self) -> pd.DataFrame:
         if not FLOW_SCORES_FILE.exists():
-            logger.warning("[5C] %s not found — run participant_flow_engine.py first",
+            logger.warning("[5C] %s not found - run participant_flow_engine.py first",
                            FLOW_SCORES_FILE)
             return pd.DataFrame()
         df = pd.read_csv(FLOW_SCORES_FILE)
         df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
         df = df.sort_values("date").reset_index(drop=True)
-        logger.info("[5C] Flow scores: %d rows, %s → %s",
+        logger.info("[5C] Flow scores: %d rows, %s -> %s",
                     len(df), df["date"].min(), df["date"].max())
         return df
 
@@ -187,7 +187,7 @@ class ParticipantIntelligenceEngine:
         last = df.iloc[-1]
         print()
         print("=" * 65)
-        print("PARTICIPANT INTELLIGENCE ENGINE — PHASE 5C COMPLETE")
+        print("PARTICIPANT INTELLIGENCE ENGINE - PHASE 5C COMPLETE")
         print("=" * 65)
         print(f"Date range        : {df['date'].min()} to {df['date'].max()}")
         print(f"Total rows        : {len(df)}")

@@ -38,10 +38,10 @@ from engines.common.logger import get_logger
 
 logger = get_logger("participant_flow")
 
-HISTORICAL_DIR = ROOT / "data" / "historical" / "institutional"
+HISTORICAL_DIR = cfg.DATA_DIR / "historical" / "institutional"
 FNO_HISTORY    = HISTORICAL_DIR / "institutional_positioning_history.csv"
 CASH_HISTORY   = HISTORICAL_DIR / "cash_market_flows_history.csv"
-INTELLIGENCE_DIR = ROOT / "data" / "intelligence"
+INTELLIGENCE_DIR = cfg.INTELLIGENCE_DIR
 OUTPUT_FILE    = INTELLIGENCE_DIR / "participant_flow_scores.csv"
 
 PARTICIPANTS      = ["FII", "DII", "PRO", "CLIENT"]
@@ -76,7 +76,7 @@ class ParticipantFlowEngine:
         fno = self._load_fno()
         cash = self._load_cash()
         if fno.empty:
-            logger.error("[5B] F&O history is empty — cannot compute scores")
+            logger.error("[5B] F&O history is empty - cannot compute scores")
             return False
 
         result = self._compute(fno, cash)
@@ -97,18 +97,18 @@ class ParticipantFlowEngine:
             df = df.rename(columns={"Date": "date"})
         df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
         df = df.sort_values("date").reset_index(drop=True)
-        logger.info("[5B] F&O history: %d rows, %s → %s", len(df),
+        logger.info("[5B] F&O history: %d rows, %s -> %s", len(df),
                     df["date"].min(), df["date"].max())
         return df
 
     def _load_cash(self) -> pd.DataFrame:
         if not CASH_HISTORY.exists():
-            logger.warning("[5B] Cash history not found — cash scores will be empty")
+            logger.warning("[5B] Cash history not found - cash scores will be empty")
             return pd.DataFrame()
         df = pd.read_csv(CASH_HISTORY)
         df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
         df = df.sort_values("date").reset_index(drop=True)
-        logger.info("[5B] Cash history: %d rows, %s → %s", len(df),
+        logger.info("[5B] Cash history: %d rows, %s -> %s", len(df),
                     df["date"].min(), df["date"].max())
         return df
 
@@ -205,7 +205,7 @@ class ParticipantFlowEngine:
     def _print_summary(self, df: pd.DataFrame):
         print()
         print("=" * 60)
-        print("PARTICIPANT FLOW ENGINE — PHASE 5B COMPLETE")
+        print("PARTICIPANT FLOW ENGINE - PHASE 5B COMPLETE")
         print("=" * 60)
         print(f"Date range  : {df['date'].min()} to {df['date'].max()}")
         print(f"Total rows  : {len(df)}")

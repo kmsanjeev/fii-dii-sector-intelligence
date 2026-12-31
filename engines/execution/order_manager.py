@@ -9,6 +9,8 @@ All orders (paper + live) are appended to data/execution/orders.csv.
 """
 
 import csv
+import json
+import os
 import shutil
 import sys
 import uuid
@@ -29,6 +31,70 @@ logger = get_logger(__name__)
 
 EXEC_DIR   = cfg.DATA_DIR / "execution"
 ORDERS_CSV = EXEC_DIR / "orders.csv"
+PORTFOLIO_INTEL_CSV = cfg.DATA_DIR / "portfolio" / "portfolio_intelligence.csv"
+LIVE_GATE_FILE = EXEC_DIR / "live_trading_gate.json"
+LIVE_TRADING_ENV = "VEDA_LIVE_TRADING_ENABLED"
+
+
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def live_trading_gate() -> dict:
+    """Return ``{"allowed": bool, "reason": str}`` for live-order routing.
+
+    Live routing stays closed unless BOTH are present:
+      1. ``VEDA_LIVE_TRADING_ENABLED=1`` in the runtime environment.
+      2. A governed backtest gate record at ``data/execution/live_trading_gate.json``
+         with ``status == "PASSED"``, a non-empty ``evidence`` list, and at least
+         one strategy whose ``verdict`` is ``PASS`` (all listed strategies must PASS).
+
+    No live gate record ships with the repository; paper mode remains default.
+    """
+    if not _env_flag(LIVE_TRADING_ENV):
+        return {
+            "allowed": False,
+            "reason": f"{LIVE_TRADING_ENV} is not enabled",
+        }
+    if not LIVE_GATE_FILE.exists():
+        return {
+            "allowed": False,
+            "reason": f"governed backtest gate record missing ({LIVE_GATE_FILE.name})",
+        }
+    try:
+        record = json.loads(LIVE_GATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "allowed": False,
+            "reason": f"governed backtest gate record unreadable ({type(exc).__name__})",
+        }
+    if not isinstance(record, dict):
+        return {"allowed": False, "reason": "governed backtest gate record must be a JSON object"}
+    status = str(record.get("status", "")).strip().upper()
+    if status != "PASSED":
+        return {
+            "allowed": False,
+            "reason": f"governed backtest gate status is {status or 'EMPTY'} (must be PASSED)",
+        }
+    if not str(record.get("validated_on", "")).strip():
+        return {"allowed": False, "reason": "governed backtest gate record missing validated_on"}
+    evidence = record.get("evidence")
+    if not isinstance(evidence, list) or not [e for e in evidence if str(e).strip()]:
+        return {"allowed": False, "reason": "governed backtest gate record has no evidence entries"}
+    strategies = record.get("strategies")
+    if (
+        not isinstance(strategies, list)
+        or not strategies
+        or not all(
+            isinstance(s, dict) and str(s.get("verdict", "")).strip().upper() == "PASS"
+            for s in strategies
+        )
+    ):
+        return {
+            "allowed": False,
+            "reason": "governed backtest gate requires at least one strategy and every strategy verdict PASS",
+        }
+    return {"allowed": True, "reason": "governed live trading gate open"}
 
 _COLS = [
     "order_id", "created_at", "symbol", "sector", "exchange",
@@ -166,6 +232,37 @@ def get_pending_symbols() -> list[str]:
     return [o.symbol for o in _load_orders() if o.status == "PENDING"]
 
 
+def _holdings_context(portfolio_value: float) -> tuple[dict[str, float], float, str]:
+    """Read the portfolio snapshot for sector exposure and cash headroom.
+
+    Returns ``(holdings_by_sector, cash_available, error)``. Missing or invalid
+    holdings snapshots return an error string so risk checks fail closed.
+    """
+    if not PORTFOLIO_INTEL_CSV.exists():
+        return {}, 0.0, f"Portfolio holdings snapshot missing ({PORTFOLIO_INTEL_CSV.name})"
+    by_sector: dict[str, float] = {}
+    total = 0.0
+    try:
+        with open(PORTFOLIO_INTEL_CSV, newline="", encoding="utf-8") as fh:
+            reader = csv.DictReader(fh)
+            if not reader.fieldnames or "current_value" not in reader.fieldnames:
+                return {}, 0.0, "Portfolio holdings snapshot invalid (missing current_value)"
+            for row in reader:
+                raw_value = row.get("current_value")
+                if raw_value in (None, ""):
+                    continue
+                value = float(raw_value)
+                if value <= 0:
+                    continue
+                sector = str(row.get("sector") or "UNKNOWN").strip().upper() or "UNKNOWN"
+                by_sector[sector] = by_sector.get(sector, 0.0) + value
+                total += value
+    except (OSError, TypeError, ValueError) as exc:
+        return {}, 0.0, f"Portfolio holdings snapshot unreadable ({type(exc).__name__})"
+    cash = max(0.0, float(portfolio_value) - total) if portfolio_value > 0 else 0.0
+    return by_sector, cash, ""
+
+
 def place_order(
     symbol: str,
     sector: str,
@@ -180,16 +277,62 @@ def place_order(
     """
     Place a paper or live order after risk checks.
     Returns {"success": bool, "order_id": str, "message": str}
+    Risk checks fail closed on missing holdings/portfolio inputs.
     """
+    symbol = str(symbol or "").strip().upper()
+    action = str(action or "").strip().upper()
+    order_type = str(order_type or "").strip().upper()
+    if not symbol:
+        return {"success": False, "order_id": "", "message": "Symbol is required"}
+    if action not in {"BUY", "SELL"}:
+        return {"success": False, "order_id": "", "message": "Action must be BUY or SELL"}
+    if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+        return {"success": False, "order_id": "", "message": "Quantity must be a positive integer"}
+    if order_type not in {"MARKET", "LIMIT"}:
+        return {"success": False, "order_id": "", "message": "Order type must be MARKET or LIMIT"}
+    try:
+        price = float(price or 0.0)
+    except (TypeError, ValueError):
+        return {"success": False, "order_id": "", "message": "Price must be numeric"}
+    if price < 0:
+        return {"success": False, "order_id": "", "message": "Price cannot be negative"}
+    if order_type == "LIMIT" and price <= 0:
+        return {"success": False, "order_id": "", "message": "LIMIT order requires positive price"}
+
     risk_cfg = load_config()
-    paper    = risk_cfg.get("paper_mode", True)
+    paper    = bool(risk_cfg.get("paper_mode", True))
+
+    if not paper:
+        gate = live_trading_gate()
+        if not gate["allowed"]:
+            msg = f"[BLOCKED] Live order rejected: {gate['reason']}"
+            logger.warning("[OrderMgr] %s", msg)
+            return {"success": False, "order_id": "", "message": msg}
 
     # Use config portfolio_value if caller did not supply one
+    try:
+        portfolio_value = float(portfolio_value or 0.0)
+    except (TypeError, ValueError):
+        portfolio_value = 0.0
     if portfolio_value <= 0:
-        portfolio_value = float(risk_cfg.get("portfolio_value", 0.0))
+        try:
+            portfolio_value = float(risk_cfg.get("portfolio_value", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            portfolio_value = 0.0
 
-    ltp         = _fetch_ltp(symbol)
+    ltp = _fetch_ltp(symbol)
+    if paper and order_type == "MARKET" and ltp <= 0:
+        return {
+            "success": False,
+            "order_id": "",
+            "message": f"No LTP available for paper MARKET order on {symbol}",
+        }
     order_value = qty * (price if price > 0 else ltp)
+    holdings_by_sector, cash_available, holdings_err = _holdings_context(portfolio_value)
+    if holdings_err:
+        msg = f"[BLOCKED] {holdings_err} -- risk checks fail closed"
+        logger.warning("[OrderMgr] %s", msg)
+        return {"success": False, "order_id": "", "message": msg}
 
     # Risk check
     risk: RiskResult = check_order(
@@ -197,9 +340,9 @@ def place_order(
         sector             = sector or "UNKNOWN",
         order_value        = order_value,
         portfolio_value    = portfolio_value,
-        cash_available     = portfolio_value * 0.9,   # conservative; improved when Portfolio engine is live
+        cash_available     = cash_available,
         pending_symbols    = get_pending_symbols(),
-        holdings_by_sector = {},
+        holdings_by_sector = holdings_by_sector,
     )
 
     if not risk.passed:
@@ -340,6 +483,8 @@ def _place_dhan(
     except Exception as exc:
         return ("", f"No broker credentials: {exc}")
 
+    if not isinstance(creds, dict):
+        return ("", "No broker credentials configured")
     if creds.get("broker") != "dhan":
         return ("", f"Live orders require Dhan credentials (current: {creds.get('broker')})")
 
