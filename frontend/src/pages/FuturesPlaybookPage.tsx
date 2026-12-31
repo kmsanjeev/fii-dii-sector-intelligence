@@ -21,6 +21,7 @@ import {
   type PlaybookReplayResponse,
   type ReplayJobResponse,
   type ReplayStatusResponse,
+  type ReplayStore,
 } from '../api/client'
 import { T, FS, FW } from '../styles/tokens'
 
@@ -511,13 +512,15 @@ function PaperBookPanel({
 }
 
 function ReplayPanel({
-  status, replay, running, message, onRun,
+  status, replay, running, message, onRun, store, onStoreChange,
 }: {
   status?: ReplayStatusResponse
   replay: PlaybookReplayResponse | null
   running: boolean
   message: { tone: 'ok' | 'err'; text: string } | null
   onRun: () => void
+  store: ReplayStore
+  onStoreChange: (store: ReplayStore) => void
 }) {
   const coverage = status?.coverage ?? []
   const summary = replay?.paper_summary
@@ -538,9 +541,33 @@ function ReplayPanel({
           REPLAY ONLY · UNCALIBRATED
         </span>
         <span style={{ color: T.muted, fontSize: 9.5 }}>
-          ORB+VWAP on stored intraday bars → Paper Book lifecycle statuses · never writes the live paper book
+          Legacy ORB+VWAP on stored intraday bars → Paper Book lifecycle statuses · never writes the live paper book
         </span>
         <span style={{ flex: 1 }} />
+        <div data-testid="replay-store-toggle" style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          {([['real_futures', 'Real NFO futures'], ['proxy', 'Legacy equity_proxy']] as [ReplayStore, string][]).map(([key, label]) => {
+            const active = store === key
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid={`replay-store-${key}`}
+                disabled={running}
+                onClick={() => onStoreChange(key)}
+                style={{
+                  background: active ? `${T.blue}22` : T.cell,
+                  color: active ? T.blue : T.muted,
+                  border: `1px solid ${active ? T.blue : T.border}`,
+                  borderRadius: 4, padding: '3px 8px', fontSize: 9.5,
+                  fontWeight: active ? FW.heavy : FW.medium,
+                  cursor: running ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
         <button
           type="button"
           data-testid="replay-run-button"
@@ -583,6 +610,7 @@ function ReplayPanel({
                 <b style={{ color: T.text }}>{row.symbol}</b> {row.interval} · {row.rows} bars · {row.sessions} session{row.sessions === 1 ? '' : 's'}{' '}
                 {row.start === row.end ? row.start : `${row.start}→${row.end}`}
                 {row.sources.some(s => s.includes('equity_proxy')) ? ' · equity_proxy' : ''}
+                {row.sources.some(s => s.includes(':futures:')) ? ' · futures' : ''}
               </span>
             ))}
             {coverage.length > 8 && <span>+{coverage.length - 8} more</span>}
@@ -595,6 +623,7 @@ function ReplayPanel({
           {replay.available ? (
             <>
               <div style={{ color: T.muted, fontSize: 9.5, marginBottom: 6 }}>
+                {replay.store === 'real_futures' ? 'Real NFO futures' : 'Legacy equity_proxy'} ·{' '}
                 {replay.generated_at} · {replay.bars.rows} bars · {replay.bars.sessions} sessions ·{' '}
                 {replay.bars.start} → {replay.bars.end} ·{' '}
                 {replay.qty_mode === 'actual_fno_contract_lot_size_1_lot'
@@ -714,6 +743,7 @@ export function FuturesPlaybookPage() {
   const [replayMessage, setReplayMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
   const [replayResult, setReplayResult] = useState<PlaybookReplayResponse | null>(null)
   const [replayJobId, setReplayJobId] = useState<string | null>(null)
+  const [replayStore, setReplayStore] = useState<ReplayStore>('real_futures')
 
   const { data, isLoading, isFetching, error, refetch } = useQuery<FuturesPlaybookResponse>({
     queryKey: ['futures-playbook', applied.capital, applied.riskPct, applied.perSide],
@@ -746,8 +776,8 @@ export function FuturesPlaybookPage() {
   })
 
   const replayStatusQ = useQuery<ReplayStatusResponse>({
-    queryKey: ['playbook-replay-status'],
-    queryFn: fetchReplayStatus,
+    queryKey: ['playbook-replay-status', replayStore],
+    queryFn: () => fetchReplayStatus(replayStore),
     staleTime: 30_000,
   })
   const replay = replayResult ?? replayStatusQ.data?.last_replay ?? null
@@ -782,7 +812,7 @@ export function FuturesPlaybookPage() {
   }, [replayJobQ.data, replayJobId, qc])
 
   const replayMut = useMutation({
-    mutationFn: () => startPlaybookReplay({ interval: '5m' }),
+    mutationFn: () => startPlaybookReplay({ interval: '5m', store: replayStore }),
     onSuccess: job => {
       setReplayJobId(job.job_id)
       setReplayMessage({ tone: 'ok', text: 'Replay started in background. Results will appear automatically when done.' })
@@ -985,6 +1015,12 @@ export function FuturesPlaybookPage() {
         replay={replay}
         running={replayRunning}
         message={replayMessage}
+        store={replayStore}
+        onStoreChange={nextStore => {
+          setReplayStore(nextStore)
+          setReplayResult(null)
+          setReplayMessage(null)
+        }}
         onRun={() => replayMut.mutate()}
       />
 

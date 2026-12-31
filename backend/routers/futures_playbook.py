@@ -46,6 +46,7 @@ class ReplayRequest(BaseModel):
     slippage_bps: float = Field(default=3.0, ge=0, le=100)
     fee_bps: float = Field(default=5.0, ge=0, le=100)
     vwap_exit: bool = True
+    store: str = Field(default="proxy", pattern="^(proxy|real_futures)$")
 
 
 class ReplayIngestRequest(BaseModel):
@@ -171,9 +172,9 @@ def snapshot_paper_journal_endpoint():
 
 
 @router.get("/replay")
-def get_replay_status():
-    """Return local intraday bar coverage + last replay result."""
-    return playbook_replay.replay_status()
+def get_replay_status(store: str = Query("proxy", pattern="^(proxy|real_futures)$")):
+    """Return local intraday bar coverage + last replay result for the store."""
+    return playbook_replay.replay_status(store=store)
 
 
 def _replay_kwargs(payload: ReplayRequest) -> dict:
@@ -183,6 +184,7 @@ def _replay_kwargs(payload: ReplayRequest) -> dict:
         "start": payload.start,
         "end": payload.end,
         "qty": payload.qty,
+        "store": payload.store,
         "config": {
             "slippage_bps": payload.slippage_bps,
             "fee_bps": payload.fee_bps,

@@ -130,6 +130,45 @@ def test_replay_maps_backtest_trades_to_paper_lifecycle(monkeypatch, tmp_path):
     assert any("No intraday bars" in w for w in empty["warnings"])
 
 
+def test_replay_real_futures_store_is_isolated_from_proxy(monkeypatch, tmp_path):
+    proxy_root = tmp_path / "proxy"
+    real_root = tmp_path / "real"
+    monkeypatch.setattr(store, "INTRADAY_FUTURES_DIR", proxy_root)
+    monkeypatch.setattr(store, "INTRADAY_REAL_FUTURES_DIR", real_root)
+    monkeypatch.setattr(playbook_replay, "INTRADAY_REAL_FUTURES_DIR", real_root)
+    proxy_last = tmp_path / "last_proxy.json"
+    real_last = tmp_path / "last_real.json"
+    monkeypatch.setattr(playbook_replay, "REPLAY_LAST_PATH", proxy_last)
+    monkeypatch.setattr(playbook_replay, "REPLAY_LAST_REAL_FUTURES_PATH", real_last)
+
+    save_intraday_bars("AAA", _long_win_frame("2026-12-28"), "5m", source="broker_mcp:hdfc-sky:equity_proxy")
+    save_intraday_bars(
+        "AAA", _long_win_frame("2026-12-28"), "5m",
+        source="broker_mcp:hdfc-sky:futures:AAA26DECFUT", root=real_root,
+    )
+
+    proxy_res = playbook_replay.run_playbook_replay(symbols=["AAA"], interval="5m", qty=100, store="proxy")
+    assert proxy_res["store"] == "proxy" and proxy_res["bars"]["rows"] == 6
+    assert any("equity_proxy" in w for w in proxy_res["warnings"])
+    real_res = playbook_replay.run_playbook_replay(
+        symbols=["AAA"], interval="5m", qty=100, store="real_futures",
+        config={"vwap_exit": False},
+    )
+    assert real_res["store"] == "real_futures" and real_res["bars"]["rows"] == 6
+    assert real_res["bars"]["sources"] == ["broker_mcp:hdfc-sky:futures:AAA26DECFUT"]
+    assert any("real NFO stock-futures" in w for w in real_res["warnings"])
+    assert not any("equity_proxy" in w for w in real_res["warnings"])
+
+    proxy_status = playbook_replay.replay_status(store="proxy")
+    real_status = playbook_replay.replay_status(store="real_futures")
+    assert proxy_status["store"] == "proxy" and real_status["store"] == "real_futures"
+    assert proxy_status["last_replay"]["store"] == "proxy"
+    assert real_status["last_replay"]["store"] == "real_futures"
+    assert proxy_last.exists() and real_last.exists()
+    with __import__("pytest").raises(ValueError):
+        playbook_replay.replay_status(store="unknown")
+
+
 def test_broker_mcp_ingest_saves_chart_bars(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "INTRADAY_FUTURES_DIR", tmp_path / "futures")
     base_utc = datetime(2026, 12, 29, 3, 45, tzinfo=timezone.utc)  # 09:15 IST
@@ -176,7 +215,7 @@ def test_cost_model_short_direction_and_zero_guard():
 
 def test_replay_and_journal_routes(monkeypatch):
     calls = {}
-    monkeypatch.setattr(router_module.playbook_replay, "replay_status", lambda: {"coverage": [], "available_bars": 0})
+    monkeypatch.setattr(router_module.playbook_replay, "replay_status", lambda store="proxy": {"coverage": [], "available_bars": 0, "store": store})
 
     def fake_run(**kw):
         calls["run"] = kw
@@ -207,7 +246,15 @@ def test_replay_and_journal_routes(monkeypatch):
     assert run.status_code == 200 and run.json()["available"] is True
     assert calls["run"]["symbols"] == ["AAA", "BBB"]
     assert calls["run"]["qty"] == 50
+    assert calls["run"]["store"] == "proxy"
     assert calls["run"]["config"] == {"slippage_bps": 2.0, "fee_bps": 4.0, "vwap_exit": False}
+    # Real-futures store selection is validated and forwarded.
+    real_run = client.post("/api/futures-playbook/replay", json={"interval": "5m", "store": "real_futures"})
+    assert real_run.status_code == 200
+    assert calls["run"]["store"] == "real_futures"
+    assert client.post("/api/futures-playbook/replay", json={"store": "unknown"}).status_code == 422
+    assert client.get("/api/futures-playbook/replay?store=real_futures").status_code == 200
+    assert client.get("/api/futures-playbook/replay?store=unknown").status_code == 422
     ingest = client.post("/api/futures-playbook/replay/ingest", json={"symbols": ["VEDL"], "interval": "5m", "days": 93})
     assert ingest.status_code == 200 and ingest.json()["saved"] == 1
     assert ingest.json()["days"] == 93

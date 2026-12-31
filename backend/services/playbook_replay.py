@@ -23,6 +23,7 @@ from typing import Any, Mapping, Sequence
 
 from engines.backtest.intraday_futures_backtest import OrbVwapConfig, run_orb_vwap_backtest
 from engines.backtest.intraday_store import (
+    INTRADAY_REAL_FUTURES_DIR,
     IST,
     derive_rel_volume,
     list_intraday_coverage,
@@ -38,6 +39,8 @@ from backend.services.futures_playbook import (
 )
 
 REPLAY_LAST_PATH = cfg.DATA_DIR / "execution" / "playbook_replay_last.json"
+REPLAY_LAST_REAL_FUTURES_PATH = cfg.DATA_DIR / "execution" / "playbook_replay_real_futures_last.json"
+REPLAY_STORES = ("proxy", "real_futures")
 LOCK = threading.RLock()
 REPLAY_JOBS: dict[str, dict[str, Any]] = {}
 REPLAY_JOBS_LOCK = threading.RLock()
@@ -206,8 +209,23 @@ def _summary_from_trades(trades: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _save_last(result: Mapping[str, Any]) -> None:
-    path = Path(REPLAY_LAST_PATH)
+def _normalize_store(store: str | None) -> str:
+    value = str(store or "proxy").strip().lower()
+    if value not in REPLAY_STORES:
+        raise ValueError(f"unsupported replay store: {store!r} (use 'proxy' or 'real_futures')")
+    return value
+
+
+def _store_root(store: str | None = "proxy") -> Path | None:
+    return INTRADAY_REAL_FUTURES_DIR if _normalize_store(store) == "real_futures" else None
+
+
+def _last_path(store: str | None = "proxy") -> Path:
+    return Path(REPLAY_LAST_REAL_FUTURES_PATH if _normalize_store(store) == "real_futures" else REPLAY_LAST_PATH)
+
+
+def _save_last(result: Mapping[str, Any], store: str | None = "proxy") -> None:
+    path = _last_path(store)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -217,8 +235,8 @@ def _save_last(result: Mapping[str, Any]) -> None:
         pass
 
 
-def get_last_replay() -> dict[str, Any] | None:
-    path = Path(REPLAY_LAST_PATH)
+def get_last_replay(store: str | None = "proxy") -> dict[str, Any] | None:
+    path = _last_path(store)
     if not path.exists():
         return None
     try:
@@ -228,11 +246,13 @@ def get_last_replay() -> dict[str, Any] | None:
         return None
 
 
-def replay_status() -> dict[str, Any]:
-    coverage = list_intraday_coverage()
-    last = get_last_replay()
+def replay_status(store: str | None = "proxy") -> dict[str, Any]:
+    store_key = _normalize_store(store)
+    coverage = list_intraday_coverage(root=_store_root(store_key))
+    last = get_last_replay(store_key)
     return {
         "contract_version": "futures-playbook-replay-status-1.0",
+        "store": store_key,
         "coverage": coverage,
         "available_bars": sum(int(row.get("rows") or 0) for row in coverage),
         "last_replay": last,
@@ -248,6 +268,7 @@ def start_replay_job(
     end: str | None = None,
     qty: int | None = None,
     config: Mapping[str, Any] | None = None,
+    store: str = "proxy",
 ) -> dict[str, Any]:
     """Start a replay in a daemon thread and return a pollable job handle.
 
@@ -273,7 +294,7 @@ def start_replay_job(
     def _worker() -> None:
         try:
             result = run_playbook_replay(
-                symbols=symbols, interval=interval, start=start, end=end, qty=qty, config=config
+                symbols=symbols, interval=interval, start=start, end=end, qty=qty, config=config, store=store
             )
             with REPLAY_JOBS_LOCK:
                 job = REPLAY_JOBS.get(job_id)
@@ -313,22 +334,25 @@ def run_playbook_replay(
     end: str | None = None,
     qty: int | None = None,
     config: Mapping[str, Any] | None = None,
+    store: str = "proxy",
 ) -> dict[str, Any]:
     """Run ORB+VWAP replay on stored bars and map trades into Paper Book lifecycle."""
     tf = normalize_interval(interval)
-    bars = load_intraday_bars(symbols, tf, start=start, end=end)
+    store_key = _normalize_store(store)
+    bars = load_intraday_bars(symbols, tf, start=start, end=end, root=_store_root(store_key))
     warnings: list[str] = []
     if bars is None or bars.empty:
         cfg_obj = _build_config(config)
         empty = run_orb_vwap_backtest(None, cfg_obj)
         warnings.append(
-            "No intraday bars in the local store for this filter. "
+            "No intraday bars in the selected local store for this filter. "
             "Ingest broker MCP 5m/15m history first (POST /api/futures-playbook/replay/ingest)."
         )
         result = {
             "contract_version": "futures-playbook-replay-1.0",
             "generated_at": _fmt(_now_ist()),
             "interval": tf,
+            "store": store_key,
             "available": False,
             "bars": {"rows": 0, "symbols": [], "sessions": 0, "start": None, "end": None, "sources": []},
             "backtest": empty,
@@ -341,7 +365,7 @@ def run_playbook_replay(
             },
             "warnings": warnings + list(empty.get("warnings") or []),
         }
-        _save_last(result)
+        _save_last(result, store_key)
         return result
 
     if "rel_volume" not in bars.columns or bars["rel_volume"].isna().any():
@@ -384,6 +408,11 @@ def run_playbook_replay(
             "Stored bars are cash-equity proxy candles from broker MCP (equity_proxy), not futures contract bars; "
             "treat spread/expiry/lot-size behaviour as unvalidated until a futures feed is ingested."
         )
+    if sources and all(":futures:" in s for s in sources):
+        warnings.append(
+            "Stored bars are real NFO stock-futures contract bars (with OI). Single-expiry contract history is short; "
+            "contract-roll continuity and actual execution slippage/depth remain unvalidated."
+        )
     warnings.append("Replay/backtest is still UNCALIBRATED forward-looking evidence; paper-trade 4-8 weeks before live.")
     if "No qualifying" in " ".join(backtest.get("warnings") or []):
         warnings.extend(backtest.get("warnings") or [])
@@ -391,6 +420,7 @@ def run_playbook_replay(
         "contract_version": "futures-playbook-replay-1.0",
         "generated_at": _fmt(_now_ist()),
         "interval": tf,
+        "store": store_key,
         "available": True,
         "qty_mode": qty_mode,
         "qty_per_trade": qty_override if qty is not None else None,
@@ -414,5 +444,5 @@ def run_playbook_replay(
         },
         "warnings": warnings,
     }
-    _save_last(result)
+    _save_last(result, store_key)
     return result

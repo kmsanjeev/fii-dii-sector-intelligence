@@ -28,6 +28,7 @@ from engines.common import config as cfg
 
 IST = timezone(timedelta(hours=5, minutes=30))
 INTRADAY_FUTURES_DIR = cfg.DATA_DIR / "intraday" / "futures"
+INTRADAY_REAL_FUTURES_DIR = cfg.DATA_DIR / "intraday" / "futures_real"
 INTERVAL_ALIASES = {"1m": "1m", "5m": "5m", "5M": "5m", "15m": "15m", "15M": "15m", "1h": "1h", "1H": "1h"}
 BAR_COLUMNS = [
     "timestamp", "symbol", "date", "interval", "open", "high", "low",
@@ -53,10 +54,14 @@ def _clean_symbol(symbol: str) -> str:
     return clean
 
 
-def bar_store_path(symbol: str, interval: str = "5m") -> Path:
+def _store_root(root: Path | str | None = None) -> Path:
+    return Path(root) if root is not None else Path(INTRADAY_FUTURES_DIR)
+
+
+def bar_store_path(symbol: str, interval: str = "5m", *, root: Path | str | None = None) -> Path:
     clean = _clean_symbol(symbol)
     tf = normalize_interval(interval)
-    return Path(INTRADAY_FUTURES_DIR) / clean / f"{tf}.parquet"
+    return _store_root(root) / clean / f"{tf}.parquet"
 
 
 def empty_bars_frame() -> pd.DataFrame:
@@ -132,12 +137,13 @@ def save_intraday_bars(
     interval: str = "5m",
     *,
     source: str = "manual",
+    root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Upsert normalized bars into the per-symbol parquet file."""
     tf = normalize_interval(interval)
     clean_symbol = _clean_symbol(symbol)
     normalized, warnings = normalize_intraday_bars(frame, clean_symbol, tf, source=source)
-    path = bar_store_path(clean_symbol, tf)
+    path = bar_store_path(clean_symbol, tf, root=root)
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = empty_bars_frame()
     if path.exists():
@@ -174,15 +180,16 @@ def load_intraday_bars(
     *,
     start: str | None = None,
     end: str | None = None,
+    root: Path | str | None = None,
 ) -> pd.DataFrame:
     """Load stored bars, optionally filtered by symbols and date range."""
     tf = normalize_interval(interval)
-    root = Path(INTRADAY_FUTURES_DIR)
+    root = _store_root(root)
     if not root.exists():
         return empty_bars_frame()
     if symbols:
         wanted = [_clean_symbol(s) for s in symbols if str(s).strip()]
-        paths = [bar_store_path(sym, tf) for sym in wanted]
+        paths = [bar_store_path(sym, tf, root=root) for sym in wanted]
         paths = [p for p in paths if p.exists()]
     else:
         paths = sorted(root.glob(f"*/{tf}.parquet"))
@@ -274,14 +281,16 @@ def _coverage_row(df: pd.DataFrame, tf: str, fallback_symbol: str) -> dict[str, 
     }
 
 
-def list_intraday_coverage(interval: str | None = None) -> list[dict[str, Any]]:
+def list_intraday_coverage(
+    interval: str | None = None, *, root: Path | str | None = None
+) -> list[dict[str, Any]]:
     """Return per-symbol/interval coverage rows from the local bar store."""
-    root = Path(INTRADAY_FUTURES_DIR)
+    root = _store_root(root)
     if not root.exists():
         return []
     intervals = [normalize_interval(interval)] if interval else sorted(set(INTERVAL_ALIASES.values()))
     all_paths = sorted(p for tf in intervals for p in root.glob(f"*/{tf}.parquet"))
-    cache_key = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in all_paths)
+    cache_key = (str(root),) + tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in all_paths)
     with _COVERAGE_LOCK:
         if _COVERAGE_CACHE.get("key") == cache_key and _COVERAGE_CACHE.get("rows") is not None:
             return list(_COVERAGE_CACHE["rows"])
