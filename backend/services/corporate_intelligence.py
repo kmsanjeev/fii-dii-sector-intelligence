@@ -396,10 +396,10 @@ def _announcement_event(row: pd.Series, results: pd.DataFrame | None) -> dict[st
     return event
 
 
-def _calendar_event(row: pd.Series) -> dict[str, Any]:
+def _calendar_event(row: pd.Series, *, today: str | None = None) -> dict[str, Any]:
     symbol = str(row.get("symbol", "")).upper()
     event_date = _date(row.get("event_date"))
-    today = datetime.now().astimezone().date().isoformat()
+    today = today or datetime.now().astimezone().date().isoformat()
     status = "SCHEDULED" if event_date and event_date >= today else "UNKNOWN"
     status, lifecycle_method = _lifecycle_state(row.get("bm_desc"), status)
     source_id = SOURCE_DEFINITIONS["event_calendar"]["source_id"]
@@ -434,11 +434,11 @@ def _calendar_event(row: pd.Series) -> dict[str, Any]:
     }
 
 
-def _action_event(row: pd.Series) -> dict[str, Any]:
+def _action_event(row: pd.Series, *, today: str | None = None) -> dict[str, Any]:
     symbol = str(row.get("symbol", "")).upper()
     event_date = _date(row.get("ex_date"))
     record_date = _date(row.get("rec_date"))
-    today = datetime.now().astimezone().date().isoformat()
+    today = today or datetime.now().astimezone().date().isoformat()
     status = "SCHEDULED" if event_date and event_date >= today else "UNKNOWN"
     status, lifecycle_method = _lifecycle_state(row.get("subject"), status)
     source_id = SOURCE_DEFINITIONS["corp_actions"]["source_id"]
@@ -553,10 +553,13 @@ def build_corporate_intelligence(
     *,
     days: int = DEFAULT_WINDOW_DAYS,
     limit: int = DEFAULT_LIMIT,
+    as_of: str | None = None,
 ) -> dict[str, Any]:
     """Build the bounded authoritative corporate evidence contract."""
     days = max(1, min(days, MAX_WINDOW_DAYS))
     limit = max(1, min(limit, MAX_LIMIT))
+    reference_now = pd.Timestamp(as_of) if as_of else pd.Timestamp.now()
+    today = reference_now.date().isoformat()
     symbol = symbol.upper().strip() if symbol else None
     identity = _identity(symbol)
     frames = {key: data_loader.get(key) for key in SOURCE_DEFINITIONS}
@@ -582,7 +585,7 @@ def build_corporate_intelligence(
             "limitations": ["No fuzzy identity substitution was performed."],
             "next_watch_items": [],
         }
-    cutoff = (pd.Timestamp.now() - pd.Timedelta(days=days)).date()
+    cutoff = (reference_now - pd.Timedelta(days=days)).date()
     events: list[dict[str, Any]] = []
     announcements = _frame_rows(frames["announcements"], symbol, "symbol")
     if not announcements.empty:
@@ -599,7 +602,7 @@ def build_corporate_intelligence(
         candidates["_event_sort_date"] = dates.loc[candidates.index]
         candidates = candidates.sort_values("_event_sort_date", ascending=False).head(limit)
         for _, row in candidates.iterrows():
-            events.append(_calendar_event(row))
+            events.append(_calendar_event(row, today=today))
     actions = _frame_rows(frames["corp_actions"], symbol, "symbol")
     if not actions.empty:
         dates = _dates(actions["ex_date"])
@@ -607,7 +610,7 @@ def build_corporate_intelligence(
         candidates["_event_sort_date"] = dates.loc[candidates.index]
         candidates = candidates.sort_values("_event_sort_date", ascending=False).head(limit)
         for _, row in candidates.iterrows():
-            events.append(_action_event(row))
+            events.append(_action_event(row, today=today))
     events.sort(key=lambda item: (item.get("announcement_date") or item.get("effective_date") or "", item["event_id"]), reverse=True)
     deduped: dict[str, dict[str, Any]] = {}
     for event in events:

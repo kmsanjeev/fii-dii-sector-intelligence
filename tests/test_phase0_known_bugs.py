@@ -10,6 +10,7 @@ methods on synthetic fixtures; no network calls.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import numpy as np
 import pandas as pd
@@ -124,7 +125,11 @@ def test_fix17_momentum_bonus_split_uses_adjusted_prices():
     pm = pd.read_csv(ROOT / "data/intelligence/price_momentum.csv", low_memory=False)
     pm["symbol"] = pm["symbol"].astype(str).str.upper()
     pm = pm.set_index("symbol")
-    trade_date = pd.Timestamp("2026-12-24")
+    adjusted_files = sorted((ROOT / "data/NSE/adjusted_equity").glob("*/bhavcopy_*.csv"))
+    dated = [m.group(1) for p in adjusted_files if (m := re.fullmatch(r"bhavcopy_(\d{8})", p.stem))]
+    if not dated:
+        pytest.skip("no dated adjusted_equity files available")
+    trade_date = pd.Timestamp(dated[-1])
 
     def cal_return(sym: str, target: pd.Timestamp) -> float:
         h = pd.read_parquet(ROOT / f"data/NSE/nsecache/stock_history/{sym}.parquet", columns=["date", "close"])

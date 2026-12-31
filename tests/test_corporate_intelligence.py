@@ -103,7 +103,7 @@ def test_corporate_contract_preserves_event_semantics_and_provenance(monkeypatch
         lambda symbol: {"symbol": symbol, "identity_state": "IDENTIFIED", "isin": "INE002A01018"},
     )
 
-    result = corporate.build_corporate_intelligence("RELIANCE", days=30, limit=20)
+    result = corporate.build_corporate_intelligence("RELIANCE", days=30, limit=20, as_of="2026-08-21")
     events = result["recent_events"]
     categories = {event["category"] for event in events}
 

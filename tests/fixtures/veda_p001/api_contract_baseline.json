@@ -2,8 +2,8 @@
   "meta": {
     "baseline_id": "VEDA-P001-M003",
     "generated_on": "2026-08-10",
-    "openapi_path_count": 164,
-    "operation_count": 177
+    "openapi_path_count": 210,
+    "operation_count": 226
   },
   "critical_endpoints": [
     {
@@ -497,7 +497,7 @@
       "tags": [
         "auth"
       ],
-      "auth_requirement": "AUTH_MIDDLEWARE",
+      "auth_requirement": "PUBLIC",
       "request_body_required": false,
       "request_body_content_types": [],
       "path_params": [],
@@ -517,7 +517,7 @@
       "tags": [
         "auth"
       ],
-      "auth_requirement": "AUTH_MIDDLEWARE",
+      "auth_requirement": "PUBLIC",
       "request_body_required": false,
       "request_body_content_types": [],
       "path_params": [],
@@ -754,6 +754,54 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/broker/accounts/{account_key}",
+      "owner": "broker",
+      "operation_id": "broker_account_disconnect_api_broker_accounts__account_key__delete",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "account_key"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/broker/accounts/{account_key}",
+      "owner": "broker",
+      "operation_id": "broker_account_update_api_broker_accounts__account_key__patch",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": true,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [
+        "account_key"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/broker/auth",
       "owner": "broker",
       "operation_id": "clear_broker_auth_api_broker_auth_delete",
@@ -807,9 +855,12 @@
       "request_body_required": false,
       "request_body_content_types": [],
       "path_params": [],
-      "query_params": [],
+      "query_params": [
+        "broker"
+      ],
       "response_codes": [
-        "200"
+        "200",
+        "422"
       ],
       "response_content_types": [
         "application/json"
@@ -830,6 +881,276 @@
       ],
       "path_params": [],
       "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/broker/mcp/dhan/callback",
+      "owner": "broker",
+      "operation_id": "broker_mcp_dhan_callback_api_broker_mcp_dhan_callback_get",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "PUBLIC",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "code",
+        "error",
+        "error_description",
+        "state"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/broker/mcp/hdfc-sky/verify",
+      "owner": "broker",
+      "operation_id": "broker_mcp_hdfc_verify_api_broker_mcp_hdfc_sky_verify_post",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "account_id"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/broker/mcp/status",
+      "owner": "broker",
+      "operation_id": "broker_mcp_status_api_broker_mcp_status_get",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/broker/mcp/zerodha-kite/callback",
+      "owner": "broker",
+      "operation_id": "broker_mcp_kite_callback_api_broker_mcp_zerodha_kite_callback_get",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "PUBLIC",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "code",
+        "error",
+        "error_description",
+        "state"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/broker/mcp/{provider}",
+      "owner": "broker",
+      "operation_id": "broker_mcp_disconnect_api_broker_mcp__provider__delete",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/broker/mcp/{provider}/callback",
+      "owner": "broker",
+      "operation_id": "broker_mcp_oauth_callback_api_broker_mcp__provider__callback_get",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [
+        "code",
+        "error",
+        "error_description",
+        "state"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/broker/mcp/{provider}/connect",
+      "owner": "broker",
+      "operation_id": "broker_mcp_connect_api_broker_mcp__provider__connect_post",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [
+        "force",
+        "ucc"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/broker/mcp/{provider}/verify",
+      "owner": "broker",
+      "operation_id": "broker_mcp_verify_api_broker_mcp__provider__verify_post",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [
+        "account_id"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/broker/official-api/{provider}",
+      "owner": "broker",
+      "operation_id": "broker_official_api_disconnect_api_broker_official_api__provider__delete",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/broker/official-api/{provider}/connect",
+      "owner": "broker",
+      "operation_id": "broker_official_api_connect_api_broker_official_api__provider__connect_post",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [
+        "provider"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/broker/positions",
+      "owner": "broker",
+      "operation_id": "get_broker_positions_api_broker_positions_get",
+      "tags": [
+        "broker"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "broker"
+      ],
       "response_codes": [
         "200",
         "422"
@@ -1008,6 +1329,7 @@
       "path_params": [],
       "query_params": [
         "from_date",
+        "mode",
         "symbol",
         "timeframe",
         "to_date"
@@ -1230,6 +1552,24 @@
       "response_codes": [
         "200",
         "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/providers",
+      "owner": "api",
+      "operation_id": "chat_providers_api_chat_providers_get",
+      "tags": [],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
       ],
       "response_content_types": [
         "application/json"
@@ -1668,6 +2008,26 @@
       "path": "/api/data/running",
       "owner": "data_ops",
       "operation_id": "get_running_status_api_data_running_get",
+      "tags": [
+        "data_ops"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/data/runs",
+      "owner": "data_ops",
+      "operation_id": "get_backfill_runs_api_data_runs_get",
       "tags": [
         "data_ops"
       ],
@@ -2288,6 +2648,324 @@
     },
     {
       "method": "GET",
+      "path": "/api/futures-playbook",
+      "owner": "futures-playbook",
+      "operation_id": "get_futures_playbook_api_futures_playbook_get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "capital",
+        "min_score",
+        "per_side",
+        "risk_pct"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/futures-playbook/paper",
+      "owner": "futures-playbook",
+      "operation_id": "get_paper_book_api_futures_playbook_paper_get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/futures-playbook/paper/journal",
+      "owner": "futures-playbook",
+      "operation_id": "get_paper_journal_api_futures_playbook_paper_journal_get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/paper/journal/snapshot",
+      "owner": "futures-playbook",
+      "operation_id": "snapshot_paper_journal_endpoint_api_futures_playbook_paper_journal_snapshot_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/paper/mark",
+      "owner": "futures-playbook",
+      "operation_id": "mark_paper_book_endpoint_api_futures_playbook_paper_mark_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/paper/trades",
+      "owner": "futures-playbook",
+      "operation_id": "create_paper_trade_endpoint_api_futures_playbook_paper_trades_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": true,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/paper/trades/{trade_id}/cancel",
+      "owner": "futures-playbook",
+      "operation_id": "cancel_paper_trade_endpoint_api_futures_playbook_paper_trades__trade_id__cancel_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "trade_id"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/paper/trades/{trade_id}/close",
+      "owner": "futures-playbook",
+      "operation_id": "close_paper_trade_endpoint_api_futures_playbook_paper_trades__trade_id__close_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [
+        "trade_id"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/futures-playbook/quotes",
+      "owner": "futures-playbook",
+      "operation_id": "get_playbook_quotes_api_futures_playbook_quotes_get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "symbols"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/futures-playbook/replay",
+      "owner": "futures-playbook",
+      "operation_id": "get_replay_status_api_futures_playbook_replay_get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "store"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/replay",
+      "owner": "futures-playbook",
+      "operation_id": "run_replay_endpoint_api_futures_playbook_replay_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/replay/ingest",
+      "owner": "futures-playbook",
+      "operation_id": "ingest_replay_bars_endpoint_api_futures_playbook_replay_ingest_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": true,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/futures-playbook/replay/jobs/{job_id}",
+      "owner": "futures-playbook",
+      "operation_id": "get_replay_job_endpoint_api_futures_playbook_replay_jobs__job_id__get",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "job_id"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/futures-playbook/replay/start",
+      "owner": "futures-playbook",
+      "operation_id": "start_replay_endpoint_api_futures_playbook_replay_start_post",
+      "tags": [
+        "futures-playbook"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/gochar/country/{name}",
       "owner": "gochar",
       "operation_id": "country_gochar_api_gochar_country__name__get",
@@ -2353,6 +3031,157 @@
         "exchange",
         "timezone_name",
         "transit_time"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "owner": "api",
+      "operation_id": "api_health_api_health_get",
+      "tags": [],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/checkpoints",
+      "owner": "heatmap",
+      "operation_id": "heatmap_checkpoints_api_heatmap_checkpoints_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/nifty50",
+      "owner": "heatmap",
+      "operation_id": "heatmap_nifty50_api_heatmap_nifty50_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "period"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/overview",
+      "owner": "heatmap",
+      "operation_id": "heatmap_overview_api_heatmap_overview_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/sectors",
+      "owner": "heatmap",
+      "operation_id": "heatmap_sectors_api_heatmap_sectors_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "period"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/sectors/evidence",
+      "owner": "heatmap",
+      "operation_id": "heatmap_sector_evidence_api_heatmap_sectors_evidence_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "period",
+        "sector"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/heatmap/stocks",
+      "owner": "heatmap",
+      "operation_id": "heatmap_stocks_api_heatmap_stocks_get",
+      "tags": [
+        "heatmap"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "period"
       ],
       "response_codes": [
         "200",
@@ -3492,6 +4321,314 @@
     },
     {
       "method": "GET",
+      "path": "/api/rsi-cross/cash/pulse",
+      "owner": "rsi-cross",
+      "operation_id": "get_cash_pulse_api_rsi_cross_cash_pulse_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/cash/rows",
+      "owner": "rsi-cross",
+      "operation_id": "get_cash_rows_api_rsi_cross_cash_rows_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/dashboard",
+      "owner": "rsi-cross",
+      "operation_id": "get_dashboard_api_rsi_cross_dashboard_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "view"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/export.csv",
+      "owner": "rsi-cross",
+      "operation_id": "export_csv_api_rsi_cross_export_csv_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "dir",
+        "q",
+        "rsi_max",
+        "rsi_min",
+        "sector",
+        "signal",
+        "sort",
+        "source",
+        "timeframe",
+        "trend"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/live-quotes",
+      "owner": "rsi-cross",
+      "operation_id": "get_live_quotes_api_rsi_cross_live_quotes_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/live/{slug}",
+      "owner": "rsi-cross",
+      "operation_id": "get_live_symbol_api_rsi_cross_live__slug__get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "slug"
+      ],
+      "query_params": [
+        "timeframe"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/lookup",
+      "owner": "rsi-cross",
+      "operation_id": "lookup_symbol_api_rsi_cross_lookup_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "symbol"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/screener",
+      "owner": "rsi-cross",
+      "operation_id": "get_screener_api_rsi_cross_screener_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [
+        "dir",
+        "page",
+        "per_page",
+        "q",
+        "rsi_max",
+        "rsi_min",
+        "sector",
+        "signal",
+        "sort",
+        "source",
+        "timeframe",
+        "trend"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/screens",
+      "owner": "rsi-cross",
+      "operation_id": "list_saved_screens_api_rsi_cross_screens_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/rsi-cross/screens",
+      "owner": "rsi-cross",
+      "operation_id": "create_saved_screen_api_rsi_cross_screens_post",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": true,
+      "request_body_content_types": [
+        "application/json"
+      ],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rsi-cross/screens/{screen_id}",
+      "owner": "rsi-cross",
+      "operation_id": "delete_saved_screen_api_rsi_cross_screens__screen_id__delete",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "screen_id"
+      ],
+      "query_params": [],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/status",
+      "owner": "rsi-cross",
+      "operation_id": "get_status_api_rsi_cross_status_get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [],
+      "query_params": [],
+      "response_codes": [
+        "200"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/rsi-cross/symbols/{slug}",
+      "owner": "rsi-cross",
+      "operation_id": "get_symbol_detail_api_rsi_cross_symbols__slug__get",
+      "tags": [
+        "rsi-cross"
+      ],
+      "auth_requirement": "AUTH_MIDDLEWARE",
+      "request_body_required": false,
+      "request_body_content_types": [],
+      "path_params": [
+        "slug"
+      ],
+      "query_params": [
+        "timeframe"
+      ],
+      "response_codes": [
+        "200",
+        "422"
+      ],
+      "response_content_types": [
+        "application/json"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/sectors",
       "owner": "sectors",
       "operation_id": "get_sectors_api_sectors_get",
@@ -3664,6 +4801,7 @@
       "request_body_content_types": [],
       "path_params": [],
       "query_params": [
+        "mode",
         "pdf_url",
         "seq_id",
         "title"

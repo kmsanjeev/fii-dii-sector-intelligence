@@ -19,8 +19,8 @@ def test_api_contract_baseline_snapshot():
 
 def test_api_contract_baseline_matches_current_canonical_endpoint_count():
     payload = _load_fixture()
-    assert payload["meta"]["openapi_path_count"] == 164
-    assert payload["meta"]["operation_count"] == 177
+    assert payload["meta"]["openapi_path_count"] == 210
+    assert payload["meta"]["operation_count"] == 226
 
 
 def test_api_contract_critical_endpoints_are_present():
