@@ -90,7 +90,15 @@ migration addendum below. Earlier dated sections remain as historical evidence.
   + wealth governance 40 passed.
 - **Consolidated migration tests:** new suites add passing coverage per engine.
   Ledger has 55 VERIFIED rows (Phase 6 = 11) with evidence.
-- **Remaining queue:** Phase 7 final verification.
+- **Phase 7 final verification COMPLETE:** ledger 55/55 VERIFIED with evidence and
+  compiling engines; migration suites pass (including 24 Veda P13 tests, 18 service
+  post-gate, 49 Phase 6/guardrail tests). Full-suite baseline 1,917 passed / 7 failed:
+  4 Veda failures fixed and retested; 3 remaining failures are unrelated/pre-existing
+  (API contract baseline from uncommitted symbol-history work, date-dependent
+  corporate-intelligence fixture, production momentum data drift).
+- **Remaining queue:** none for engine migration; unrelated working-tree changes
+  (symbol-history UI, futures playbook, news, weekly RSI research, data-migration
+  schema/SQL) remain separate and uncommitted.
 
 ### 2026-12-30 Addendum - Core Data Integrity, Portfolio Validation & Ops Debt
 

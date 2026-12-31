@@ -1,6 +1,12 @@
 # CHANGELOG
 
-## 2026-12-31 - ENGINE MIGRATION PHASES 1-6 (55 ENGINES VERIFIED; PHASES 3-6 COMPLETE)
+## 2026-12-31 - ENGINE MIGRATION PHASES 1-6 (55 ENGINES VERIFIED; PHASES 3-7 COMPLETE)
+
+- **Phase 7 final verification completed:** 55/55 ledger rows VERIFIED with evidence,
+  compiling engines and no BOM; migration suites pass (24 Veda P13 tests, 18 service
+  post-gate, 49 Phase 6/guardrail tests); full-suite baseline 1,917 passed / 7 failed,
+  of which 4 Veda failures were fixed and retested and 3 remaining failures are
+  unrelated/pre-existing.
 
 - **Phase 6 cleanup completed (11 engines VERIFIED):** deleted stale backup/0-byte/dead
   legacy classifier files; stripped UTF-8 BOM from `financial_results_engine.py` and
